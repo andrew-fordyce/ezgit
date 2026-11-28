@@ -94,3 +94,24 @@ func captureOutput(t *testing.T, fn func()) string {
 	_ = r.Close()
 	return out
 }
+
+// runQuiet runs an ezgit command (tips off) with the given keyboard input and returns its exit code
+// and everything it printed. Empty input means "the keyboard is already closed".
+func runQuiet(t *testing.T, input string, run func([]string) int, args ...string) (int, string) {
+	t.Helper()
+	setMockStdin(t, input)
+	var code int
+	out := captureOutput(t, func() { code = run(append([]string{"--no-tip"}, args...)) })
+	return code, out
+}
+
+// testGit runs a git command in dir for test setup or checks, failing the test if git fails. It
+// returns git's output and error messages together, untrimmed.
+func testGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v failed: %v\n%s", args, err, out)
+	}
+	return string(out)
+}

@@ -12,24 +12,42 @@ import (
 
 // ---------- remotes ----------
 
-// defaultRemote is the best-guess remote name to suggest for a first push: 'origin' if it exists,
-// else the only remote if there's exactly one, else 'origin' as a last-resort guess. ok is false
-// when git couldn't list the remotes at all.
-func defaultRemote(root string) (name string, ok bool) {
-	out, ok := git(root, "remote")
+// listRemotes reads the configured remotes and their URLs. An empty list is
+// normal for a repository that has never been pushed; ok is false only when
+// Git could not list the remotes at all.
+func listRemotes(root string) (remotes []remoteInfo, ok bool) {
+	out, ok := git(root, "remote", "-v")
 	if !ok {
-		return "", false
+		return nil, false
 	}
-	remotes := nonEmptyLines(out)
+	return parseGitRemotes(out), true
+}
+
+// pickDefaultRemote is the best-guess remote to suggest for a push: 'origin'
+// if it exists, else the only remote if there's exactly one, else 'origin' as
+// a last-resort guess.
+func pickDefaultRemote(remotes []remoteInfo) string {
 	for _, r := range remotes {
-		if strings.EqualFold(r, "origin") {
-			return "origin", true
+		if strings.EqualFold(r.name, "origin") {
+			return r.name
 		}
 	}
 	if len(remotes) == 1 {
-		return remotes[0], true
+		return remotes[0].name
 	}
-	return "origin", true
+	// With several remotes there is no reliable preference, so use Git's
+	// conventional name as the most useful suggestion.
+	return "origin"
+}
+
+// defaultRemote lists the remotes and picks the default one. ok is false when
+// git couldn't list the remotes at all.
+func defaultRemote(root string) (name string, ok bool) {
+	remotes, ok := listRemotes(root)
+	if !ok {
+		return "", false
+	}
+	return pickDefaultRemote(remotes), true
 }
 
 // ---------- trunk branch ----------
@@ -49,12 +67,12 @@ var remoteHeadRef = regexp.MustCompile(`^refs/remotes/[^/]+/(.+)$`)
 func resolveTrunk(root string) trunkInfo {
 	candidates := []string{"main", "master", "develop", "trunk"}
 
-	out, ok := git(root, "remote")
+	listed, ok := listRemotes(root)
 	if !ok {
 		return trunkInfo{err: "Could not list configured Git remotes."}
 	}
 	var remotes []string // 'origin' first, then the rest in order
-	for _, r := range nonEmptyLines(out) {
+	for _, r := range remoteNames(listed) {
 		if strings.EqualFold(r, "origin") {
 			remotes = append([]string{r}, remotes...)
 		} else {
@@ -79,6 +97,7 @@ func resolveTrunk(root string) trunkInfo {
 			}
 		}
 	}
+	// A local-only repository has no remote ref to prefer.
 	for _, c := range candidates {
 		if _, ok := git(root, "show-ref", "--verify", "--quiet", "refs/heads/"+c); ok {
 			return trunkInfo{ok: true, name: c, remoteName: c}
@@ -93,11 +112,12 @@ func resolveTrunk(root string) trunkInfo {
 // upstream is normal and counts as "not pushed". It relies on your last fetch, so a stale remote
 // ref can give a false "not pushed". ok is false only if git itself failed.
 func commitPushed(root, revision string) (ok, pushed bool, upstream string) {
-	out, code := gitCode(root, "rev-parse", "--abbrev-ref", "@{u}")
-	upstream = strings.TrimSpace(out)
-	if code != 0 || upstream == "" {
+	upstream = upstreamOf(root, "")
+	if upstream == "" {
 		return true, false, ""
 	}
+	// merge-base --is-ancestor communicates its answer through exit status:
+	// zero means the revision is reachable from the upstream branch.
 	switch _, code := gitCode(root, "merge-base", "--is-ancestor", revision, upstream); code {
 	case 0:
 		return true, true, upstream
@@ -107,23 +127,58 @@ func commitPushed(root, revision string) (ok, pushed bool, upstream string) {
 	return false, false, upstream
 }
 
-// ---------- recent commits ----------
+// ---------- commit log format ----------
 
-type commitInfo struct {
-	hash          string
-	date          time.Time
-	author        string
-	decoration    string // refs shown in the table (a remote copy is dropped when the local branch is on the same commit)
-	rawDecoration string // every ref, used for colouring
-	message       string
+// Every commit list (recent commits, log mode, graphs, file history) asks Git
+// for this one layout so that parseLogLines can read all of them. The fields
+// are hash::date::author::decoration::subject; the subject comes last so it
+// may itself contain "::".
+const (
+	commitLogFormat   = "%h::%ad::%an::%d::%s"
+	commitLogDateArg  = "--date=format:%Y-%m-%d %H:%M:%S"
+	commitLogDateEcho = "--date=format:'%Y-%m-%d %H:%M:%S'" // commitLogDateArg as shown to the user
+)
+
+// commitLogArgs returns the `git log` options that produce commitLogFormat
+// output. Callers add their own limits, ranges, and paths around them.
+func commitLogArgs() []string {
+	return []string{"--format=" + commitLogFormat, commitLogDateArg, "--decorate=short"}
 }
+
+// commitParents returns a commit's full parent hashes: none for the first
+// commit in a repository, one normally, and two or more for a merge.
+func commitParents(root, revision string) (parents []string, ok bool) {
+	out, ok := git(root, "show", "-s", "--format=%P", revision)
+	if !ok {
+		return nil, false
+	}
+	return strings.Fields(out), true
+}
+
+// ---------- recent commits ----------
 
 var (
 	logLine       = regexp.MustCompile(`^(.*?)([a-f0-9]{4,40})::(.*)$`)
 	decorationCap = regexp.MustCompile(`^\s*\(|\)$`)
 )
 
+// logDateLayout is how ezgit asks git to write dates (--date=format:%Y-%m-%d %H:%M:%S and
+// %(committerdate:format:...)), in Go's layout notation.
 const logDateLayout = "2006-01-02 15:04:05"
+
+// noDate stands in for a missing or unreadable date; it sorts after every real date in a newest-first
+// list.
+var noDate = time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// parseLogDate reads a date written in logDateLayout, or returns noDate when it can't, so a row with a
+// malformed date is still shown instead of being dropped.
+func parseLogDate(s string) time.Time {
+	t, err := time.Parse(logDateLayout, strings.TrimSpace(s))
+	if err != nil {
+		return noDate
+	}
+	return t
+}
 
 // dedupeDecoration drops 'origin/x' from a ref list when a local 'x' is on the same commit, so the
 // table doesn't show the same branch name twice.
@@ -147,6 +202,7 @@ func dedupeDecoration(raw string, remotes []string) string {
 	}
 
 	local := map[string]bool{}
+	// Record local branch names first; remote copies can then be removed in one pass.
 	for _, r := range refs {
 		if hasPrefixFold(r, "tag: ") {
 			continue
@@ -184,11 +240,8 @@ func parseLogLines(lines []string, remotes []string) []commitInfo {
 			continue
 		}
 		parts := strings.SplitN(m[3], "::", 4)
-		date, err := time.Parse(logDateLayout, strings.TrimSpace(parts[0]))
-		if err != nil {
-			date = time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)
-		}
-		c := commitInfo{hash: m[2], date: date}
+		// Keep malformed dates displayable instead of discarding an otherwise useful commit.
+		c := commitInfo{hash: m[2], date: parseLogDate(parts[0])}
 		if len(parts) > 1 {
 			c.author = strings.TrimSpace(parts[1])
 		}
@@ -204,28 +257,46 @@ func parseLogLines(lines []string, remotes []string) []commitInfo {
 	return commits
 }
 
+// isCommit reports whether rev (a hash, branch, tag, HEAD~2, ...) names a commit. --end-of-options
+// stops a rev that starts with "-" from being read as an option.
+func isCommit(root, rev string) bool {
+	_, ok := git(root, "rev-parse", "--verify", "--quiet", "--end-of-options", rev+"^{commit}")
+	return ok
+}
+
+// refExists reports whether a ref such as "HEAD", "MERGE_HEAD" or "refs/heads/main" exists.
+func refExists(root, ref string) bool {
+	_, ok := git(root, "rev-parse", "--verify", "--quiet", ref)
+	return ok
+}
+
+// hasCommits is false in a brand-new repository (or on an unborn branch), where HEAD names no commit yet.
+func hasCommits(root string) bool {
+	return refExists(root, "HEAD")
+}
+
 // recentCommits lists recent commits, optionally limited to a revision range or to commits that
 // touched given paths, and prints them as a table when a title is given. An empty repository is
 // not an error: it returns no commits. ok is false only if git failed (an error is printed).
 func recentCommits(root string, count int, title, revRange string, paths []string) (commits []commitInfo, ok bool) {
-	if _, ok := git(root, "rev-parse", "--verify", "HEAD"); !ok {
+	if !hasCommits(root) {
 		return nil, true
 	}
-	remotesOut, _ := git(root, "remote")
-	remotes := nonEmptyLines(remotesOut)
+	remoteList, _ := listRemotes(root)
+	remotes := remoteNames(remoteList)
 
-	const format = "%h::%ad::%an::%d::%s"
-	args := []string{"log", "-n", strconv.Itoa(count), "--format=" + format,
-		"--date=format:%Y-%m-%d %H:%M:%S", "--decorate=short"}
+	args := append([]string{"log", "-n", strconv.Itoa(count)}, commitLogArgs()...)
 	if revRange != "" {
-		args = append(args, revRange)
+		// split on spaces so a caller can pass several revisions, e.g. "HEAD --not --remotes=origin";
+		// Git never allows spaces in branch or tag names, so this can't split a name in two
+		args = append(args, strings.Fields(revRange)...)
 	}
 	if len(paths) > 0 {
 		args = append(args, "--")
 		args = append(args, paths...)
 	}
 
-	echo := fmt.Sprintf("git log -n %d --format=%s --date=format:'%%Y-%%m-%%d %%H:%%M:%%S' --decorate=short", count, format)
+	echo := fmt.Sprintf("git log -n %d --format=%s %s --decorate=short", count, commitLogFormat, commitLogDateEcho)
 	if revRange != "" {
 		echo += " " + revRange
 	}
@@ -252,6 +323,8 @@ func recentCommits(root string, count int, title, revRange string, paths []strin
 	commits = parseLogLines(nonEmptyLines(out), remotes)
 
 	if title != "" && len(commits) > 0 {
+		// Decorations are coloured by where the commit is referenced; the displayed
+		// decoration has already been simplified by parseLogLines.
 		say("Gray", title)
 		rows := make([][]cell, len(commits))
 		for i, c := range commits {

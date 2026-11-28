@@ -33,6 +33,7 @@ var ansi = map[string]string{
 	"Yellow": "93", "Blue": "94", "Magenta": "95", "Cyan": "96",
 }
 
+// paint wraps text in an ANSI colour sequence when colour output is enabled.
 func paint(color, s string) string {
 	code, ok := ansi[color]
 	if !useColor || !ok {
@@ -41,7 +42,10 @@ func paint(color, s string) string {
 	return "\x1b[" + code + "m" + s + "\x1b[0m"
 }
 
+// say prints one coloured line.
 func say(color, s string)       { fmt.Println(paint(color, s)) }
+
+// sayInline prints coloured text without adding a newline.
 func sayInline(color, s string) { fmt.Print(paint(color, s)) }
 
 // pad right-pads s with spaces to the given width, counting characters rather than bytes.
@@ -65,14 +69,21 @@ func fail(msg string, guidance ...string) {
 
 // ---------- running git ----------
 
+// gitCommand creates an exec.Cmd for Git, optionally rooted at a repository.
+// Keeping this setup in one place prevents captured and interactive commands
+// from gradually handling the -C argument differently.
+func gitCommand(root string, args ...string) *exec.Cmd {
+	if root != "" {
+		args = append([]string{"-C", root}, args...)
+	}
+	return exec.Command("git", args...)
+}
+
 // gitCode runs a git command, inside repo `root` when given, and returns its captured output and
 // its exit code (-1 if git could not be run at all). Some git commands use the exit code to say
 // something meaningful (for example merge-base --is-ancestor: 0 = yes, 1 = no, other = error).
 func gitCode(root string, args ...string) (string, int) {
-	if root != "" {
-		args = append([]string{"-C", root}, args...)
-	}
-	out, err := exec.Command("git", args...).Output()
+	out, err := gitCommand(root, args...).Output()
 	if err == nil {
 		return string(out), 0
 	}
@@ -91,6 +102,16 @@ func git(root string, args ...string) (string, bool) {
 	return out, code == 0
 }
 
+// gitInput runs a git command that reads from standard input, such as `git apply -` ("-" means
+// "read the patch from standard input"), and feeds it input. It returns everything git printed
+// (normal output and error messages together, so a failure can be explained) and whether it worked.
+func gitInput(root, input string, args ...string) (string, bool) {
+	cmd := gitCommand(root, args...)
+	cmd.Stdin = strings.NewReader(input)
+	out, err := cmd.CombinedOutput()
+	return string(out), err == nil
+}
+
 // runGit runs a git command inside `root` and lets its output go straight to the terminal (use
 // this when the person should see what git says, e.g. for `git add` or `git commit`). Git also
 // inherits our keyboard, so anything that needs an editor can open one.
@@ -100,14 +121,15 @@ func runGit(root string, args ...string) bool {
 
 // runGitQuiet is runGit with git's normal output thrown away (error messages are still shown).
 func runGitQuiet(root string, args ...string) bool {
-	cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+	// Keep stderr visible so a failed command still explains what went wrong.
+	cmd := gitCommand(root, args...)
 	cmd.Stdin, cmd.Stderr = os.Stdin, os.Stderr
 	return cmd.Run() == nil
 }
 
 // runGitEnv is runGit with extra environment variables (KEY=value) set for that one command.
 func runGitEnv(root string, extraEnv []string, args ...string) bool {
-	cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+	cmd := gitCommand(root, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if len(extraEnv) > 0 {
 		cmd.Env = append(os.Environ(), extraEnv...) // for duplicate names, the last one wins
@@ -115,9 +137,9 @@ func runGitEnv(root string, extraEnv []string, args ...string) bool {
 	return cmd.Run() == nil
 }
 
-// displayCommand renders a git command the way it is shown to the person: arguments containing
-// whitespace are wrapped in single quotes (PowerShell style) so it can be copied and re-run.
-func displayCommand(args []string) string {
+// quoteArgs joins arguments with spaces the way they are shown to the person: arguments containing
+// whitespace are wrapped in single quotes (PowerShell style) so the line can be copied and re-run.
+func quoteArgs(args []string) string {
 	parts := make([]string, len(args))
 	for i, a := range args {
 		if strings.ContainsAny(a, " \t\r\n") {
@@ -125,15 +147,25 @@ func displayCommand(args []string) string {
 		}
 		parts[i] = a
 	}
-	return "git " + strings.Join(parts, " ")
+	return strings.Join(parts, " ")
 }
 
-// preflight checks git is installed and we're inside a working tree, and returns the repo root.
-func preflight() string {
+// displayCommand renders a git command the way it is shown to the person (see quoteArgs).
+func displayCommand(args []string) string {
+	return "git " + quoteArgs(args)
+}
+
+// requireGit stops with an explanation when git isn't installed (or isn't on the PATH).
+func requireGit() {
 	if _, err := exec.LookPath("git"); err != nil {
 		fail("Error: 'git' command not found in this session PATH. Aborting.",
 			"Install Git and/or restart your terminal so 'git' is available, then try again.")
 	}
+}
+
+// preflight checks git is installed and we're inside a working tree, and returns the repo root.
+func preflight() string {
+	requireGit()
 	if out, ok := git("", "rev-parse", "--is-inside-work-tree"); !ok || strings.TrimSpace(out) != "true" {
 		fail("Error: you are not inside a Git working tree. Aborting.")
 	}
@@ -147,34 +179,29 @@ func preflight() string {
 
 // ---------- git status parsing ----------
 
-type entry struct{ code, path string }
-
 // parseStatus reads `git status --porcelain=v1 -z` output: NUL-separated "XY path" records. A
 // rename or copy is followed by an extra field holding the original path, which we skip.
 func parseStatus(raw string) []entry {
-	var fields []string
-	for _, f := range strings.Split(raw, "\x00") {
-		if f != "" {
-			fields = append(fields, f)
-		}
-	}
 	var out []entry
-	for i := 0; i < len(fields); i++ {
-		f := fields[i]
-		if len(f) < 4 {
-			continue
-		}
-		code, p := f[:2], f[3:]
-		if strings.ContainsAny(code, "RC") && i+1 < len(fields) {
-			i++
-		}
-		out = append(out, entry{code, p})
+	for _, record := range parseGitStatusZ(raw) {
+		out = append(out, entry{record.code, record.path})
 	}
 	return out
 }
 
+// readStatus runs `git status --porcelain=v1 -z` and parses it: every file with uncommitted
+// changes (staged, unstaged or untracked). ok is false when git could not read the status.
+func readStatus(root string) (entries []entry, ok bool) {
+	raw, ok := git(root, "status", "--porcelain=v1", "-z")
+	if !ok {
+		return nil, false
+	}
+	return parseStatus(raw), true
+}
+
 // describe maps a two-character status code to a human label and a display colour.
 func describe(code string) (label, color string) {
+	// The first status column describes the index; the second describes the work tree.
 	switch code {
 	case "M ":
 		return "Staged", "Green"
@@ -212,7 +239,9 @@ func describe(code string) (label, color string) {
 	return "Changed", "Gray"
 }
 
+// elapsed formats the time since t using a friendly whole-unit description.
 func elapsed(t time.Time) string {
+	// Use the largest useful whole unit, matching the friendly CLI wording.
 	d := time.Since(t)
 	switch {
 	case d.Minutes() < 1:
@@ -240,14 +269,39 @@ func norm(p string) string {
 // A cell is one piece of text in a table, with an optional colour name ("" = default colour).
 type cell struct{ text, color string }
 
-// table prints a table with dynamically sized columns, like Show-DynamicTable. Each row is a slice
-// of cells, one per header. With withIndex, a 1-based "ID" column is added on the left.
-// Prints nothing if there are no rows.
+// tableModel contains the content and display options for one table.
+// Commands construct this model; renderTable is responsible only for layout
+// and terminal output.
+type tableModel struct {
+	title     string
+	headers   []string
+	rows      [][]cell
+	withIndex bool
+}
+
+// makeTable keeps table construction consistent at call sites while allowing
+// the renderer to evolve independently from command workflows.
+func makeTable(title string, headers []string, rows [][]cell, withIndex bool) tableModel {
+	return tableModel{title: title, headers: headers, rows: rows, withIndex: withIndex}
+}
+
+// table preserves the existing simple table API for commands that do not need
+// to keep a table model around.
 func table(title string, headers []string, rows [][]cell, withIndex bool) {
-	if len(rows) == 0 {
+	renderTable(makeTable(title, headers, rows, withIndex))
+}
+
+// renderTable prints a table with dynamically sized columns, like
+// Show-DynamicTable. Each row is a slice of cells, one per header. With
+// withIndex, a 1-based "ID" column is added on the left.
+func renderTable(model tableModel) {
+	if len(model.rows) == 0 {
 		return
 	}
-	if withIndex {
+	// Add the visible IDs before measuring widths, so every displayed cell fits.
+	headers := model.headers
+	rows := model.rows
+	if model.withIndex {
 		headers = append([]string{"ID"}, headers...)
 		indexed := make([][]cell, len(rows))
 		for i, r := range rows {
@@ -280,9 +334,9 @@ func table(title string, headers []string, rows [][]cell, withIndex bool) {
 		return pad(text, widths[c]) + "  "
 	}
 
-	if title != "" {
+	if model.title != "" {
 		fmt.Println()
-		say("Gray", title)
+		say("Gray", model.title)
 	}
 	say("DarkGray", sep)
 	for c, h := range headers {
@@ -327,6 +381,14 @@ func prompt(text string) (line string, ok bool) {
 	return line, true
 }
 
+// confirmYes asks a y/q question and reports whether the answer was yes. Anything else (including
+// no input at all) counts as no, which is the safe choice before changing something.
+func confirmYes(question string) bool {
+	line, got := prompt(question + " Input 'y' for yes or 'q' to quit, and press enter")
+	fmt.Println()
+	return got && strings.EqualFold(strings.TrimSpace(line), "y")
+}
+
 var (
 	rangeToken  = regexp.MustCompile(`^(\d+)[.\-]{1,2}(\d+)$`) // 1-3, 1..3, 1.3
 	numberToken = regexp.MustCompile(`^\d+$`)
@@ -345,6 +407,8 @@ func resolveSelection(input string, limit int) (ids []int, reason string) {
 	include := map[int]bool{}
 	exclude := map[int]bool{}
 
+	// Parse all tokens before validating the final set, so a bad token cannot cause
+	// an earlier selection to be acted on.
 	for _, token := range strings.Fields(input) {
 		invalid := fmt.Sprintf("'%s' is not a valid ID or range.", token)
 		core := strings.TrimPrefix(token, "^")
@@ -410,6 +474,14 @@ func resolveSelection(input string, limit int) (ids []int, reason string) {
 	}
 	sort.Ints(ids)
 	return ids, ""
+}
+
+// expandAllSelection turns the friendly "a" shortcut into the full valid ID range.
+func expandAllSelection(input string, limit int) string {
+	if strings.EqualFold(strings.TrimSpace(input), "a") {
+		return fmt.Sprintf("1-%d", limit)
+	}
+	return input
 }
 
 // ---------- small text helpers ----------
@@ -511,7 +583,33 @@ func parseFlags(fs *flag.FlagSet, args []string) (code int, ok bool) {
 	return 0, true
 }
 
-// parseFlagsPos parses flags plus up to max positional arguments.
+// splitShortFlags lets Git-style bundled short flags work. Go's flag package reads "-am" as one flag
+// called "am", so each listed bundle (e.g. "am") is split into its single-letter flags ("-a", "-m")
+// before parsing. Only the listed bundles are split, and nothing after "--" is touched.
+func splitShortFlags(args []string, bundles ...string) []string {
+	out := make([]string, 0, len(args))
+	for i, a := range args {
+		if a == "--" {
+			return append(out, args[i:]...)
+		}
+		split := false
+		for _, b := range bundles {
+			if a == "-"+b {
+				for _, letter := range b {
+					out = append(out, "-"+string(letter))
+				}
+				split = true
+				break
+			}
+		}
+		if !split {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// parseFlagsPos parses flags plus up to max positional arguments (a negative max means no limit).
 func parseFlagsPos(fs *flag.FlagSet, args []string, max int) (pos []string, code int, ok bool) {
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -519,7 +617,7 @@ func parseFlagsPos(fs *flag.FlagSet, args []string, max int) (pos []string, code
 		}
 		return nil, 2, false
 	}
-	if fs.NArg() > max {
+	if max >= 0 && fs.NArg() > max {
 		fmt.Fprintf(os.Stderr, "%s: unexpected argument %q\n", fs.Name(), fs.Arg(max))
 		return nil, 2, false
 	}

@@ -102,3 +102,37 @@ func TestRunStatus_AheadOfUpstream(t *testing.T) {
 		t.Errorf("expected ahead count in status output, got:\n%s", out)
 	}
 }
+
+func TestRunStatus_CherryPickInProgress(t *testing.T) {
+	dir := initTempRepo(t)
+
+	mergeGit(t, dir, "switch", "-c", "feature")
+	commitMergeFile(t, dir, "README.md", "# Feature\n", "feature edit")
+	pick := mergeGit(t, dir, "rev-parse", "HEAD")
+	mergeGit(t, dir, "switch", "main")
+	commitMergeFile(t, dir, "README.md", "# Main\n", "main edit")
+	if _, ok := git(dir, "cherry-pick", pick); ok {
+		t.Fatal("expected the cherry-pick to stop on a conflict")
+	}
+
+	var code int
+	out := captureOutput(t, func() {
+		code = runStatus([]string{"--no-tip"})
+	})
+
+	if code != 0 {
+		t.Fatalf("runStatus() = %d, want 0", code)
+	}
+	for _, want := range []string{
+		"A cherry-pick is in progress",
+		"ezgit cherry-pick --continue",
+		"ezgit cherry-pick --abort",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "gitmerge") {
+		t.Errorf("a cherry-pick conflict should not suggest gitmerge:\n%s", out)
+	}
+}

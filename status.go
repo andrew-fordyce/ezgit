@@ -7,13 +7,13 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 )
 
 // statusTable prints one of the Status/Path tables used by `status`.
 func statusTable(title string, rows []entry) {
+	// Convert the compact status codes into the friendly labels used by the UI.
 	cells := make([][]cell, len(rows))
 	for i, r := range rows {
 		label, color := describe(r.code)
@@ -23,6 +23,7 @@ func statusTable(title string, rows []entry) {
 }
 
 func runStatus(args []string) int {
+	// Status is read-only: all later sections derive display data from Git queries.
 	fs, o := flagsFor("status")
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
@@ -36,18 +37,21 @@ func runStatus(args []string) int {
 		"The tables below split files the same way 'git status' does. Run 'whatdo' to also list every command in this toolbox.")
 
 	// 2. gather state
-	branchOut, _ := git(root, "branch", "--show-current")
-	branch := strings.TrimSpace(branchOut)
+	branch := checkedOutBranch(root)
 	detached := branch == ""
 
-	_, mergeInProgress := git(root, "rev-parse", "-q", "--verify", "MERGE_HEAD")
+	state, _ := readRepoState(root)
+	// op is whichever multi-step operation (merge, rebase, cherry-pick, revert, bisect) is part-way
+	// through, or opNone. steps holds the commands that finish or cancel it.
+	op := state.operation()
+	steps := op.steps()
 
 	say("DarkGray", "Checking working tree status: git status --porcelain=v1 -z")
-	raw, ok := git(root, "status", "--porcelain=v1", "-z")
+	entries, ok := readStatus(root)
 	if !ok {
 		fail("Error: could not inspect working tree status. Aborting.")
 	}
-	entries := parseStatus(raw)
+	// Keep output stable so the same file is easy to find between invocations.
 	sort.SliceStable(entries, func(i, j int) bool {
 		a, b := strings.ToLower(entries[i].path), strings.ToLower(entries[j].path)
 		if a != b {
@@ -61,6 +65,7 @@ func runStatus(args []string) int {
 	conflictCodes := map[string]bool{"UU": true, "AA": true, "DD": true, "UA": true, "AU": true, "UD": true, "DU": true}
 	var conflicts, staged, notStaged, untracked []entry
 	for _, e := range entries {
+		// Porcelain's X column describes the index and Y describes the worktree.
 		switch {
 		case conflictCodes[e.code]:
 			conflicts = append(conflicts, e)
@@ -80,19 +85,14 @@ func runStatus(args []string) int {
 	unstagedCount := len(notStaged) + len(untracked)
 	dirtyCount := len(entries)
 
-	upOut, upOK := git(root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
-	upstream := strings.TrimSpace(upOut)
-	hasUpstream := upOK && upstream != ""
+	upstream := upstreamOf(root, "")
+	hasUpstream := upstream != ""
 
 	ahead, behind := 0, 0
 	if hasUpstream {
-		say("DarkGray", fmt.Sprintf("Comparing with %s: git rev-list --left-right --count %s...HEAD", upstream, upstream))
-		if out, ok := git(root, "rev-list", "--left-right", "--count", upstream+"...HEAD"); ok {
-			if p := strings.Fields(out); len(p) >= 2 {
-				behind, _ = strconv.Atoi(p[0])
-				ahead, _ = strconv.Atoi(p[1])
-			}
-		}
+		// rev-list counts each side of the three-dot comparison independently.
+		say("DarkGray", fmt.Sprintf("Comparing with %s: git rev-list --left-right --count HEAD...%s", upstream, upstream))
+		ahead, behind, _ = aheadBehind(root, "HEAD", upstream)
 	}
 
 	say("DarkGray", "Counting stashes: git stash list")
@@ -106,14 +106,12 @@ func runStatus(args []string) int {
 
 	// prefer 'origin', else the sole remote, else guess 'origin'. As in the PowerShell original,
 	// "has a remote" only means that listing remotes worked.
-	remoteName := "origin"
-	remotesOut, hasRemote := git(root, "remote")
-	if names := strings.Fields(remotesOut); len(names) == 1 {
-		remoteName = names[0]
-	}
+	remotes, hasRemote := listRemotes(root)
+	remoteName := pickDefaultRemote(remotes)
 
 	lastFetch := "never"
 	if p, ok := git(root, "rev-parse", "--git-path", "FETCH_HEAD"); ok {
+		// FETCH_HEAD is repository-relative in some setups, so resolve it against root.
 		if p = strings.TrimSpace(p); p != "" {
 			if !filepath.IsAbs(p) {
 				p = filepath.Join(root, p)
@@ -153,8 +151,17 @@ func runStatus(args []string) int {
 			say(color, fmt.Sprintf("Compared with '%s': %s.", upstream, strings.Join(drift, ", ")))
 		}
 	}
-	if mergeInProgress {
-		say("Yellow", "A merge is in progress - resolve any conflicts, then commit to finish it.")
+	if op != opNone {
+		say("Yellow", operationStatusLine(op, state))
+		if hint := steps.continueHint(); hint != "" {
+			say("Yellow", "  To finish it:  "+hint)
+		}
+		if hint := steps.skipHint(); hint != "" {
+			say("Yellow", "  To skip the commit it stopped on:  "+hint)
+		}
+		if hint := steps.abortHint(); hint != "" {
+			say("Yellow", "  To cancel it and go back to how things were:  "+hint)
+		}
 	}
 	if stashCount > 0 {
 		say("DarkGray", fmt.Sprintf("  %d stash(es) saved.", stashCount))
@@ -164,6 +171,7 @@ func runStatus(args []string) int {
 		fmt.Println()
 		say("Green", "Nothing to commit, working tree clean.")
 	} else {
+		// A file can appear in both tables when it was edited after staging.
 		for _, t := range []struct {
 			title string
 			rows  []entry
@@ -197,7 +205,14 @@ func runStatus(args []string) int {
 	if detached {
 		add("gitswitch", "get back onto a real branch before you lose track of this work")
 	}
-	if conflictCount > 0 {
+	if hint := steps.continueHint(); hint != "" {
+		// Point at the in-progress operation's own continue command, whatever it is.
+		if conflictCount > 0 {
+			add(hint, fmt.Sprintf("resolve the %d conflicted file(s), stage them, then finish the %s", conflictCount, op))
+		} else {
+			add(hint, fmt.Sprintf("finish the %s that is in progress", op))
+		}
+	} else if conflictCount > 0 {
 		add("gitmerge", fmt.Sprintf("resolve the %d conflicted file(s) and finish the merge", conflictCount))
 	}
 	if dirtyCount > 0 {
@@ -218,14 +233,14 @@ func runStatus(args []string) int {
 	}
 	if !detached {
 		if hasRemote {
-			add("git fetch "+remoteName, "update your local view of the remote branches before comparing or merging")
+			add("ezgit fetch", "update your local view of the remote branches before comparing or merging")
 		}
 		if !hasUpstream {
-			add("git push -u "+remoteName+" HEAD", "publish this branch so it's backed up and visible to the team")
+			add("ezgit push", "publish this branch to "+remoteName+" so it's backed up and visible to the team")
 		} else if behind > 0 && conflictCount == 0 {
-			add("gitmerge", fmt.Sprintf("pull in %d upstream commit(s) and resolve any drift", behind))
+			add("ezgit pull", fmt.Sprintf("bring in %d upstream commit(s) and resolve any drift", behind))
 		} else if ahead > 0 && dirtyCount == 0 {
-			add("git push", fmt.Sprintf("upload your %d local commit(s) to the remote", ahead))
+			add("ezgit push", fmt.Sprintf("upload your %d local commit(s) to the remote", ahead))
 		}
 	}
 	if stashCount > 0 {
@@ -261,4 +276,20 @@ func runStatus(args []string) int {
 	}
 	fmt.Println()
 	return 0
+}
+
+// operationStatusLine describes the in-progress operation in one sentence, e.g.
+// "A rebase is in progress (stopped at step 3 of 7)."
+func operationStatusLine(op gitOperation, state repoState) string {
+	progress := ""
+	switch {
+	case op == opRebase && state.rebase != nil && state.rebase.total > 0:
+		progress = fmt.Sprintf(" (stopped at step %d of %d)", state.rebase.step, state.rebase.total)
+	case state.sequence != nil && state.sequence.op == op && len(state.sequence.remaining) > 0:
+		progress = fmt.Sprintf(" (%d commit(s) still to go, including the one it stopped on)", len(state.sequence.remaining))
+	}
+	if op == opBisect {
+		return "A bisect is in progress - Git is helping you hunt for the commit that introduced a problem."
+	}
+	return fmt.Sprintf("A %s is in progress%s - resolve any conflicts and stage the files, then finish or cancel it.", op, progress)
 }

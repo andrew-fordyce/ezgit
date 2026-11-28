@@ -27,6 +27,8 @@ import (
 // errBlock prints a red error surrounded by blank lines. errLine is for when a blank line has just
 // been printed already (for example after a prompt).
 func errBlock(msg string) { fmt.Println(); say("Red", msg); fmt.Println() }
+
+// errLine prints a red error when the caller has already arranged the surrounding spacing.
 func errLine(msg string)  { say("Red", msg); fmt.Println() }
 
 // ---------- editor ----------
@@ -186,14 +188,14 @@ func stagedChangesTable(root, title string) (ok bool) {
 	// line-change volume for the +/- columns (staged changes = index vs HEAD)
 	say("DarkGray", "Retrieving staged line-change volume: git diff --cached --numstat")
 	numOut, _ := git(root, "-c", "core.quotepath=off", "diff", "--cached", "--numstat")
-	stats := parseNumstat(numOut)
+	stats := parseGitNumstat(numOut)
 
 	type row struct {
 		modified time.Time
 		code     string
 		fileName string
 		dir      string
-		stat     numstat
+		stat     fileStats
 	}
 	var rows []row
 	for _, line := range strings.Split(diffOut, "\n") {
@@ -263,7 +265,7 @@ type fixupTarget struct {
 	upstream      string
 	canSquash     bool
 	blockReason   string
-	rebaseBase    []string // what to rebase onto: `--root`, or `<hash>~1`
+	rebase        rebaseRequest // what to rebase: from `<hash>~1`, or `--root` for the very first commit
 }
 
 // pickerLevel is one list of commits the fixup picker can show; 's' at the prompt moves to the next.
@@ -414,33 +416,14 @@ func chooseFixupTarget(root string, stagedCount, fixupCount int) (t fixupTarget,
 	}
 	t.pushed, t.upstream = pushed, upstream
 
-	// parent count: 0 = root commit (use rebase --root), 1 = normal, >1 = merge commit
-	parentLine, good := git(root, "rev-list", "--parents", "-n", "1", t.hash)
-	if !good || strings.TrimSpace(parentLine) == "" {
-		errLine(fmt.Sprintf("Error: could not inspect commit %s. Aborting.", t.hash))
-		return t, 1, false
-	}
-	parentCount := len(strings.Fields(parentLine)) - 1
-
-	// any merge between the target and HEAD would be flattened by the rebase
-	mergesOut, good := git(root, "rev-list", "--merges", t.hash+"..HEAD")
+	// what to rebase onto (the target's parent, or --root), and whether a merge would get in the way
+	// (rewriteCheck in rebase.go is shared with `ezgit rebase -i`)
+	base, blockReason, good := rewriteCheck(root, t.hash)
 	if !good {
-		errLine(fmt.Sprintf("Error: could not inspect the commits after %s. Aborting.", t.hash))
+		errLine(fmt.Sprintf("Error: could not inspect commit %s and the commits after it. Aborting.", t.hash))
 		return t, 1, false
 	}
-
-	t.canSquash = true
-	switch {
-	case parentCount > 1:
-		t.canSquash, t.blockReason = false, fmt.Sprintf("commit %s is a merge commit", t.hash)
-	case len(nonEmptyLines(mergesOut)) > 0:
-		t.canSquash, t.blockReason = false, fmt.Sprintf("there is a merge commit between %s and your latest commit", t.hash)
-	}
-	if parentCount == 0 {
-		t.rebaseBase = []string{"--root"}
-	} else {
-		t.rebaseBase = []string{t.hash + "~1"}
-	}
+	t.rebase, t.blockReason, t.canSquash = base, blockReason, blockReason == ""
 	return t, 0, true
 }
 
@@ -458,7 +441,9 @@ func afterCommit(root string, amend, fixup, wasPushed bool, target fixupTarget) 
 	fixupSquashed := false
 
 	if fixup {
-		rebaseCmd := "git rebase -i --autosquash --autostash " + strings.Join(target.rebaseBase, " ")
+		req := target.rebase
+		req.interactive, req.autosquash, req.autostash = true, true, true
+		rebaseCmd := displayCommand(req.args())
 
 		fmt.Println()
 		if !target.canSquash {
@@ -484,16 +469,10 @@ func afterCommit(root string, amend, fixup, wasPushed bool, target fixupTarget) 
 			case strings.EqualFold(choice, "s"):
 				say("DarkGray", "Squashing fixup: "+rebaseCmd)
 				// 'true' accepts the autosquashed todo list as-is instead of opening an editor
-				args := append([]string{"rebase", "-i", "--autosquash", "--autostash"}, target.rebaseBase...)
-				if !runGitEnv(root, []string{"GIT_SEQUENCE_EDITOR=true"}, args...) {
+				if !runGitEnv(root, []string{"GIT_SEQUENCE_EDITOR=true"}, req.args()...) {
 					fmt.Println()
 					say("Red", "Error: the rebase did not complete. Your fixup commit has been made, but is not yet squashed.")
-					fmt.Println("If git stopped on conflicts, resolve them, stage the files, then run:")
-					say("Magenta", "git rebase --continue")
-					fmt.Println("To put everything back as it was before the rebase, run:")
-					say("Magenta", "git rebase --abort")
-					fmt.Println()
-					return 1
+					return explainRebaseStop(root)
 				}
 				fixupSquashed = true
 				doneMsg = "Fixup squashed"
@@ -530,30 +509,23 @@ func afterCommit(root string, amend, fixup, wasPushed bool, target fixupTarget) 
 		fmt.Println()
 		say("Green", doneMsg+".")
 		fmt.Println()
-		fmt.Println("The original commit was already on the remote, so a normal push will be rejected. To update it, run:")
-		say("Magenta", "git push --force-with-lease")
-		fmt.Println()
-		fmt.Println("Unlike --force, this refuses to overwrite the remote if someone else has pushed to the branch since you last fetched.")
+		adviseForcePush()
 		fmt.Println()
 		return 0
 	}
 
-	// no upstream is a normal state (non-zero exit), so it is not treated as an error
-	upOut, upCode := gitCode(root, "rev-parse", "--abbrev-ref", currentBranch+"@{u}")
-	upstreamFull := strings.TrimSpace(upOut)
-	if upCode != 0 {
-		upstreamFull = ""
-	}
+	// no upstream is a normal state, so it is not treated as an error
+	upstreamFull := upstreamOf(root, currentBranch)
 
 	if upstreamFull == "" {
-		remotesOut, ok := git(root, "remote")
+		remotes, ok := listRemotes(root)
 		if !ok {
 			fmt.Println()
 			say("Yellow", doneMsg+", but the list of remotes could not be read, so push guidance was skipped.")
 			fmt.Println()
 			return 0
 		}
-		if len(nonEmptyLines(remotesOut)) == 0 {
+		if len(remotes) == 0 {
 			fmt.Println()
 			say("Yellow", doneMsg+". Warning: This repository does not have a remote yet.")
 			fmt.Println()
@@ -563,11 +535,7 @@ func afterCommit(root string, amend, fixup, wasPushed bool, target fixupTarget) 
 			fmt.Println()
 			fmt.Println("The first command links this local repository to the remote; the second uploads your branch and sets its upstream.")
 		} else {
-			remoteName, ok := defaultRemote(root)
-			if !ok {
-				errBlock("Error: could not determine the default remote. Could not list configured Git remotes. Aborting.")
-				return 1
-			}
+			remoteName := pickDefaultRemote(remotes)
 			fmt.Println()
 			say("Yellow", doneMsg+". Warning: this branch is not tracking a remote (upstream) branch on GitHub.")
 			fmt.Println()
@@ -606,27 +574,34 @@ func afterCommit(root string, amend, fixup, wasPushed bool, target fixupTarget) 
 
 // ---------- the command ----------
 
+// usageError reports invalid command-line usage and returns the standard failure code.
 func usageError(msg string) int {
-	fmt.Fprintln(os.Stderr, "ezgit commit: "+msg)
+	fmt.Fprintln(os.Stderr, "ezgit: "+msg)
 	return 2
 }
 
+// runCommit parses commit options, validates the repository, and creates the commit.
 func runCommit(args []string) int {
 	fs, o := flagsFor("commit")
 	fetch := fs.Bool("fetch", false, "run `git fetch --all` before the drift check")
 	branchTarget := fs.String("branch-target", "", "branch to check for drift (default: your upstream, then the trunk branch)")
 	amendFlag := fs.Bool("amend", false, "add the staged changes to your last commit (optionally rewording it)")
 	fixupFlag := fs.Bool("fixup", false, "make a fixup commit for an earlier commit you pick, then offer to squash it in")
+	addFirst := fs.Bool("a", false, "open ezgit add first so you can pick the files to stage, then commit them")
+	message := fs.String("m", "", "the commit message, so you aren't asked for one")
 	var maxCommits int
 	fs.IntVar(&maxCommits, "n", 20, "commits to show (see --max-commits)")
 	fs.IntVar(&maxCommits, "max-commits", 20, "table size when nothing is staged (default 5); with --fixup, how many older commits to add when widening (default 20)")
-	if code, ok := parseFlags(fs, args); !ok {
+	if code, ok := parseFlags(fs, splitShortFlags(args, "am")); !ok {
 		return code
 	}
-	maxSet := false
+	maxSet, messageSet := false, false
 	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "n" || f.Name == "max-commits" {
+		switch f.Name {
+		case "n", "max-commits":
 			maxSet = true
+		case "m":
+			messageSet = true
 		}
 	})
 	switch {
@@ -634,10 +609,26 @@ func runCommit(args []string) int {
 		return usageError("--amend and --fixup can't be used together")
 	case (*amendFlag || *fixupFlag) && (*fetch || *branchTarget != ""):
 		return usageError("--fetch and --branch-target only apply to a normal commit (the drift check is skipped when amending or fixing up)")
+	case *fixupFlag && messageSet:
+		return usageError("-m can't be used with --fixup: a fixup commit takes its message from the commit it fixes")
+	case messageSet && strings.TrimSpace(*message) == "":
+		return usageError("-m needs a message; leave -m out to be asked for one")
 	case maxCommits < 1 || maxCommits > 200:
 		return usageError("--max-commits must be between 1 and 200")
 	}
 	amend, fixup := *amendFlag, *fixupFlag
+
+	// -a runs the normal interactive add first, so you still choose each file by ID; it never stages
+	// everything blindly the way `git commit -a` (or `git add .`) does
+	if *addFirst {
+		addArgs := []string{}
+		if o.noTip {
+			addArgs = append(addArgs, "--no-tip")
+		}
+		if code, carryOn := addChanges(addArgs); !carryOn {
+			return code
+		}
+	}
 
 	// --max-commits sets the table size in the nothing-staged view, and how many older commits are
 	// added when widening the fixup picker before its final "all commits" level
@@ -651,17 +642,16 @@ func runCommit(args []string) int {
 	root := preflight()
 	showTip(*o, "A commit is a saved snapshot of your staged changes, with a message describing what and why.\n"+
 		"This function creates a commit from changes that are already staged.\n"+
-		"Use gitadd first if you need to choose files to stage.\n"+
+		"Use gitadd first if you need to choose files to stage, or -a to choose them as part of this command.\n"+
 		"Use -Amend to add changes to your last commit, or -Fixup to add them to an older one.")
 
 	// 2. check for staged changes
 	say("DarkGray", "Checking working tree status: git status")
-	raw, ok := git(root, "status", "--porcelain=v1", "-z")
+	entries, ok := readStatus(root)
 	if !ok {
 		errBlock("Error: could not inspect working tree status. Aborting.")
 		return 1
 	}
-	entries := parseStatus(raw)
 	stagedCount := 0
 	for _, e := range entries {
 		if len(e.code) >= 2 && !strings.ContainsRune(" ?!", rune(e.code[0])) {
@@ -730,7 +720,7 @@ func runCommit(args []string) int {
 	// 3. amend preflight
 	wasPushed := false
 	if amend {
-		if _, ok := git(root, "rev-parse", "--verify", "HEAD"); !ok {
+		if !hasCommits(root) {
 			errBlock("Error: there is no commit to amend yet. Aborting.")
 			return 1
 		}
@@ -743,13 +733,8 @@ func runCommit(args []string) int {
 			return 1
 		}
 
-		// no upstream is a normal state (non-zero exit), so it is not treated as an error
-		upOut, upCode := gitCode(root, "rev-parse", "--abbrev-ref", "@{u}")
-		upstreamRef := strings.TrimSpace(upOut)
-		if upCode != 0 {
-			upstreamRef = ""
-		}
-		if upstreamRef != "" {
+		// no upstream is a normal state, so it is not treated as an error
+		if upstreamRef := upstreamOf(root, ""); upstreamRef != "" {
 			// exit 0 = HEAD is already on the upstream, 1 = it is not, anything else = a real error
 			switch _, code := gitCode(root, "merge-base", "--is-ancestor", "HEAD", upstreamRef); code {
 			case 0:
@@ -835,6 +820,10 @@ func runCommit(args []string) int {
 
 	// 7. commit
 	askMessage := func(promptText string) (msg string, ok bool) {
+		// -m already gave the message, so there is nothing to ask
+		if messageSet {
+			return *message, true
+		}
 		const editorNote = "Editor options: you can input 'e' to open the message in your configured editor or 'v' for Vim"
 		say("DarkGray", editorNote)
 		line, gotInput := prompt(promptText)

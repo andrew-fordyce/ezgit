@@ -15,8 +15,8 @@ func TestParseNumstat(t *testing.T) {
 		"-\t-\tassets/logo.png",
 	}, "\n")
 
-	got := parseNumstat(out)
-	want := map[string]numstat{
+	got := parseGitNumstat(out)
+	want := map[string]fileStats{
 		"main.go":         {insertions: 12, deletions: 3},
 		"dir/new/file.go": {insertions: 5, deletions: 0},
 		"sub/renamed.txt": {insertions: 1, deletions: 1},
@@ -24,7 +24,7 @@ func TestParseNumstat(t *testing.T) {
 	}
 
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("parseNumstat() = %+v, want %+v", got, want)
+		t.Fatalf("parseGitNumstat() = %+v, want %+v", got, want)
 	}
 }
 
@@ -159,5 +159,33 @@ func TestRunAdd_StashSwitch(t *testing.T) {
 	raw, _ := git(dir, "status", "--porcelain=v1", "-z")
 	if len(parseStatus(raw)) != 0 {
 		t.Fatalf("expected working tree to be clean after stash, got %+v", parseStatus(raw))
+	}
+}
+
+func TestRunAdd_UnstageSwitchHandsOverToUnstage(t *testing.T) {
+	dir := initTempRepo(t)
+
+	writeRepoFile(t, dir, "staged.txt", "staged\n")
+	if _, ok := git(dir, "add", "staged.txt"); !ok {
+		t.Fatal("git add failed")
+	}
+	writeRepoFile(t, dir, "README.md", "# Changed\n")
+	// "u" switches add over to unstage; "a" then unstages everything there.
+	setMockStdin(t, "u\na\n")
+
+	var code int
+	out := captureOutput(t, func() {
+		code = runAdd([]string{"--no-tip"})
+	})
+
+	if code != 0 {
+		t.Fatalf("runAdd() = %d, want 0\n%s", code, out)
+	}
+	if !strings.Contains(out, "Handing over to: ezgit unstage") {
+		t.Errorf("expected hand-off message, got:\n%s", out)
+	}
+	staged, _ := git(dir, "diff", "--cached", "--name-only")
+	if strings.TrimSpace(staged) != "" {
+		t.Fatalf("expected nothing staged after unstaging, got %q", staged)
 	}
 }

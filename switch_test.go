@@ -27,7 +27,7 @@ func TestMatchesFilter(t *testing.T) {
 func TestArrangeAndFirstWithDate(t *testing.T) {
 	older := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 	newer := older.Add(24 * time.Hour)
-	branches := []branchRef{
+	branches := []branchItem{
 		{name: "older", date: older, kind: "Local"},
 		{name: "newer", date: newer, kind: "Local"},
 	}
