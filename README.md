@@ -86,8 +86,11 @@ Suggested order
     First data structure, ezgit status: the entry struct and parseStatus, coloured output, then tables. Write your first table-driven test.
     Keyboard input, ezgit add: prompt, then the "1-3 5 ^2" grammar. It's small, tricky and fully testable, so copy its tests first and write code until they pass.
     Flags: flagsFor, parseFlags and --no-tip.
+    branching: branch/switch
 -->
-    Commands that only read: diff, log, <!-- branch/switch, --> show, blame.
+    Commands that only read: diff
+    
+    then do log, show, blame.
     Commands that change files: <!-- commit, --> unstage, stash, clean, rm, mv, undo.
     Remotes: init, clone, remote, tag, fetch, pull, push.
     Operations that can stop halfway: detecting a merge or rebase in progress and the conflict advice, then merge, cherry-pick, rebase, reflog.
