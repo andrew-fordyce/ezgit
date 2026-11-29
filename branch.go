@@ -224,15 +224,6 @@ func runBranch(args []string) int {
 		return 1
 	}
 
-
-
-
-
-
-
-
-
-
 	trunk := resolveTrunk(root)
 	if trunk.ok {
 		found := false
@@ -253,8 +244,6 @@ func runBranch(args []string) int {
 			}
 		}
 	}
-
-
 
 	total := len(choices)
 	if total > maxBranches {
@@ -280,8 +269,6 @@ func runBranch(args []string) int {
 		sort.SliceStable(choices, func(i, j int) bool { return choices[i].date.After(choices[j].date) })
 	}
 
-
-
 	if total > len(choices) {
 		extra := ", plus your current branch"
 		if trunk.ok {
@@ -290,16 +277,12 @@ func runBranch(args []string) int {
 		say("DarkGray", fmt.Sprintf("Showing %d most recently committed branches of %d total%s.", len(choices), total, extra))
 	}
 
-
-
 	detached := true
 	currentOut, _ := git(root, "symbolic-ref", "--quiet", "--short", "HEAD")
 	current := strings.TrimSpace(currentOut)
 	if current != "" {
 		detached = false
 	}
-
-
 
 	defaultDescription := "HEAD"
 	if !detached {
@@ -311,8 +294,6 @@ func runBranch(args []string) int {
 		}
 	}
 
-
-	
 	base, selected := selectBranch(choices, "Branches available as a base:", defaultDescription, detached, true, true)
 	if !selected {
 		fmt.Println("Quit.")
