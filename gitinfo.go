@@ -130,7 +130,7 @@ const (
 // commitLogArgs returns the git log options that produce the commitLogFormat output that is
 // desired, callers add their own limits, range, path, etc around them
 func commitLogArgs() []string {
-	return []string{"--format=" + commitLogFormat, commitLogDateArg, "--decorate-short"}
+	return []string{"--format=" + commitLogFormat, commitLogDateArg, "--decorate=short"}
 }
 
 // ---------- recent commits ----------

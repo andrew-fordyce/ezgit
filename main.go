@@ -29,6 +29,7 @@ var commands = []command{
 	{"merge", "check whether you're behind the remote and merge the updates", runMerge},
 	{"branch", "interactively create a new branch from an existing one", runBranch},
 	{"diff", "choose changed files and show their patches (--staged: only staged changes; a..b or --commits: any two commits)", runDiff},
+	{"log", "browse git logs", runLog},
 }
 
 func usage(w io.Writer) {
