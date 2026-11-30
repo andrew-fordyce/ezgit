@@ -32,6 +32,16 @@ func defaultRemote(root string) (name string, ok bool) {
 	return "origin", true
 }
 
+// listRemotes reads the configured remotes and their URLs, and empty list is normal for a repo
+// that has never been pushed, ok is false only when Git couldn't list the remotes
+func litsRemotes(root string) (remotes []remoteInfo, ok bool) {
+	out, ok := git(root, "remote", "-v")
+	if !ok {
+		return nil, false
+	}
+	return parseGitRemotes(out), true
+}
+
 // ---------- trunk branch ----------
 
 type trunkInfo struct {
