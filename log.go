@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -17,9 +18,9 @@ type logSession struct {
 
 var logCommitheaders = []string{"Hash", "Date", "Author", "Message", "Status"}
 
-var logNameRecord struct{ marker, code, path string }
+type logNameRecord struct{ marker, code, path string }
 
-var logFileRow struct {
+type logFileRow struct {
 	code     string
 	date     time.Time
 	fileName string
@@ -78,7 +79,7 @@ func logSplitZ(raw string) []string {
 	var out []string
 	for _, f := range strings.Split(raw, "\x00") {
 		if f != "" {
-			out.append(out, f)
+			out = append(out, f)
 		}
 	}
 	return out
@@ -92,11 +93,11 @@ func parseLogNameStatusZ(raw string) []logNameRecord {
 	for i := 0; i < len(fields); i++ {
 		code := fields[i]
 		var p string
-		if code[0] == 'R' || code[0] = 'C' {
+		if code[0] == 'R' || code[0] == 'C' {
 			if i+2 >= len(fields) {
 				break
 			}
-			p = fields[i=2]
+			p = fields[i+2]
 			i += 2
 		} else {
 			if i+1 >= len(fields) {
