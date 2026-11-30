@@ -4,6 +4,8 @@ package main
 
 import (
 	"fmt"
+	"strconv"
+	"strings"
 )
 
 type logSession struct {
@@ -42,6 +44,19 @@ func chooseCommit(commits []commitInfo) (commitInfo, bool) {
 		return commitInfo{}, false
 	}
 	return commits[index], true
+}
+
+// logIsDigits tells us whether a string can be interpreted as a numeric menu choice
+func logIsDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func runLog(args []string) int {
@@ -86,10 +101,32 @@ func (s *logSession) commitMode() int {
 	}
 	table("Recent commits", logCommitheaders, logCommitRows(commits), true)
 
-	chosen, ok := chooseCommit(commits)
-	if !ok {
+	fmt.Println()
+	pick, ok := prompt("Input ID of commit to inspect, [blank] = default: 1, or 'q' to quit, and press enter")
+	fmt.Println()
+	pick = strings.TrimSpace(pick)
+
+	// handle quit
+	if !ok || strings.EqualFold(pick, "q") {
+		fmt.Println("Quit.")
 		return 0
 	}
-	fmt.Println("Your choice: ", chosen.hash)
+	// blank default pick
+	if pick == "" {
+		pick = "1"
+	}
+	// not a number
+	if !logIsDigits(pick) {
+		errBlock(fmt.Sprintf("Error: invlalid input '%s', input a single commit ID", pick))
+		return 1
+	}
+	// not in range
+	id, err := strconv.Atoi(pick)
+	if err != nil || id < 1 || id > len(commits) {
+		errBlock(fmt.Sprintf("Error: ID '%s' is out of range (1-%d). Aborting.", pick, len(commits)))
+		return 1
+	}
+	chosen := commits[id-1]
+	fmt.Println("You picked", chosen.hash)
 	return 0
 }
