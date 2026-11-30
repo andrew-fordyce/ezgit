@@ -474,7 +474,7 @@ func (s *logSession) showCommit(chosen commitInfo) int {
 			path: rec.path, ins: st.ins, del: st.del, binary: st.binary,
 		}
 	}
-	logSortRows(rows)
+	logSortRows(all)
 
 	// a carried filter that matches nothing is dropped so the first table isn't empty
 	if s.filter != "" && len(logFilterRows(all, s.filter)) == 0 {
