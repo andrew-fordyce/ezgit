@@ -115,6 +115,19 @@ func TestDisplayCommand(t *testing.T) {
 	if got != want {
 		t.Fatalf("displayCommand() = %q, want %q", got, want)
 	}
+
+	got = displayCommand([]string{"log", "--date=format:%Y-%m-%d %H:%M:%S"})
+	want = "git log '--date=format:%Y-%m-%d %H:%M:%S'"
+	if got != want {
+		t.Fatalf("displayCommand() with spaced argument = %q, want %q", got, want)
+	}
+}
+
+func TestCommitLogArgs(t *testing.T) {
+	want := []string{"--format=" + commitLogFormat, commitLogDateArg, "--decorate=short"}
+	if got := commitLogArgs(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("commitLogArgs() = %v, want %v", got, want)
+	}
 }
 
 func TestDescribe(t *testing.T) {

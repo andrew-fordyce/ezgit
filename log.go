@@ -4,7 +4,6 @@ package main
 
 import (
 	"fmt"
-	"strings"
 )
 
 type logSession struct {
@@ -45,7 +44,7 @@ func chooseCommit(commits []commitInfo) (commitInfo, bool) {
 	return commits[index], true
 }
 
-func runLog() int {
+func runLog(args []string) int {
 
 	fs, _ := flagsFor("log", "")
 	var maxCommits int
@@ -73,7 +72,7 @@ func (s *logSession) commitMode() int {
 
 	args := append([]string{"log"}, commitLogArgs()...)
 	args = append(args, fmt.Sprintf("-%d", s.max))
-	say("DarkGray", "Retrieving commit history: git "+strings.Join(args, " "))
+	say("DarkGray", "Retrieving commit history: "+displayCommand(args))
 
 	out, ok := git(s.root, args...)
 	if !ok {
