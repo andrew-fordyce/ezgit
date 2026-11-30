@@ -8,9 +8,9 @@ import (
 )
 
 type logSession struct {
-	root string
-	remotes []strings
-	max int
+	root    string
+	remotes []string
+	max     int
 }
 
 var logCommitheaders = []string{"Hash", "Date", "Author", "Message", "Status"}
@@ -21,7 +21,7 @@ func logCommitRows(commits []commitInfo) [][]cell {
 		rows[i] = []cell{
 			{c.hash, ""},
 			{c.date.Format(logDateLayout), "DarkGray"},
-			[truncate(c.author, 25), "Gray"],
+			{truncate(c.author, 25), "Gray"},
 			{truncate(c.message, 50), ""},
 			{c.decoration, "Gray"},
 		}
@@ -33,7 +33,7 @@ func runLog() int {
 
 	fs, _ := flagsFor("log", "")
 	var maxCommits int
-	fs.intVar(maxCommits, "n", 20, "maximum commits to show")
+	fs.IntVar(maxCommits, "n", 20, "maximum commits to show")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
@@ -55,7 +55,7 @@ func runLog() int {
 
 func (s *logSession) commitMode() int {
 
-	args:= append([]string{"log"}, commitLogArgs()...)
+	args := append([]string{"log"}, commitLogArgs()...)
 	args = append(args, fmt.Sprintf("-%d", s.max))
 	say("DarkGray", "Retrieving commit history: git "+strings.Join(args, " "))
 
@@ -69,7 +69,7 @@ func (s *logSession) commitMode() int {
 		say("Yellow", "Warning: no commit history found.")
 		return 0
 	}
-	table("Recent commits", logCommitheaders, logCommitRows(commits), true))
+	table("Recent commits", logCommitheaders, logCommitRows(commits), true)
 
 	chosen, ok := chooseCommit(commits)
 	if !ok {
