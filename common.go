@@ -65,6 +65,16 @@ func fail(msg string, guidance ...string) {
 
 // ---------- running git ----------
 
+// gitCommand creates an exec.Cmd for Git, optionally rooted at a repository.
+// Keeping this setup in one place prevents captured and interactive commands
+// from gradually handling the -C argument differently.
+func gitCommand(root string, args ...string) *exec.Cmd {
+	if root != "" {
+		args = append([]string{"-C", root}, args...)
+	}
+	return exec.Command("git", args...)
+}
+
 // gitCode runs a git command, inside repo `root` when given, and returns its captured output and
 // its exit code (-1 if git could not be run at all). Some git commands use the exit code to say
 // something meaningful (for example merge-base --is-ancestor: 0 = yes, 1 = no, other = error).
@@ -535,7 +545,6 @@ func showTip(o options, text string) {
 		say("Blue", text)
 	}
 }
-
 
 func pushStash(root string, include, keep bool, message string, paths []string) bool {
 	a := []string{"stash", "push"}
