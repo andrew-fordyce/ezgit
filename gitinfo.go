@@ -315,3 +315,20 @@ func isCommit(root, rev string) bool {
 	_, ok := git(root, "rev-parse", "--verify", "--quiet", "--end-of-options", rev+"^{commit}")
 	return ok
 }
+
+// pickDefaultRemote is the best-guess remote to suggest for a push: 'origin'
+// if it exists, else the only remote if there's exactly one, else 'origin' as
+// a last-resort guess.
+func pickDefaultRemote(remotes []remoteInfo) string {
+	for _, r := range remotes {
+		if strings.EqualFold(r.name, "origin") {
+			return r.name
+		}
+	}
+	if len(remotes) == 1 {
+		return remotes[0].name
+	}
+	// With several remotes there is no reliable preference, so use Git's
+	// conventional name as the most useful suggestion.
+	return "origin"
+}

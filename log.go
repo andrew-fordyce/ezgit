@@ -4,7 +4,9 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
+	"os"
 	"os/exec"
 	"sort"
 	"strconv"
@@ -17,9 +19,11 @@ type logSession struct {
 	root    string
 	remotes []string
 	max     int
+	target  string
+	on      string
 }
 
-var logCommitheaders = []string{"Hash", "Date", "Author", "Message", "Status"}
+var logCommitHeaders = []string{"Hash", "Date", "Author", "Message", "Status"}
 
 type logNameRecord struct{ marker, code, path string }
 
@@ -32,6 +36,22 @@ type logFileRow struct {
 	ins      int
 	del      int
 	binary   bool
+}
+
+// tip is the commit whose history is being browsed.
+func (s *logSession) tip() string {
+	if s.on != "" {
+		return s.on
+	}
+	return "HEAD"
+}
+
+func (s *logSession) verifyTarget() bool {
+	if !isCommit(s.root, s.target) {
+		errBlock(fmt.Sprintf("Error: Revision target '%s' does not resolve to a commit. Aborting.", s.target))
+		return false
+	}
+	return true
 }
 
 func logCommitRows(commits []commitInfo) [][]cell {
@@ -227,48 +247,131 @@ func logFileTable(title string, rows []logFileRow, status func(logFileRow) (stri
 	table(title, headers, cells, true)
 }
 
-func runLog(args []string) int {
+// logParseArgs parses flags that appear before, after, or between the positional arguments, everything after
+// the -- is positional, a negative maxPos allows any number
+func logParseArgs(fs *flag.FlagSet, args []string, maxPos int) (pos []string, code int, ok bool) {
+	rest := args
+	var afterDash []string
+	for i, a := range args {
+		if a == "--" {
+			rest, afterDash = args[:i], args[i+1:]
+			break
+		}
+	}
+	for {
+		if err := fs.Parse(rest); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil, 0, false
+			}
+			return nil, 2, false
+		}
+		rest = fs.Args()
+		if len(rest) == 0 {
+			break
+		}
+		pos = append(pos, rest[0])
+		rest = rest[1:]
+	}
+	pos = append(pos, afterDash...)
+	if maxPos >= 0 && len(pos) > maxPos {
+		fmt.Fprintf(os.Stderr, "%s: unexpected argument %q\n", fs.Name(), pos[maxPos])
+		return nil, 2, false
+	}
+	return pos, 0, true
+}
 
-	fs, _ := flagsFor("log", "")
+func runLog(args []string) int {
+	fs, _ := flagsFor("log", "[revision-target]")
 	var maxCommits int
-	fs.IntVar(&maxCommits, "n", 20, "maximum commits to show")
-	// if err := fs.Parse(args); err != nil {
-	// 	return 1
-	// }
+	fs.IntVar(&maxCommits, "n", 20, "maximum commits to show (same as --max-commits)")
+	fs.IntVar(&maxCommits, "max-commits", 20, "maximum commits to show")
+	onBranch := fs.String("on", "", "browse another branch's history (e.g. --on main) without switching to it")
+	pos, code, ok := logParseArgs(fs, args, 1)
+	if !ok {
+		return code
+	}
 	if maxCommits < 1 {
-		errBlock("Error: maxCommits must be at least 1. Aborting")
+		errBlock("Error: MaxCommits must be at least 1. Aborting.")
 		return 1
 	}
 
 	root := preflight()
 	remotes, ok := listRemotes(root)
 	if !ok {
-		errBlock("Error: could not get configured Git remote. Aborting,")
+		errBlock("Error: could not list configured Git remotes. Aborting.")
 		return 1
 	}
-	s := logSession{root: root, remotes: remoteNames(remotes), max: maxCommits}
+	s := &logSession{root: root, remotes: remoteNames(remotes), max: maxCommits}
+	if len(pos) > 0 {
+		s.target = strings.TrimSpace(pos[0])
+	}
+	if on := strings.TrimSpace(*onBranch); on != "" {
+		if strings.HasPrefix(on, "-") {
+			return usageError("--on needs a branch name, e.g. --on main")
+		}
+		// "main" may only exist as origin/main; resolveMergeTarget finds whichever is there
+		ref, found := resolveMergeTarget(root, on, remotes, false)
+		if !found {
+			errBlock(fmt.Sprintf("Error: there is no branch or commit called '%s'. Aborting.", on))
+			return 1
+		}
+		s.on = ref
+	}
 	return s.commitMode()
-
 }
 
 func (s *logSession) commitMode() int {
+	var rangeArgs []string
+	var header string
+
+	switch {
+	case s.target == "" && s.on != "":
+		rangeArgs = []string{s.on, "-" + strconv.Itoa(s.max)}
+		header = "Recent commits on " + s.on
+	case s.target == "":
+		rangeArgs = []string{"-" + strconv.Itoa(s.max)}
+		header = "Recent commits on this branch"
+	default:
+		if !s.verifyTarget() {
+			return 1
+		}
+		tip := s.tip()
+		say("DarkGray", fmt.Sprintf("Counting commits between %s and %s: git rev-list --count %s..%s", s.target, tip, s.target, tip))
+		out, ok := git(s.root, "rev-list", "--count", s.target+".."+tip)
+		n, err := strconv.Atoi(strings.TrimSpace(out))
+		if !ok || err != nil {
+			errBlock(fmt.Sprintf("Error: could not count commits between %s and %s. Aborting.", s.target, tip))
+			return 1
+		}
+		if n > 0 {
+			rangeArgs = []string{s.target + ".." + tip, "-n", strconv.Itoa(min(n, s.max))}
+			header = "History vs " + s.target
+			if s.on != "" {
+				header += " (on " + s.on + ")"
+			}
+		} else {
+			rangeArgs = []string{tip, "-" + strconv.Itoa(s.max)}
+			header = "Recent project history (No diff with " + s.target + ")"
+		}
+	}
 
 	args := append([]string{"log"}, commitLogArgs()...)
-	args = append(args, fmt.Sprintf("-%d", s.max))
-	say("DarkGray", "Retrieving commit history: "+displayCommand(args))
-
+	args = append(args, rangeArgs...)
+	say("DarkGray", fmt.Sprintf("Retrieving formatted commit history: git log --format=%s %s --decorate=short %s",
+		commitLogFormat, commitLogDateEcho, strings.Join(rangeArgs, " ")))
 	out, ok := git(s.root, args...)
 	if !ok {
-		errBlock("Error: git log failed. Aborting")
+		errBlock("Error: git log failed. Aborting.")
 		return 1
 	}
 	commits := parseLogLines(nonEmptyLines(out), s.remotes)
 	if len(commits) == 0 {
-		say("Yellow", "Warning: no commit history found.")
+		say("Yellow", "No commit history found for the specified range.")
 		return 0
 	}
-	table("Recent commits", logCommitheaders, logCommitRows(commits), true)
+	table(header+":", logCommitHeaders, logCommitRows(commits), true)
 
+	// ---- Step 2: pick a commit ----
 	fmt.Println()
 	pick, ok := prompt("Input ID of commit to inspect, [blank] = default: 1, or 'q' to quit, and press enter")
 	fmt.Println()
