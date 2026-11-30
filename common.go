@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -64,6 +65,16 @@ func fail(msg string, guidance ...string) {
 }
 
 // ---------- running git ----------
+
+// gitCommand creates an exec.Cmd for Git, optionally rooted at a repository.
+// Keeping this setup in one place prevents captured and interactive commands
+// from gradually handling the -C argument differently.
+func gitCommand(root string, args ...string) *exec.Cmd {
+	if root != "" {
+		args = append([]string{"-C", root}, args...)
+	}
+	return exec.Command("git", args...)
+}
 
 // gitCode runs a git command, inside repo `root` when given, and returns its captured output and
 // its exit code (-1 if git could not be run at all). Some git commands use the exit code to say
@@ -171,6 +182,16 @@ func parseStatus(raw string) []entry {
 		out = append(out, entry{code, p})
 	}
 	return out
+}
+
+// readStatus runs `git status --porcelain=v1 -z` and parses it: every file with uncommitted
+// changes (staged, unstaged or untracked). ok is false when git could not read the status.
+func readStatus(root string) (entries []entry, ok bool) {
+	raw, ok := git(root, "status", "--porcelain=v1", "-z")
+	if !ok {
+		return nil, false
+	}
+	return parseStatus(raw), true
 }
 
 // describe maps a two-character status code to a human label and a display colour.
@@ -536,7 +557,6 @@ func showTip(o options, text string) {
 	}
 }
 
-
 func pushStash(root string, include, keep bool, message string, paths []string) bool {
 	a := []string{"stash", "push"}
 	if include {
@@ -558,4 +578,19 @@ func pushStash(root string, include, keep bool, message string, paths []string) 
 	}
 	say("Green", "Stash created successfully.")
 	return true
+}
+
+// chooseFetchRemote picks the remote for a fetch with no remote named: the remote your branch
+// tracks, otherwise the default remote (origin, or the only remote). It returns "" when neither
+// exists, meaning the caller should fetch every remote.
+func chooseFetchRemote(remotes []remoteInfo, upstreamRemote string) string {
+	names := remoteNames(remotes)
+	if upstreamRemote != "" && slices.Contains(names, upstreamRemote) {
+		return upstreamRemote
+	}
+	// pickDefaultRemote guesses "origin" even when it doesn't exist, so double-check it.
+	if guess := pickDefaultRemote(remotes); slices.Contains(names, guess) {
+		return guess
+	}
+	return ""
 }

@@ -299,6 +299,44 @@ func sortedUnique(values []string) []string {
 	return out
 }
 
+// splitRemoteRef splits "origin/feature/x" into ("origin", "feature/x") when the first part names a
+// configured remote. For anything else remote is "" and branch is the name unchanged. The longest
+// matching remote wins, so a remote called "team/a" beats one called "team".
+func splitRemoteRef(name string, remotes []string) (remote, branch string) {
+	for _, r := range remotes {
+		if strings.HasPrefix(name, r+"/") && len(r) > len(remote) {
+			remote = r
+		}
+	}
+	if remote == "" {
+		return "", name
+	}
+	return remote, name[len(remote)+1:]
+}
+
+// resolveMergeTarget turns what the person typed into a name Git can merge. A name that already
+// starts with a remote ("origin/x") is used as given. Otherwise both "x" and "<default remote>/x"
+// are tried: preferRemote decides which is tried first. ok is false when neither exists.
+func resolveMergeTarget(root, name string, remotes []remoteInfo, preferRemote bool) (ref string, ok bool) {
+	candidates := []string{name}
+	if remote, _ := splitRemoteRef(name, remoteNames(remotes)); remote == "" {
+		if def := chooseFetchRemote(remotes, ""); def != "" {
+			if preferRemote {
+				candidates = []string{def + "/" + name, name}
+			} else {
+				candidates = append(candidates, def+"/"+name)
+			}
+		}
+	}
+	for _, c := range candidates {
+		// ^{commit} makes sure the name points at a commit (not, say, a tree or a blob).
+		if isCommit(root, c) {
+			return c, true
+		}
+	}
+	return "", false
+}
+
 // resolveMerge is the drift check and merge helper. `embedded` is true when another command (commit)
 // is calling it: the tip and the closing blank line are then left out. Returns one of the merge*
 // status constants.
