@@ -1,4 +1,21 @@
 // log.go - `ezgit log` (gitlog): browse commit history or one file's history. Port of Show-GitLog.ps1.
+//
+//	ezgit log                      recent commits on this branch: pick one, then the file(s) it changed
+//	ezgit log develop --graph      graph of the commits HEAD has that develop doesn't
+//	ezgit log origin/main -n 5     the last 5 commits your branch has that origin/main doesn't
+//	ezgit log --on main            recent commits on main, without switching to it
+//	ezgit log origin/main --on dev the commits dev has that origin/main doesn't
+//	ezgit log --file -s stash      file mode: files whose path contains "stash", then one file's history
+//	ezgit log -s "*stash*"         commit mode: the chosen commit's file table is filtered to "stash"
+//	ezgit log -G "banana"          only commits that added or removed a line containing "banana"
+//
+// (git log -g, lowercase, walks the reflog instead; ezgit has that as its own command: ezgit reflog.)
+//
+// There are two modes. Commit mode lists commits (optionally as a graph); picking one lists the files
+// it changed, and you pick one or more of those to see their diffs. File mode lists tracked and
+// untracked files; picking one lists the commits that changed it (following renames), and you pick
+// one to see the file's diff at that commit. 'f' and 'c' switch between the modes in a flat loop. The
+// text filter never switches modes: it filters whichever file table you are looking at.
 
 package main
 
