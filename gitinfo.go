@@ -133,6 +133,16 @@ func commitLogArgs() []string {
 	return []string{"--format=" + commitLogFormat, commitLogDateArg, "--decorate=short"}
 }
 
+// commitParents returns a commit's full parent hashes: none for the first
+// commit in a repository, one normally, and two or more for a merge.
+func commitParents(root, revision string) (parents []string, ok bool) {
+	out, ok := git(root, "show", "-s", "--format=%P", revision)
+	if !ok {
+		return nil, false
+	}
+	return strings.Fields(out), true
+}
+
 // ---------- recent commits ----------
 
 type commitInfo struct {

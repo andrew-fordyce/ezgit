@@ -261,8 +261,9 @@ func logWriteHunks(raw string) {
 	}
 }
 
-// logShowFileDiffs runs git show once per selected file and prints each under a banner.
-func logShowFileDiffs(root, hash string, files []logFileRow) bool {
+// logShowFileDiffs renders each file's diff at a commit with git show. scope holds extra git show
+// flags (e.g. --format=, -m --first-parent) and scopeText is the same thing for the echoed command.
+func logShowFileDiffs(root, hash string, files []logFileRow, scope []string, scopeText string) bool {
 	failed := 0
 	fmt.Println()
 	fmt.Printf("Executing git show for %d file(s)\n", len(files))
@@ -272,16 +273,15 @@ func logShowFileDiffs(root, hash string, files []logFileRow) bool {
 		if len(files) > 1 {
 			ctx = fmt.Sprintf(" (file %d of %d)", i+1, len(files))
 		}
-		say("DarkGray", fmt.Sprintf("Showing changes to %s in commit %s%s: git show --format= %s -- \"%s\"",
-			f.fileName, hash, ctx, hash, f.path))
-
+		viewCmd := fmt.Sprintf("git show %s %s -- \"%s\"", scopeText, hash, f.path)
 		label := fmt.Sprintf("Changes to %s in commit %s ", f.fileName, hash)
 		bar := strings.Repeat("-", max(40, utf8.RuneCountInString(label)))
+		say("DarkGray", fmt.Sprintf("Showing changes to %s in commit %s%s: %s", f.fileName, hash, ctx, viewCmd))
 		say("DarkGray", bar)
 		fmt.Println(label)
 		say("DarkGray", bar)
-
-		out, code := logGitCombined(root, "-c", logColourArg(), "show", "--format=", hash, "--", f.path)
+		args := append([]string{"-c", logColourArg(), "show"}, scope...)
+		out, code := logGitCombined(root, append(args, hash, "--", f.path)...)
 		logWriteHunks(out)
 		if code != 0 {
 			failed++
@@ -740,7 +740,7 @@ func (s *logSession) showCommit(chosen commitInfo) int {
 		break
 	}
 
-	if !logShowFileDiffs(s.root, hash, selected) {
+	if !logShowFileDiffs(s.root, hash, selected, []string{"--format="}, "--format=") {
 		errBlock("Error: One or more selected files could not be shown. Aborting.")
 		return 1
 	}
@@ -1000,9 +1000,145 @@ func (s *logSession) fileMode() int {
 		break
 	}
 
-	// placeholder for now
-	fmt.Println("You picked", fixed.path, "(untracked:", fixed.untracked, ")")
-	_ = rangeArgs
-	_ = rangeText
+	if fixed.untracked {
+		return s.showUntracked(fixed)
+	}
+	return s.showFileHistory(fixed, rangeArgs, rangeText)
+}
+
+// showUntracked renders an untracked file's whole contents as an add-diff against /dev/null.
+func (s *logSession) showUntracked(f logFileRow) int {
+	diffCmd := fmt.Sprintf("git diff --no-index -- /dev/null \"%s\"", f.path)
+	fmt.Println()
+	say("DarkGray", f.path+" is untracked (no commit history); showing its working-tree contents.")
+	say("DarkGray", "Showing untracked file: "+diffCmd)
+	label := fmt.Sprintf("Untracked file %s (working tree) ", f.fileName)
+	bar := strings.Repeat("-", max(40, utf8.RuneCountInString(label)))
+	say("DarkGray", bar)
+	fmt.Println(label)
+	say("DarkGray", bar)
+	// --no-index exits 1 when the files differ, which they always do against /dev/null
+	out, code := logGitCombined(s.root, "-c", logColourArg(), "diff", "--no-index", "--", "/dev/null", f.path)
+	if code < 0 || code > 1 {
+		errBlock("Error: could not read untracked file diff. Aborting.")
+		return 1
+	}
+	logWriteHunks(out)
+	say("DarkGray", bar)
+	fmt.Println()
+	return 0
+}
+
+// showFileHistory lists the commits that changed a file (following renames, scoped to the target
+// range if any) and shows the file's diff at the chosen commit, using the path it had there.
+func (s *logSession) showFileHistory(f logFileRow, rangeArgs []string, rangeText string) int {
+	n := strconv.Itoa(s.max)
+
+	// ---- query 1: the commits ----
+	say("DarkGray", fmt.Sprintf("Retrieving history for %s: git log --follow -n %s --format=\"%s\" %s --decorate=short %s-- \"%s\"",
+		f.path, n, commitLogFormat, commitLogDateEcho, rangeText, f.path))
+	args := append(append([]string{"log", "--follow", "-n", n}, commitLogArgs()...), rangeArgs...)
+	out, ok := git(s.root, append(args, "--", f.path)...)
+	if !ok {
+		errBlock("Error: could not load the file's commit history. Aborting.")
+		return 1
+	}
+	commits := parseLogLines(nonEmptyLines(out), s.remotes)
+
+	// ---- query 2: the path the file had at each commit ----
+	say("DarkGray", fmt.Sprintf("Retrieving path history for %s: git log --follow -n %s --format=\"C=%%h%%x00\" --name-status -z -M %s-- \"%s\"",
+		f.path, n, rangeText, f.path))
+	nsArgs := append([]string{"log", "--follow", "-n", n, "--format=C=%h%x00", "--name-status", "-z", "-M"}, rangeArgs...)
+	nsRaw, ok := git(s.root, append(nsArgs, "--", f.path)...)
+	if !ok {
+		errBlock("Error: could not retrieve the file's path history. Aborting.")
+		return 1
+	}
+	pathAt := map[string]string{}
+	for _, rec := range parseLogNameStatusZ(nsRaw, "C=") {
+		if rec.marker != "" {
+			pathAt[rec.marker] = rec.path
+		}
+	}
+
+	if len(commits) == 0 {
+		scope := ""
+		if s.target != "" {
+			scope = " in " + s.target + ".." + s.tip()
+		} else if s.on != "" {
+			scope = " on " + s.on
+		}
+		say("Yellow", fmt.Sprintf("No commit history found for %s%s.", f.path, scope))
+		fmt.Println()
+		return 0
+	}
+
+	// ---- show the table and pick a commit ----
+	header := "History of " + f.path
+	if s.target != "" {
+		header += " vs " + s.target
+	}
+	fmt.Println()
+	say("Gray", header+":")
+	table("", logCommitHeaders, logCommitRows(commits), true)
+
+	// blank defaults to the most recently dated commit
+	defaultID := 1
+	for i, c := range commits {
+		if c.date.After(commits[defaultID-1].date) {
+			defaultID = i + 1
+		}
+	}
+	fmt.Println()
+	pick, ok := prompt(fmt.Sprintf("Input ID of commit to inspect, [blank] = default: %d, or 'q' to quit, and press enter", defaultID))
+	pick = strings.TrimSpace(pick)
+	if !ok || strings.EqualFold(pick, "q") {
+		fmt.Println()
+		fmt.Println("Quit.")
+		return 0
+	}
+	if pick == "" {
+		pick = strconv.Itoa(defaultID)
+	}
+	if !logIsDigits(pick) {
+		errBlock(fmt.Sprintf("Error: Invalid input '%s'. Input a single commit ID.", pick))
+		return 1
+	}
+	id, err := strconv.Atoi(pick)
+	if err != nil || id < 1 || id > len(commits) {
+		errBlock(fmt.Sprintf("Error: ID '%s' is out of range (1-%d). Aborting.", pick, len(commits)))
+		return 1
+	}
+	hash := commits[id-1].hash
+
+	// ---- choose git show flags for this kind of commit ----
+	parents, ok := commitParents(s.root, hash)
+	if !ok {
+		errBlock(fmt.Sprintf("Error: could not inspect commit %s. Aborting.", hash))
+		return 1
+	}
+	showScope, showScopeText := []string{"--format="}, "--format="
+	switch {
+	case len(parents) > 1:
+		showScope, showScopeText = []string{"--format=", "-m", "--first-parent"}, "--format= -m --first-parent"
+		fmt.Println()
+		say("DarkGray", fmt.Sprintf("Commit %s is a merge; showing its changes against the first parent.", hash))
+	case len(parents) == 0:
+		showScope, showScopeText = []string{"--format=", "--root"}, "--format= --root"
+		fmt.Println()
+		say("DarkGray", fmt.Sprintf("Commit %s is the root commit; showing the file as a new file.", hash))
+	}
+
+	// the file may have had a different name at that commit
+	path := f.path
+	if p, ok := pathAt[hash]; ok {
+		path = p
+	}
+	name, parent := logSplitPath(path)
+	file := logFileRow{path: path, fileName: name, parent: parent}
+	if !logShowFileDiffs(s.root, hash, []logFileRow{file}, showScope, showScopeText) {
+		errBlock("Error: The selected file could not be shown. Aborting.")
+		return 1
+	}
 	return 0
 }
