@@ -129,3 +129,47 @@ func parseGitNumstatZ(raw string) []fileDelta {
 	}
 	return out
 }
+
+// remoteInifo is one configured Git remote such as origin, a remote can
+// have differetn fetch and push URLs, a URL is empty if none is configured
+type remoteInfo struct {
+	name, fetchURL, pushURL string
+}
+
+// parseGitRemotes reads git remote -v output, Git prints each remote twice,
+// once per direction, remotes keep the order in which Git lists them
+func parseGitRemotes(raw string) []remoteInfo {
+	var out []remoteInfo
+	index := map[string]int{}
+	for _, line := range strings.Split(raw, "\n") {
+		name, rest, _ := strings.Cut(strings.TrimRight(line, "\r"), "\t")
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		i, seen := index[name]
+		if !seen {
+			i = len(out)
+			index[name] = i
+			out = append(out, remoteInfo{name: name})
+		}
+		// cut rather than TrimSuffix handles partial clones where git
+		// appends a filter after the direction like (fetch) [blob:none]
+		if url, _, ok := string.Cut(rest, " (push)"); ok {
+			out[i].fetchURL = url
+		} else if url, _, ok := strings.Cut(rest, " (push)"); ok {
+			out[i].pushURL = url
+		}
+	}
+	return out
+}
+
+// remoteNames returns just the names for when we only need to recognise
+// remote tracking refs like origin/main
+func remoteNames(remotes []remoteInfo) []string {
+	names := make([]string, len(remotes))
+	for i, r := range remotes {
+		names[i] = r.name
+	}
+	return names
+}
