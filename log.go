@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type logSession struct {
@@ -15,6 +16,19 @@ type logSession struct {
 }
 
 var logCommitheaders = []string{"Hash", "Date", "Author", "Message", "Status"}
+
+var logNameRecord struct{ marker, code, path string }
+
+var logFileRow struct {
+	code     string
+	date     time.Time
+	fileName string
+	parent   string
+	path     string
+	ins      int
+	del      int
+	binary   bool
+}
 
 func logCommitRows(commits []commitInfo) [][]cell {
 	rows := make([][]cell, len(commits))
@@ -57,6 +71,82 @@ func logIsDigits(s string) bool {
 		}
 	}
 	return true
+}
+
+// logSplitZ splits NUL delimited git -z output and drops emtpy fields
+func logSplitZ(raw string) []string {
+	var out []string
+	for _, f := range strings.Split(raw, "\x00") {
+		if f != "" {
+			out.append(out, f)
+		}
+	}
+	return out
+}
+
+// parseLogNameStatusZ reads --name-status -z output, normal records are two fields, status and path
+// renames and copies are three, status, old, new, and we keep the new path
+func parseLogNameStatusZ(raw string) []logNameRecord {
+	fields := logSplitZ(raw)
+	var out []logNameRecord
+	for i := 0; i < len(fields); i++ {
+		code := fields[i]
+		var p string
+		if code[0] == 'R' || code[0] = 'C' {
+			if i+2 >= len(fields) {
+				break
+			}
+			p = fields[i=2]
+			i += 2
+		} else {
+			if i+1 >= len(fields) {
+				break
+			}
+			p = fields[i+1]
+			i++
+		}
+		out = append(out, logNameRecord{"", code, p})
+	}
+	return out
+}
+
+// logSplitPath splits "a/b/c.go" into ("c.go", "a/b"); root files get parent ".".
+func logSplitPath(p string) (name, parent string) {
+	if i := strings.LastIndex(p, "/"); i >= 0 {
+		return p[i+1:], p[:i]
+	}
+	return p, "."
+}
+
+// logSortRows orders by directory, then file name, case-insensitively.
+func logSortRows(rows []logFileRow) {
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := strings.ToLower(rows[i].parent), strings.ToLower(rows[j].parent)
+		if a != b {
+			return a < b
+		}
+		return strings.ToLower(rows[i].fileName) < strings.ToLower(rows[j].fileName)
+	})
+}
+
+func logFileTable(title string, rows []logFileRow, status func(logFileRow) (string, string)) {
+	headers := []string{"Status", "File Name", "+", "-", "Path"}
+	cells := make([][]cell, len(rows))
+	for i, r := range rows {
+		label, color := status(r)
+		ins, del := strconv.Itoa(r.ins), strconv.Itoa(r.del)
+		if r.binary {
+			ins, del = "-", "-"
+		}
+		cells[i] = []cell{
+			{label, color},
+			{r.fileName, ""},
+			{ins, "DarkGray"},
+			{del, "DarkGray"},
+			{r.parent, ""},
+		}
+	}
+	table(title, headers, cells, true)
 }
 
 func runLog(args []string) int {
@@ -127,6 +217,53 @@ func (s *logSession) commitMode() int {
 		return 1
 	}
 	chosen := commits[id-1]
-	fmt.Println("You picked", chosen.hash)
+	return s.showCommit(chosen)
+}
+
+func (s *logSession) showCommit(chosen commitInfo) int {
+	hash := chosen.hash
+
+	say("DarkGray", fmt.Sprintf("Listing files changed in commit %s: git diff-tree --name-status -r %s", hash, hash))
+	raw, ok := git(s.root, "diff-tree", "--no-commit-id", "--name-status", "-r", "-z", "-M", "--root", hash)
+	if !ok {
+		errBlock(fmt.Sprintf("Error: could not retrieve files changed in commit %s. Aborting.", hash))
+		return 1
+	}
+	records := parseLogNameStatusZ(raw)
+	if len(records) == 0 {
+		say("Yellow", fmt.Sprintf("No file changes found for commit %s.", hash))
+		return 0
+	}
+
+	say("DarkGray", fmt.Sprintf("Retrieving line-change volume: git diff-tree --numstat -r %s", hash))
+	numRaw, ok := git(s.root, "diff-tree", "--no-commit-id", "--numstat", "-r", "-z", "-M", "--root", hash)
+	if !ok {
+		errBlock(fmt.Sprintf("Error: could not retrieve line change volume for commit %s. Aborting.", hash))
+		return 1
+	}
+	stats := parseGitNumstatZ(numRaw)
+	if len(stats) != len(records) {
+		errBlock("Error: could not match line-change statistics to all changed files. Aborting.")
+		return 1
+	}
+
+	// join the two outputs by path
+	statByPath := map[string]fileDelta{}
+	for _, st := range stats {
+		statByPath[st.path] = st
+	}
+	rows := make([]logFileRow, len(records))
+	for i, rec := range records {
+		name, parent := logSplitPath(rec.path)
+		st := statByPath[rec.path]
+		rows[i] = logFileRow{
+			code: rec.code, date: chosen.date, fileName: name, parent: parent,
+			path: rec.path, ins: st.ins, del: st.del, binary: st.binary,
+		}
+	}
+	logSortRows(rows)
+
+	title := fmt.Sprintf("Files changed in %s (%s):", hash, chosen.message)
+	logFileTable(title, rows, func(r logFileRow) (string, string) { return nameStatus(r.code) })
 	return 0
 }
