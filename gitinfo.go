@@ -151,6 +151,20 @@ var (
 
 const logDateLayout = "2006-01-02 15:04:05"
 
+// noDate stands in for a missing or unreadable date; it sorts after every real date in a newest-first
+// list.
+var noDate = time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// parseLogDate reads a date written in logDateLayout, or returns noDate when it can't, so a row with a
+// malformed date is still shown instead of being dropped.
+func parseLogDate(s string) time.Time {
+	t, err := time.Parse(logDateLayout, strings.TrimSpace(s))
+	if err != nil {
+		return noDate
+	}
+	return t
+}
+
 // dedupeDecoration drops 'origin/x' from a ref list when a local 'x' is on the same commit, so the
 // table doesn't show the same branch name twice.
 func dedupeDecoration(raw string, remotes []string) string {
@@ -228,6 +242,11 @@ func parseLogLines(lines []string, remotes []string) []commitInfo {
 		commits = append(commits, c)
 	}
 	return commits
+}
+
+// hasCommits is false in a brand-new repository (or on an unborn branch), where HEAD names no commit yet.
+func hasCommits(root string) bool {
+	return refExists(root, "HEAD")
 }
 
 // recentCommits lists recent commits, optionally limited to a revision range or to commits that

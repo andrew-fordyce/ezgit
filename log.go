@@ -30,14 +30,16 @@ var logCommitHeaders = []string{"Hash", "Date", "Author", "Message", "Status"}
 type logNameRecord struct{ marker, code, path string }
 
 type logFileRow struct {
-	code     string
-	date     time.Time
-	fileName string
-	parent   string
-	path     string
-	ins      int
-	del      int
-	binary   bool
+	code        string
+	currentCode string
+	date        time.Time
+	fileName    string
+	parent      string
+	path        string
+	ins         int
+	del         int
+	binary      bool
+	untracked   bool
 }
 
 // rangeHeader describes the range for the table title.
@@ -122,13 +124,24 @@ func logSplitZ(raw string) []string {
 	return out
 }
 
-// parseLogNameStatusZ reads --name-status -z output, normal records are two fields, status and path
-// renames and copies are three, status, old, new, and we keep the new path
-func parseLogNameStatusZ(raw string) []logNameRecord {
+// parseLogNameStatusZ reads `--name-status -z` output into ordered records, resolving renames and
+// copies to their new path. With a markerPrefix (e.g. "C=") each record carries the most recent
+// marker value. git log puts a newline between commits, so status and marker fields are trimmed of
+// leading line breaks; path fields are kept exactly.
+func parseLogNameStatusZ(raw, markerPrefix string) []logNameRecord {
 	fields := logSplitZ(raw)
 	var out []logNameRecord
+	marker := ""
 	for i := 0; i < len(fields); i++ {
-		code := fields[i]
+		field := strings.TrimLeft(fields[i], "\r\n")
+		if field == "" {
+			continue
+		}
+		if markerPrefix != "" && strings.HasPrefix(field, markerPrefix) {
+			marker = field[len(markerPrefix):]
+			continue
+		}
+		code := field
 		var p string
 		if code[0] == 'R' || code[0] == 'C' {
 			if i+2 >= len(fields) {
@@ -143,7 +156,7 @@ func parseLogNameStatusZ(raw string) []logNameRecord {
 			p = fields[i+1]
 			i++
 		}
-		out = append(out, logNameRecord{"", code, p})
+		out = append(out, logNameRecord{marker, code, p})
 	}
 	return out
 }
@@ -283,22 +296,37 @@ func logShowFileDiffs(root, hash string, files []logFileRow) bool {
 	return failed == 0
 }
 
-func logFileTable(title string, rows []logFileRow, status func(logFileRow) (string, string)) {
-	headers := []string{"Status", "File Name", "+", "-", "Path"}
+func logFileTable(title string, rows []logFileRow, withStats bool, status func(logFileRow) (string, string)) {
+	latest := noDate
+	for _, r := range rows {
+		if r.date.After(latest) {
+			latest = r.date
+		}
+	}
+	headers := []string{"Status", "Latest Commit", "File Name"}
+	if withStats {
+		headers = append(headers, "+", "-")
+	}
+	headers = append(headers, "Path")
 	cells := make([][]cell, len(rows))
 	for i, r := range rows {
 		label, color := status(r)
-		ins, del := strconv.Itoa(r.ins), strconv.Itoa(r.del)
-		if r.binary {
-			ins, del = "-", "-"
+		dateText, dateColor := r.date.Format(logDateLayout), "Gray"
+		if r.date.Equal(latest) {
+			dateColor = "Cyan"
 		}
-		cells[i] = []cell{
-			{label, color},
-			{r.fileName, ""},
-			{ins, "DarkGray"},
-			{del, "DarkGray"},
-			{r.parent, ""},
+		if r.untracked {
+			dateText = "-"
 		}
+		row := []cell{{label, color}, {dateText, dateColor}, {r.fileName, ""}}
+		if withStats {
+			ins, del := strconv.Itoa(r.ins), strconv.Itoa(r.del)
+			if r.binary {
+				ins, del = "-", "-"
+			}
+			row = append(row, cell{ins, "DarkGray"}, cell{del, "DarkGray"})
+		}
+		cells[i] = append(row, cell{r.parent, ""})
 	}
 	table(title, headers, cells, true)
 }
@@ -352,6 +380,18 @@ func logFilterRows(rows []logFileRow, filter string) []logFileRow {
 	for _, r := range rows {
 		if match(r.path) {
 			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// logFilterPaths applies a user path filter to a list of paths.
+func logFilterPaths(paths []string, filter string) []string {
+	match := logPathMatcher(filter)
+	var out []string
+	for _, p := range paths {
+		if match(p) {
+			out = append(out, p)
 		}
 	}
 	return out
@@ -423,6 +463,7 @@ func runLog(args []string) int {
 	fs.StringVar(&textFilter, "text-filter", "", "filename filter for the file table (same as -s)")
 	pos, code, ok := logParseArgs(fs, args, 2)
 	graph := fs.Bool("graph", false, "show the commit graph in commit mode ('g' toggles it)")
+	fileMode := fs.Bool("file", false, "start in file mode (pick a file, then one of its commits)")
 	if !ok {
 		return code
 	}
@@ -458,6 +499,9 @@ func runLog(args []string) int {
 			return 1
 		}
 		s.on = ref
+	}
+	if *fileMode {
+		return s.fileMode()
 	}
 	return s.commitMode()
 }
@@ -599,7 +643,7 @@ func (s *logSession) showCommit(chosen commitInfo) int {
 		errBlock(fmt.Sprintf("Error: could not retrieve files changed in commit %s. Aborting.", hash))
 		return 1
 	}
-	records := parseLogNameStatusZ(raw)
+	records := parseLogNameStatusZ(raw, "")
 	if len(records) == 0 {
 		say("Yellow", fmt.Sprintf("No file changes found for commit %s.", hash))
 		return 0
@@ -648,7 +692,7 @@ func (s *logSession) showCommit(chosen commitInfo) int {
 			fmt.Println()
 			say("Yellow", fmt.Sprintf("File table filtered by text: '%s'. Input 't' and press enter twice to view all files.", s.filter))
 		}
-		logFileTable(title+":", view, func(r logFileRow) (string, string) { return nameStatus(r.code) })
+		logFileTable(title+":", view, true, func(r logFileRow) (string, string) { return nameStatus(r.code) })
 
 		say("DarkGray", "Syntax: separate by spaces for the listed IDs, hyphenate for the IDs in a range, prefix IDs with ^ to exclude them e.g. 1-3 5 ^2")
 		say("DarkGray", "Switches: you can input 't' to input a new text filter")
@@ -700,5 +744,265 @@ func (s *logSession) showCommit(chosen commitInfo) int {
 		errBlock("Error: One or more selected files could not be shown. Aborting.")
 		return 1
 	}
+	return 0
+}
+
+// fileMode lists tracked and untracked files (or, with a target, the files changed in
+// target..tip), and lets the person pick one.
+func (s *logSession) fileMode() int {
+	untracked := map[string]bool{}
+	current := map[string]string{}
+	var rangeArgs []string
+	rangeText := ""
+	tip := s.tip()
+	if s.target != "" {
+		rangeArgs = []string{s.target + ".." + tip}
+		rangeText = s.target + ".." + tip + " "
+	} else if s.on != "" {
+		rangeArgs = []string{s.on}
+		rangeText = s.on + " "
+	}
+
+	// gather the list of paths
+	var all []string
+	if s.target != "" {
+		if !s.verifyTarget() {
+			return 1
+		}
+		say("DarkGray", fmt.Sprintf("Finding files changed vs %s: git log %s..%s --name-status -M", s.target, s.target, tip))
+		raw, ok := git(s.root, "log", s.target+".."+tip, "--format=", "--name-status", "-z", "-M")
+		if !ok {
+			errBlock(fmt.Sprintf("Error: could not retrieve files changed vs %s. Aborting.", s.target))
+			return 1
+		}
+		seen := map[string]bool{}
+		for _, rec := range parseLogNameStatusZ(raw, "") {
+			if !seen[rec.path] {
+				seen[rec.path] = true
+				all = append(all, rec.path)
+			}
+		}
+		if len(all) == 0 {
+			say("Yellow", fmt.Sprintf("No files changed between %s and %s.", s.target, tip))
+			fmt.Println()
+			return 0
+		}
+	} else if s.on != "" {
+		// another branch's files: what its latest commit contains (your working folder isn't involved)
+		say("DarkGray", fmt.Sprintf("Finding files on %s: git ls-tree -r --name-only %s", s.on, s.on))
+		raw, ok := git(s.root, "ls-tree", "-r", "--name-only", "-z", s.on)
+		if !ok {
+			errBlock(fmt.Sprintf("Error: could not list the files on %s. Aborting.", s.on))
+			return 1
+		}
+		all = logSplitZ(raw)
+	} else {
+		say("DarkGray", "Finding tracked files: git ls-files")
+		say("DarkGray", "Finding untracked files: git ls-files --others --exclude-standard")
+		tracked, ok := git(s.root, "ls-files", "-z")
+		if !ok {
+			errBlock("Error: git ls-files failed while retrieving tracked files. Aborting.")
+			return 1
+		}
+		others, ok := git(s.root, "ls-files", "-z", "--others", "--exclude-standard")
+		if !ok {
+			errBlock("Error: git ls-files --others failed while retrieving untracked files. Aborting.")
+			return 1
+		}
+		seen := map[string]bool{}
+		for _, p := range logSplitZ(tracked) {
+			if !seen[p] {
+				seen[p] = true
+				all = append(all, p)
+			}
+		}
+		for _, p := range logSplitZ(others) {
+			untracked[p] = true
+			if !seen[p] {
+				seen[p] = true
+				all = append(all, p)
+			}
+		}
+		say("DarkGray", "Checking working tree status: git status")
+		st, ok := readStatus(s.root)
+		if !ok {
+			errBlock("Error: could not inspect working tree status. Aborting.")
+			return 1
+		}
+		for _, e := range st {
+			current[e.path] = e.code
+		}
+	}
+	sort.SliceStable(all, func(i, j int) bool { return strings.ToLower(all[i]) < strings.ToLower(all[j]) })
+
+	matched := logFilterPaths(all, s.filter)
+	if len(matched) == 0 {
+		say("Yellow", fmt.Sprintf("No files match '%s'.", s.filter))
+		fmt.Println()
+		return 0
+	}
+
+	hasHistory := hasCommits(s.root)
+
+	// uild rows, show the table, pick a file, loops when the filter changes
+	// rows are cached across re-filters, so only newly revealed files cost a log walk
+	cache := map[string]logFileRow{}
+	var fixed logFileRow
+	for {
+		var toBuild []string
+		need := map[string]bool{}
+		for _, p := range matched {
+			if _, ok := cache[p]; !ok {
+				toBuild = append(toBuild, p)
+				need[p] = true
+			}
+		}
+		trackedTarget := 0
+		for _, p := range toBuild {
+			if !untracked[p] {
+				trackedTarget++
+			}
+		}
+		untrackedTarget := len(toBuild) - trackedTarget
+		dates, codes, stats := map[string]time.Time{}, map[string]string{}, map[string]fileDelta{}
+
+		if trackedTarget > 0 && hasHistory {
+			say("DarkGray", fmt.Sprintf("Retrieving latest commit and status for %d tracked file(s): git log %s--name-status -z -M", trackedTarget, rangeText))
+			args := append(append([]string{"log"}, rangeArgs...), commitLogDateArg, "--format=C=%ad%x00", "--name-status", "-z", "-M")
+			raw, ok := git(s.root, args...)
+			if !ok {
+				errBlock("Error: could not retrieve file commit/status information. Aborting.")
+				return 1
+			}
+			for _, rec := range parseLogNameStatusZ(raw, "C=") {
+				if need[rec.path] {
+					if _, done := dates[rec.path]; !done {
+						dates[rec.path], codes[rec.path] = parseLogDate(rec.marker), rec.code
+					}
+				}
+				if len(dates) >= trackedTarget {
+					break
+				}
+			}
+			// +/- volumes only appear in compare mode
+			if s.target != "" {
+				say("DarkGray", fmt.Sprintf("Retrieving line-change volume for %d tracked file(s): git log %s--numstat -z -M", trackedTarget, rangeText))
+				args := append(append([]string{"log"}, rangeArgs...), "--format=", "--numstat", "-z", "-M")
+				raw, ok := git(s.root, args...)
+				if !ok {
+					errBlock("Error: could not retrieve file line-change statistics. Aborting.")
+					return 1
+				}
+				for _, st := range parseGitNumstatZ(raw) {
+					if _, done := stats[st.path]; need[st.path] && !done {
+						stats[st.path] = st
+					}
+					if len(stats) >= trackedTarget {
+						break
+					}
+				}
+			}
+		}
+
+		if len(toBuild) > 0 {
+			what := fmt.Sprintf("%d tracked file(s)", trackedTarget)
+			if untrackedTarget > 0 {
+				what = fmt.Sprintf("%d file(s) (%d tracked, %d untracked)", len(toBuild), trackedTarget, untrackedTarget)
+			}
+			say("DarkGray", "Building table for "+what)
+		}
+		for _, p := range toBuild {
+			name, parent := logSplitPath(p)
+			row := logFileRow{code: "M", currentCode: current[p], date: noDate, fileName: name, parent: parent,
+				path: p, untracked: untracked[p]}
+			if c, ok := codes[p]; ok {
+				row.code = c
+			}
+			if d, ok := dates[p]; ok {
+				row.date = d
+			}
+			if st, ok := stats[p]; ok {
+				row.ins, row.del, row.binary = st.ins, st.del, st.binary
+			}
+			cache[p] = row
+		}
+
+		rows := make([]logFileRow, len(matched))
+		for i, p := range matched {
+			rows[i] = cache[p]
+		}
+		logSortRows(rows)
+
+		title := "Tracked and untracked files"
+		if s.target != "" {
+			title = "Files changed vs " + s.target
+		} else if s.on != "" {
+			title = "Files on " + s.on
+		}
+		if s.filter != "" {
+			title += fmt.Sprintf(" matching text filter: '%s'", s.filter)
+			fmt.Println()
+			say("Yellow", fmt.Sprintf("File table filtered by text: '%s'. Input 't' and press enter twice to view all files.", s.filter))
+		}
+		logFileTable(title+":", rows, s.target != "", func(r logFileRow) (string, string) {
+			switch {
+			case r.untracked:
+				return "Untracked", "Green"
+			case s.target != "":
+				return nameStatus(r.code)
+			case r.currentCode != "":
+				return describe(r.currentCode)
+			}
+			return "Unmodified", "DarkGray"
+		})
+
+		// default to the most recently committed file
+		defaultID, latest := 1, noDate
+		for i, r := range rows {
+			if r.date.After(latest) {
+				defaultID, latest = i+1, r.date
+			}
+		}
+		say("DarkGray", "Switches: you can input 't' to input a new text filter")
+		pick, ok := prompt(fmt.Sprintf("Input ID of the file to see its history, [blank] = default: %d, a switch, or 'q' to quit, and press enter", defaultID))
+		pick = strings.TrimSpace(pick)
+		if !ok || strings.EqualFold(pick, "q") {
+			fmt.Println()
+			fmt.Println("Quit.")
+			return 0
+		}
+		if strings.EqualFold(pick, "t") || strings.EqualFold(pick, "s") {
+			fmt.Println()
+			term, _ := prompt("Input a text filter (matches anywhere in the path), [blank] = list all, and press enter")
+			term = strings.TrimSpace(term)
+			next := logFilterPaths(all, term)
+			if len(next) == 0 {
+				say("Yellow", fmt.Sprintf("No files match '%s'. Keeping the current list.", term))
+				continue
+			}
+			matched, s.filter = next, term
+			continue
+		}
+		fmt.Println()
+		if pick == "" {
+			pick = strconv.Itoa(defaultID)
+		}
+		if !logIsDigits(pick) {
+			errBlock(fmt.Sprintf("Error: Invalid input '%s'. Input a single file ID.", pick))
+			return 1
+		}
+		id, err := strconv.Atoi(pick)
+		if err != nil || id < 1 || id > len(rows) {
+			errBlock(fmt.Sprintf("Error: ID '%s' is out of range (1-%d). Aborting.", pick, len(rows)))
+			return 1
+		}
+		fixed = rows[id-1]
+		break
+	}
+
+	// placeholder for now
+	fmt.Println("You picked", fixed.path, "(untracked:", fixed.untracked, ")")
+	_ = rangeArgs
+	_ = rangeText
 	return 0
 }

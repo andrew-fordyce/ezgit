@@ -184,6 +184,16 @@ func parseStatus(raw string) []entry {
 	return out
 }
 
+// readStatus runs `git status --porcelain=v1 -z` and parses it: every file with uncommitted
+// changes (staged, unstaged or untracked). ok is false when git could not read the status.
+func readStatus(root string) (entries []entry, ok bool) {
+	raw, ok := git(root, "status", "--porcelain=v1", "-z")
+	if !ok {
+		return nil, false
+	}
+	return parseStatus(raw), true
+}
+
 // describe maps a two-character status code to a human label and a display colour.
 func describe(code string) (label, color string) {
 	switch code {
