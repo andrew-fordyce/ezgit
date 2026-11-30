@@ -22,6 +22,7 @@ type logSession struct {
 	target  string
 	on      string
 	filter  string
+	graph   bool
 }
 
 var logCommitHeaders = []string{"Hash", "Date", "Author", "Message", "Status"}
@@ -37,6 +38,18 @@ type logFileRow struct {
 	ins      int
 	del      int
 	binary   bool
+}
+
+// rangeHeader describes the range for the table title.
+func (s *logSession) rangeHeader() string {
+	on := ""
+	if s.on != "" {
+		on = " (on " + s.on + ")"
+	}
+	if s.graph {
+		return "Graph history vs " + s.target + on
+	}
+	return "History vs " + s.target + on
 }
 
 // tip is the commit whose history is being browsed.
@@ -135,6 +148,25 @@ func parseLogNameStatusZ(raw string) []logNameRecord {
 	return out
 }
 
+// parseLogGraphLines reads `git log --graph` output. The art before the hash becomes the
+// row's prefix; lines with no commit (pure art) become continuation rows.
+func parseLogGraphLines(raw string, remotes []string) []logGraphRow {
+	var out []logGraphRow
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimRight(line, "\r")
+		if m := logLine.FindStringSubmatch(line); m != nil {
+			if cs := parseLogLines([]string{m[2] + "::" + m[3]}, remotes); len(cs) == 1 {
+				out = append(out, logGraphRow{prefix: m[1], commitInfo: cs[0]})
+				continue
+			}
+		}
+		if strings.TrimSpace(line) != "" {
+			out = append(out, logGraphRow{prefix: line, continuation: true})
+		}
+	}
+	return out
+}
+
 // logSplitPath splits "a/b/c.go" into ("c.go", "a/b"); root files get parent ".".
 func logSplitPath(p string) (name, parent string) {
 	if i := strings.LastIndex(p, "/"); i >= 0 {
@@ -165,6 +197,29 @@ func logGitCombined(root string, args ...string) (string, int) {
 		return string(out), exitErr.ExitCode()
 	}
 	return string(out), -1 // if git couldn't start
+}
+
+// logStatusColor colours the Status column from the full decoration, so a deduped
+// 'origin/x' still reads as in sync.
+func logStatusColor(rawDecoration string) string {
+	d := strings.ToLower(rawDecoration)
+	switch {
+	case strings.Contains(d, "head ->") && strings.Contains(d, "origin/"):
+		return "Green"
+	case strings.Contains(d, "head ->"):
+		return "Cyan"
+	case strings.Contains(d, "origin/"):
+		return "Blue"
+	}
+	return "Gray"
+}
+
+// logGraphRow is one line of `git log --graph` output: a commit with graph art before it,
+// or a continuation line that only carries graph art.
+type logGraphRow struct {
+	prefix string
+	commitInfo
+	continuation bool
 }
 
 // logColourArg forces colour on only when ezgit itself is printing colours
@@ -302,6 +357,61 @@ func logFilterRows(rows []logFileRow, filter string) []logFileRow {
 	return out
 }
 
+// logShowCommitGraph is a hand-rolled table: the table helper's fixed-width columns can't
+// preserve git's ASCII topology, so the art lives in a "Map" column while every commit
+// still gets a selectable ID. Continuation rows show only their art.
+func logShowCommitGraph(rows []logGraphRow) {
+	const hashW, dateW, msgLimit, maxAuthLimit = 10, 21, 50, 25
+	count, maxMap, maxAuth, maxMsg, maxStat := 0, 0, 0, 0, 0
+	for _, r := range rows {
+		maxMap = max(maxMap, utf8.RuneCountInString(r.prefix))
+		if r.continuation {
+			continue
+		}
+		count++
+		maxAuth = max(maxAuth, utf8.RuneCountInString(r.author))
+		maxMsg = max(maxMsg, min(msgLimit, utf8.RuneCountInString(r.message)))
+		maxStat = max(maxStat, utf8.RuneCountInString(r.decoration))
+	}
+	idW := max(2, len(strconv.Itoa(count))) + 2
+	mapW := max(4, maxMap)
+	authW := max(6, min(maxAuthLimit, maxAuth))
+	msgW := max(8, maxMsg)
+	statW := max(6, maxStat)
+	sep := strings.Repeat("-", idW+mapW+hashW+dateW+(authW+2)+(msgW+2)+statW)
+
+	say("DarkGray", sep)
+	say("DarkGray", pad("ID", idW)+pad("Map", mapW)+pad("Hash", hashW)+pad("Date", dateW)+
+		pad("Author", authW+2)+pad("Message", msgW+2)+"Status")
+	say("DarkGray", sep)
+	id := 0
+	for _, r := range rows {
+		if r.continuation {
+			fmt.Println(strings.Repeat(" ", idW) + pad(r.prefix, mapW))
+			continue
+		}
+		id++
+		sayInline("DarkGray", pad(strconv.Itoa(id), idW))
+		fmt.Print(pad(r.prefix, mapW))
+		fmt.Print(pad(r.hash, hashW))
+		sayInline("DarkGray", pad(r.date.Format(logDateLayout), dateW))
+		author := []rune(r.author)
+		if len(author) > authW {
+			sayInline("Gray", string(author[:max(0, authW-2)])+"..  ")
+		} else {
+			sayInline("Gray", pad(r.author, authW+2))
+		}
+		msg := []rune(r.message)
+		if len(msg) > msgLimit {
+			fmt.Print(string(msg[:msgLimit-3]) + "...  ")
+		} else {
+			fmt.Print(pad(r.message, msgW+2))
+		}
+		say(logStatusColor(r.rawDecoration), r.decoration)
+	}
+	say("DarkGray", sep)
+}
+
 func runLog(args []string) int {
 	fs, _ := flagsFor("log", "[revision-target]")
 	var maxCommits int
@@ -312,6 +422,7 @@ func runLog(args []string) int {
 	fs.StringVar(&textFilter, "s", "", "filename filter for the file table; wildcards * ? [] work")
 	fs.StringVar(&textFilter, "text-filter", "", "filename filter for the file table (same as -s)")
 	pos, code, ok := logParseArgs(fs, args, 2)
+	graph := fs.Bool("graph", false, "show the commit graph in commit mode ('g' toggles it)")
 	if !ok {
 		return code
 	}
@@ -326,8 +437,7 @@ func runLog(args []string) int {
 		errBlock("Error: could not list configured Git remotes. Aborting.")
 		return 1
 	}
-	s := &logSession{root: root, remotes: remoteNames(remotes), max: maxCommits}
-	s.filter = strings.TrimSpace(textFilter)
+	s := &logSession{root: root, remotes: remoteNames(remotes), max: maxCommits, graph: *graph}
 	if len(pos) > 0 {
 		s.target = strings.TrimSpace(pos[0])
 	}
@@ -355,6 +465,7 @@ func runLog(args []string) int {
 func (s *logSession) commitMode() int {
 	var rangeArgs []string
 	var header string
+	diffCount := 0
 
 	switch {
 	case s.target == "" && s.on != "":
@@ -375,61 +486,107 @@ func (s *logSession) commitMode() int {
 			errBlock(fmt.Sprintf("Error: could not count commits between %s and %s. Aborting.", s.target, tip))
 			return 1
 		}
+		diffCount = n
 		if n > 0 {
 			rangeArgs = []string{s.target + ".." + tip, "-n", strconv.Itoa(min(n, s.max))}
-			header = "History vs " + s.target
-			if s.on != "" {
-				header += " (on " + s.on + ")"
-			}
+			header = s.rangeHeader()
 		} else {
 			rangeArgs = []string{tip, "-" + strconv.Itoa(s.max)}
 			header = "Recent project history (No diff with " + s.target + ")"
 		}
 	}
 
-	args := append([]string{"log"}, commitLogArgs()...)
-	args = append(args, rangeArgs...)
-	say("DarkGray", fmt.Sprintf("Retrieving formatted commit history: git log --format=%s %s --decorate=short %s",
-		commitLogFormat, commitLogDateEcho, strings.Join(rangeArgs, " ")))
-	out, ok := git(s.root, args...)
-	if !ok {
-		errBlock("Error: git log failed. Aborting.")
-		return 1
-	}
-	commits := parseLogLines(nonEmptyLines(out), s.remotes)
-	if len(commits) == 0 {
-		say("Yellow", "No commit history found for the specified range.")
-		return 0
-	}
-	table(header+":", logCommitHeaders, logCommitRows(commits), true)
+	var chosen commitInfo
+	for {
+		args := append([]string{"log"}, commitLogArgs()...)
+		action, graphEcho := "Retrieving formatted commit history", ""
+		if s.graph {
+			args = append(args, "--graph", "--topo-order")
+			action, graphEcho = "Retrieving visual commit topology and history", "--graph --topo-order "
+		}
+		args = append(args, rangeArgs...)
+		say("DarkGray", fmt.Sprintf("%s: git log --format=%s %s --decorate=short %s%s",
+			action, commitLogFormat, commitLogDateEcho, graphEcho, strings.Join(rangeArgs, " ")))
+		out, ok := git(s.root, args...)
+		if !ok {
+			errBlock("Error: git log failed. Aborting.")
+			return 1
+		}
+		if strings.TrimSpace(out) == "" {
+			say("Yellow", "No commit history found for the specified range.")
+			return 0
+		}
 
-	// ---- Step 2: pick a commit ----
-	fmt.Println()
-	pick, ok := prompt("Input ID of commit to inspect, [blank] = default: 1, or 'q' to quit, and press enter")
-	fmt.Println()
-	pick = strings.TrimSpace(pick)
+		var rows []logGraphRow
+		if s.graph {
+			rows = parseLogGraphLines(out, s.remotes)
+		} else {
+			for _, c := range parseLogLines(nonEmptyLines(out), s.remotes) {
+				rows = append(rows, logGraphRow{commitInfo: c})
+			}
+		}
+		var commits []commitInfo
+		for _, r := range rows {
+			if !r.continuation {
+				commits = append(commits, r.commitInfo)
+			}
+		}
+		if len(commits) == 0 {
+			fmt.Println()
+			return 0
+		}
 
-	// handle quit
-	if !ok || strings.EqualFold(pick, "q") {
-		fmt.Println("Quit.")
-		return 0
+		fmt.Println()
+		say("Gray", header+":")
+		if s.graph {
+			logShowCommitGraph(rows)
+		} else {
+			table("", logCommitHeaders, logCommitRows(commits), true)
+		}
+
+		fmt.Println()
+		say("DarkGray", "Switches: you can input 'g' to toggle the graph view, 's' to set the file text filter")
+		pick, ok := prompt("Input ID of commit to inspect, [blank] = default: 1, a switch, or 'q' to quit, and press enter")
+		fmt.Println()
+		pick = strings.TrimSpace(pick)
+		if !ok || strings.EqualFold(pick, "q") {
+			fmt.Println("Quit.")
+			fmt.Println()
+			return 0
+		}
+		if strings.EqualFold(pick, "g") {
+			s.graph = !s.graph
+			if s.target != "" && diffCount > 0 {
+				header = s.rangeHeader()
+			}
+			continue
+		}
+		if strings.EqualFold(pick, "s") {
+			term, _ := prompt("Input a text filter for the changed-files table (matches anywhere in the path), [blank] = no filter, and press enter")
+			fmt.Println()
+			s.filter = strings.TrimSpace(term)
+			if s.filter != "" {
+				say("Yellow", fmt.Sprintf("Text filter set to '%s'; it filters the file table of the commit you pick.", s.filter))
+			} else {
+				say("Yellow", "Text filter cleared.")
+			}
+			continue
+		}
+		if pick == "" {
+			pick = "1"
+		}
+		if !logIsDigits(pick) {
+			errBlock(fmt.Sprintf("Error: Invalid input '%s'. Input a single commit ID.", pick))
+			return 1
+		}
+		id, err := strconv.Atoi(pick)
+		if err != nil || id < 1 || id > len(commits) {
+			errBlock(fmt.Sprintf("Error: ID '%s' is out of range (1-%d). Aborting.", pick, len(commits)))
+			return 1
+		}
+		chosen = commits[id-1]
+		break
 	}
-	// blank default pick
-	if pick == "" {
-		pick = "1"
-	}
-	// not a number
-	if !logIsDigits(pick) {
-		errBlock(fmt.Sprintf("Error: invlalid input '%s', input a single commit ID", pick))
-		return 1
-	}
-	// not in range
-	id, err := strconv.Atoi(pick)
-	if err != nil || id < 1 || id > len(commits) {
-		errBlock(fmt.Sprintf("Error: ID '%s' is out of range (1-%d). Aborting.", pick, len(commits)))
-		return 1
-	}
-	chosen := commits[id-1]
 	return s.showCommit(chosen)
 }
 
