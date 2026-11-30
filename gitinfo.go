@@ -34,7 +34,7 @@ func defaultRemote(root string) (name string, ok bool) {
 
 // listRemotes reads the configured remotes and their URLs, and empty list is normal for a repo
 // that has never been pushed, ok is false only when Git couldn't list the remotes
-func litsRemotes(root string) (remotes []remoteInfo, ok bool) {
+func listRemotes(root string) (remotes []remoteInfo, ok bool) {
 	out, ok := git(root, "remote", "-v")
 	if !ok {
 		return nil, false
@@ -115,6 +115,22 @@ func commitPushed(root, revision string) (ok, pushed bool, upstream string) {
 		return true, false, upstream
 	}
 	return false, false, upstream
+}
+
+// ---------- commit log format -------
+
+// every commit list (recent commits, logs, log graph, file history) asks Git for
+// this layout so that parseLogLines can read them all
+const (
+	commitLogFormat   = "%h::%ad::%an::%d::%s"
+	commitLogDateArg  = "--date=format:%Y-%m-%d %H:%M:%S"
+	commitLogDateEcho = "--date=format:'%Y-%m-%d %H:%M:%S'" // commitLogDateArg as shown to the user req the ' char
+)
+
+// commitLogArgs returns the git log options that produce the commitLogFormat output that is
+// desired, callers add their own limits, range, path, etc around them
+func commitLogArgs() []string {
+	return []string{"--format=" + commitLogFormat, commitLogDateArg, "--decorate-short"}
 }
 
 // ---------- recent commits ----------

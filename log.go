@@ -29,14 +29,30 @@ func logCommitRows(commits []commitInfo) [][]cell {
 	return rows
 }
 
+func chooseCommit(commits []commitInfo) (commitInfo, bool) {
+	if len(commits) == 0 {
+		return commitInfo{}, false
+	}
+	index, _, ok := pickIndex(pickerConfig{
+		prompt:       "Input commit ID, [blank] = 1, or 'q' to quit",
+		defaultIndex: 0,
+		count:        len(commits),
+	})
+	fmt.Println()
+	if !ok {
+		return commitInfo{}, false
+	}
+	return commits[index], true
+}
+
 func runLog() int {
 
 	fs, _ := flagsFor("log", "")
 	var maxCommits int
-	fs.IntVar(maxCommits, "n", 20, "maximum commits to show")
-	if err := fs.Parse(args); err != nil {
-		return 1
-	}
+	fs.IntVar(&maxCommits, "n", 20, "maximum commits to show")
+	// if err := fs.Parse(args); err != nil {
+	// 	return 1
+	// }
 	if maxCommits < 1 {
 		errBlock("Error: maxCommits must be at least 1. Aborting")
 		return 1
@@ -64,7 +80,7 @@ func (s *logSession) commitMode() int {
 		errBlock("Error: git log failed. Aborting")
 		return 1
 	}
-	commit := parseLogLines(nonEmptyLines(out), s.remotes)
+	commits := parseLogLines(nonEmptyLines(out), s.remotes)
 	if len(commits) == 0 {
 		say("Yellow", "Warning: no commit history found.")
 		return 0
