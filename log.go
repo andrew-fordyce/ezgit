@@ -148,7 +148,7 @@ func logGitCombined(root string, args ...string) (string, int) {
 
 // logColourArg forces colour on only when ezgit itself is printing colours
 func logColourArg() string {
-	if useColour {
+	if useColor {
 		return "colour.diff=always"
 	}
 	return "colour.diff=false"
@@ -192,7 +192,7 @@ func logShowFileDiffs(root, hash string, files []logFileRow) bool {
 		fmt.Println(label)
 		say("DarkGray", bar)
 
-		out, code := logGitCombined(root, "-c", logColorArg(), "show", "--format=", hash, "--", f.path)
+		out, code := logGitCombined(root, "-c", logColourArg(), "show", "--format=", hash, "--", f.path)
 		logWriteHunks(out)
 		if code != 0 {
 			failed++
