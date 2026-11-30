@@ -21,6 +21,7 @@ type logSession struct {
 	max     int
 	target  string
 	on      string
+	filter  string
 }
 
 var logCommitHeaders = []string{"Hash", "Date", "Author", "Message", "Status"}
@@ -280,13 +281,37 @@ func logParseArgs(fs *flag.FlagSet, args []string, maxPos int) (pos []string, co
 	return pos, 0, true
 }
 
+// logPathMatcher returns a case-insensitive "contains" matcher. Wildcards * ? [] work.
+func logPathMatcher(filter string) func(string) bool {
+	if strings.TrimSpace(filter) == "" {
+		return func(string) bool { return true }
+	}
+	re := psWildcard("*" + filter + "*")
+	return func(p string) bool { return re.MatchString(p) }
+}
+
+// logFilterRows keeps only the rows whose path matches the filter.
+func logFilterRows(rows []logFileRow, filter string) []logFileRow {
+	match := logPathMatcher(filter)
+	var out []logFileRow
+	for _, r := range rows {
+		if match(r.path) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 func runLog(args []string) int {
 	fs, _ := flagsFor("log", "[revision-target]")
 	var maxCommits int
 	fs.IntVar(&maxCommits, "n", 20, "maximum commits to show (same as --max-commits)")
 	fs.IntVar(&maxCommits, "max-commits", 20, "maximum commits to show")
 	onBranch := fs.String("on", "", "browse another branch's history (e.g. --on main) without switching to it")
-	pos, code, ok := logParseArgs(fs, args, 1)
+	var textFilter string
+	fs.StringVar(&textFilter, "s", "", "filename filter for the file table; wildcards * ? [] work")
+	fs.StringVar(&textFilter, "text-filter", "", "filename filter for the file table (same as -s)")
+	pos, code, ok := logParseArgs(fs, args, 2)
 	if !ok {
 		return code
 	}
@@ -302,6 +327,13 @@ func runLog(args []string) int {
 		return 1
 	}
 	s := &logSession{root: root, remotes: remoteNames(remotes), max: maxCommits}
+	s.filter = strings.TrimSpace(textFilter)
+	if len(pos) > 0 {
+		s.target = strings.TrimSpace(pos[0])
+	}
+	if len(pos) > 1 {
+		s.filter = strings.TrimSpace(pos[1])
+	}
 	if len(pos) > 0 {
 		s.target = strings.TrimSpace(pos[0])
 	}
@@ -433,47 +465,78 @@ func (s *logSession) showCommit(chosen commitInfo) int {
 	for _, st := range stats {
 		statByPath[st.path] = st
 	}
-	rows := make([]logFileRow, len(records))
+	all := make([]logFileRow, len(records))
 	for i, rec := range records {
 		name, parent := logSplitPath(rec.path)
 		st := statByPath[rec.path]
-		rows[i] = logFileRow{
+		all[i] = logFileRow{
 			code: rec.code, date: chosen.date, fileName: name, parent: parent,
 			path: rec.path, ins: st.ins, del: st.del, binary: st.binary,
 		}
 	}
 	logSortRows(rows)
 
-	title := fmt.Sprintf("Files changed in %s (%s):", hash, chosen.message)
-	logFileTable(title, rows, func(r logFileRow) (string, string) { return nameStatus(r.code) })
-	say("DarkGray", "Syntax: separate by spaces for the listed IDs, hyphenate for the IDs in a range, prefix IDs with ^ to exclude them e.g. 1-3 5 ^2")
-	sel, ok := prompt("Input ID(s) of files to view, [blank] = default: 1, 'a' for all, or 'q' to quit, and press enter")
-	sel = strings.TrimSpace(sel)
-	if !ok || strings.EqualFold(sel, "q") {
-		fmt.Println()
-		fmt.Println("Quit.")
-		return 0
+	// a carried filter that matches nothing is dropped so the first table isn't empty
+	if s.filter != "" && len(logFilterRows(all, s.filter)) == 0 {
+		say("Yellow", fmt.Sprintf("No files changed in %s match '%s'; showing all.", hash, s.filter))
+		s.filter = ""
 	}
 
 	var selected []logFileRow
-	switch {
-	case sel == "":
-		selected = rows[:1]
-	case strings.EqualFold(sel, "a"):
-		selected = rows
-	default:
-		ids, reason := resolveSelection(sel, len(rows))
-		if reason != "" {
-			errBlock("Error: " + reason + " Aborting.")
-			return 1
+	for {
+		view := logFilterRows(all, s.filter)
+		title := fmt.Sprintf("Files changed in %s (%s)", hash, chosen.message)
+		if s.filter != "" {
+			title += fmt.Sprintf(" matching text filter: '%s'", s.filter)
+			fmt.Println()
+			say("Yellow", fmt.Sprintf("File table filtered by text: '%s'. Input 't' and press enter twice to view all files.", s.filter))
 		}
-		if len(ids) == 0 {
-			say("Yellow", "No files remain after exclusions. Quitting.")
+		logFileTable(title+":", view, func(r logFileRow) (string, string) { return nameStatus(r.code) })
+
+		say("DarkGray", "Syntax: separate by spaces for the listed IDs, hyphenate for the IDs in a range, prefix IDs with ^ to exclude them e.g. 1-3 5 ^2")
+		say("DarkGray", "Switches: you can input 't' to input a new text filter")
+		sel, ok := prompt("Input ID(s) of files to view, [blank] = default: 1, 'a' for all, a switch, or 'q' to quit, and press enter")
+		sel = strings.TrimSpace(sel)
+		if !ok || strings.EqualFold(sel, "q") {
+			fmt.Println()
+			fmt.Println("Quit.")
 			return 0
 		}
-		for _, id := range ids {
-			selected = append(selected, rows[id-1])
+
+		// 't' re-filters: a blank term shows everything, a term matching nothing keeps the current list
+		if strings.EqualFold(sel, "t") {
+			fmt.Println()
+			term, _ := prompt("Input a text filter (matches anywhere in the path), [blank] = list all and press enter")
+			fmt.Println()
+			term = strings.TrimSpace(term)
+			if term != "" && len(logFilterRows(all, term)) == 0 {
+				say("Yellow", fmt.Sprintf("No changed files match '%s'. Keeping the current list.", term))
+				continue
+			}
+			s.filter = term
+			continue
 		}
+
+		switch {
+		case sel == "":
+			selected = view[:1]
+		case strings.EqualFold(sel, "a"):
+			selected = view
+		default:
+			ids, reason := resolveSelection(sel, len(view))
+			if reason != "" {
+				errBlock("Error: " + reason + " Aborting.")
+				return 1
+			}
+			if len(ids) == 0 {
+				say("Yellow", "No files remain after exclusions. Quitting.")
+				return 0
+			}
+			for _, id := range ids {
+				selected = append(selected, view[id-1])
+			}
+		}
+		break
 	}
 
 	if !logShowFileDiffs(s.root, hash, selected) {
