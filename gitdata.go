@@ -155,7 +155,7 @@ func parseGitRemotes(raw string) []remoteInfo {
 		}
 		// cut rather than TrimSuffix handles partial clones where git
 		// appends a filter after the direction like (fetch) [blob:none]
-		if url, _, ok := string.Cut(rest, " (push)"); ok {
+		if url, _, ok := strings.Cut(rest, " (push)"); ok {
 			out[i].fetchURL = url
 		} else if url, _, ok := strings.Cut(rest, " (push)"); ok {
 			out[i].pushURL = url
