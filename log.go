@@ -3,11 +3,14 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"os/exec"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type logSession struct {
@@ -128,6 +131,80 @@ func logSortRows(rows []logFileRow) {
 		}
 		return strings.ToLower(rows[i].fileName) < strings.ToLower(rows[j].fileName)
 	})
+}
+
+// logGitCombined runs git and returns stdout and stderr plus the exit code
+func logGitCombined(root string, args ...string) (string, int) {
+	out, err := gitCommand(root, args...).CombinedOutput()
+	if err == nil {
+		return string(out), 0
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return string(out), exitErr.ExitCode()
+	}
+	return string(out), -1 // if git couldn't start
+}
+
+// logColourArg forces colour on only when ezgit itself is printing colours
+func logColourArg() string {
+	if useColour {
+		return "colour.diff=always"
+	}
+	return "colour.diff=false"
+}
+
+// logWriteHunks prints a diff but skips the file header
+// (diff --git / index / --- / +++), starting at the first "@@" line.
+func logWriteHunks(raw string) {
+	seen := false
+	for _, line := range strings.Split(strings.TrimRight(raw, "\r\n"), "\n") {
+		line = strings.TrimRight(line, "\r")
+		switch {
+		case seen:
+			fmt.Println(line)
+		case strings.Contains(line, "@@ "):
+			seen = true
+			fmt.Println(line)
+		case strings.Contains(line, "Binary files "):
+			fmt.Println(line)
+		}
+	}
+}
+
+// logShowFileDiffs runs git show once per selected file and prints each under a banner.
+func logShowFileDiffs(root, hash string, files []logFileRow) bool {
+	failed := 0
+	fmt.Println()
+	fmt.Printf("Executing git show for %d file(s)\n", len(files))
+	fmt.Println()
+	for i, f := range files {
+		ctx := ""
+		if len(files) > 1 {
+			ctx = fmt.Sprintf(" (file %d of %d)", i+1, len(files))
+		}
+		say("DarkGray", fmt.Sprintf("Showing changes to %s in commit %s%s: git show --format= %s -- \"%s\"",
+			f.fileName, hash, ctx, hash, f.path))
+
+		label := fmt.Sprintf("Changes to %s in commit %s ", f.fileName, hash)
+		bar := strings.Repeat("-", max(40, utf8.RuneCountInString(label)))
+		say("DarkGray", bar)
+		fmt.Println(label)
+		say("DarkGray", bar)
+
+		out, code := logGitCombined(root, "-c", logColorArg(), "show", "--format=", hash, "--", f.path)
+		logWriteHunks(out)
+		if code != 0 {
+			failed++
+			say("Red", fmt.Sprintf("Failed to show changes for '%s' (git exited with code %d).", f.path, code))
+		}
+		say("DarkGray", bar)
+		if i < len(files)-1 {
+			fmt.Println()
+		}
+	}
+	fmt.Println()
+	return failed == 0
 }
 
 func logFileTable(title string, rows []logFileRow, status func(logFileRow) (string, string)) {
@@ -266,5 +343,39 @@ func (s *logSession) showCommit(chosen commitInfo) int {
 
 	title := fmt.Sprintf("Files changed in %s (%s):", hash, chosen.message)
 	logFileTable(title, rows, func(r logFileRow) (string, string) { return nameStatus(r.code) })
+	say("DarkGray", "Syntax: separate by spaces for the listed IDs, hyphenate for the IDs in a range, prefix IDs with ^ to exclude them e.g. 1-3 5 ^2")
+	sel, ok := prompt("Input ID(s) of files to view, [blank] = default: 1, 'a' for all, or 'q' to quit, and press enter")
+	sel = strings.TrimSpace(sel)
+	if !ok || strings.EqualFold(sel, "q") {
+		fmt.Println()
+		fmt.Println("Quit.")
+		return 0
+	}
+
+	var selected []logFileRow
+	switch {
+	case sel == "":
+		selected = rows[:1]
+	case strings.EqualFold(sel, "a"):
+		selected = rows
+	default:
+		ids, reason := resolveSelection(sel, len(rows))
+		if reason != "" {
+			errBlock("Error: " + reason + " Aborting.")
+			return 1
+		}
+		if len(ids) == 0 {
+			say("Yellow", "No files remain after exclusions. Quitting.")
+			return 0
+		}
+		for _, id := range ids {
+			selected = append(selected, rows[id-1])
+		}
+	}
+
+	if !logShowFileDiffs(s.root, hash, selected) {
+		errBlock("Error: One or more selected files could not be shown. Aborting.")
+		return 1
+	}
 	return 0
 }
