@@ -276,3 +276,16 @@ func recentCommits(root string, count int, title, revRange string, paths []strin
 	}
 	return commits, true
 }
+
+// refExists reports whether a ref such as "HEAD", "MERGE_HEAD" or "refs/heads/main" exists.
+func refExists(root, ref string) bool {
+	_, ok := git(root, "rev-parse", "--verify", "--quiet", ref)
+	return ok
+}
+
+// isCommit reports whether rev (a hash, branch, tag, HEAD~2, ...) names a commit. --end-of-options
+// stops a rev that starts with "-" from being read as an option.
+func isCommit(root, rev string) bool {
+	_, ok := git(root, "rev-parse", "--verify", "--quiet", "--end-of-options", rev+"^{commit}")
+	return ok
+}
