@@ -263,18 +263,3 @@ func runFetchCommand(args []string) int {
 	fmt.Println()
 	return 0
 }
-
-// chooseFetchRemote picks the remote for a fetch with no remote named: the remote your branch
-// tracks, otherwise the default remote (origin, or the only remote). It returns "" when neither
-// exists, meaning the caller should fetch every remote.
-func chooseFetchRemote(remotes []remoteInfo, upstreamRemote string) string {
-	names := remoteNames(remotes)
-	if upstreamRemote != "" && slices.Contains(names, upstreamRemote) {
-		return upstreamRemote
-	}
-	// pickDefaultRemote guesses "origin" even when it doesn't exist, so double-check it
-	if guess := pickDefaultRemote(remotes); slices.Contains(names, guess) {
-		return guess
-	}
-	return ""
-}
