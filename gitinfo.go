@@ -388,3 +388,34 @@ func readHead(root string) headState {
 	h.unborn = h.hash == "" && !h.detached
 	return h
 }
+
+// trackingInfo is how a local branch compares with its upstream (the remote branch it tracks).
+// gone means an upstream is configured but no longer exists on the remote, which only
+// for-each-ref can report (see parseUpstreamTrack).
+type trackingInfo struct {
+	upstream      string // e.g. "origin/main"; empty when the branch tracks nothing
+	ahead, behind int
+	gone          bool
+}
+
+// parseLeftRightCounts reads `git rev-list --left-right --count A...B` output: two numbers,
+// commits only in A then commits only in B.
+func parseLeftRightCounts(out string) (left, right int, ok bool) {
+	fields := strings.Fields(out)
+	if len(fields) < 2 {
+		return 0, 0, false
+	}
+	left, errLeft := strconv.Atoi(fields[0])
+	right, errRight := strconv.Atoi(fields[1])
+	return left, right, errLeft == nil && errRight == nil
+}
+
+// aheadBehind counts the commits only on local (ahead) and only on upstream (behind). It uses
+// remote-tracking refs as they were at the last fetch.
+func aheadBehind(root, local, upstream string) (ahead, behind int, ok bool) {
+	out, ok := git(root, "rev-list", "--left-right", "--count", local+"..."+upstream)
+	if !ok {
+		return 0, 0, false
+	}
+	return parseLeftRightCounts(out)
+}
