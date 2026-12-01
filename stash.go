@@ -180,7 +180,7 @@ func runStash(args []string) int {
 	}
 	if len(rows) == 0 {
 		fmt.Println("No stashes exist yet.")
-		return 0 // Step 5 adds "create a stash" here
+		return 0 // create a stash here later
 	}
 
 	tr := make([][]cell, len(rows))
@@ -217,5 +217,83 @@ func runStash(args []string) int {
 	}
 	r := rows[n-1]
 	fmt.Println("Selected stash: " + r.ref)
-	return 0 // placeholder
+		action, got := prompt("Input 'f' to show files, 'v' to view patch, 'a' to apply, 'p' to pop (apply and delete), 'd' to drop (delete), 'b' to create a branch, or 'q' to quit, and press enter")
+	action = strings.ToLower(strings.TrimSpace(action))
+	if !got || action == "q" {
+		fmt.Println("Quit.")
+		return 0
+	}
+
+	switch action {
+	case "f":
+		cmd := []string{"stash", "show", "--name-only", "--include-untracked", r.ref}
+		say("DarkGray", "Showing files: "+displayCommand(cmd))
+		if !runGit(root, cmd...) {
+			errBlock(fmt.Sprintf("Error: Failed to show files for stash '%s'. Aborting.", r.ref))
+			return 1
+		}
+	case "v":
+		cmd := []string{"stash", "show", "-p", r.ref}
+		say("DarkGray", "Showing patch: "+displayCommand(cmd))
+		if !runGit(root, cmd...) {
+			errBlock(fmt.Sprintf("Error: Failed to show patch for stash '%s'. Aborting.", r.ref))
+			return 1
+		}
+	case "a":
+		cmd := []string{"stash", "apply", r.ref}
+		say("DarkGray", "Applying stash: "+displayCommand(cmd))
+		if !runGit(root, cmd...) {
+			errBlock(fmt.Sprintf("Error: Failed to apply stash '%s'. Aborting.", r.ref))
+			return 1
+		}
+		say("Green", "Stash applied. The stash itself is still saved, your working tree now also includes these changes.")
+	case "p":
+		c, got := prompt(fmt.Sprintf("Pop will apply and remove the stash %s. Input 'y' to continue or 'n' to cancel and press enter", r.ref))
+		if !got || !strings.EqualFold(strings.TrimSpace(c), "y") {
+			fmt.Println("Cancelled.")
+			return 0
+		}
+		cmd := []string{"stash", "pop", r.ref}
+		say("DarkGray", "Popping stash: "+displayCommand(cmd))
+		if !runGit(root, cmd...) {
+			errBlock(fmt.Sprintf("Error: Failed to pop stash '%s'. Changes may have been applied with conflicts while the stash remains saved. Aborting.", r.ref))
+			return 1
+		}
+		say("Green", "Stash popped and removed from the list. Your working tree now includes these changes.")
+	case "d":
+		c, got := prompt(fmt.Sprintf("Drop permanently deletes %s. This cannot be undone. Input 'y' to continue or 'n' to cancel and press enter", r.ref))
+		if !got || !strings.EqualFold(strings.TrimSpace(c), "y") {
+			fmt.Println("Cancelled.")
+			return 0
+		}
+		cmd := []string{"stash", "drop", r.ref}
+		say("DarkGray", "Dropping stash: "+displayCommand(cmd))
+		if !runGit(root, cmd...) {
+			errBlock(fmt.Sprintf("Error: Failed to drop stash '%s'. Aborting.", r.ref))
+			return 1
+		}
+		say("Green", "Stash dropped.")
+	case "b":
+		name, _ := prompt("Input new branch name and press enter. Leave blank and press enter to cancel")
+		name = normalizedBranchName(name) // from branch.go: spaces become hyphens
+		if name == "" {
+			errBlock("Error: Branch name is required. Aborting.")
+			return 1
+		}
+		if _, code := gitCode(root, "check-ref-format", "--branch", name); code != 0 {
+			errBlock(fmt.Sprintf("Error: Invalid branch name '%s'. Aborting.", name))
+			return 1
+		}
+		cmd := []string{"stash", "branch", name, r.ref}
+		say("DarkGray", "Creating branch from stash: "+displayCommand(cmd))
+		if !runGit(root, cmd...) {
+			errBlock(fmt.Sprintf("Error: Failed to create branch from stash '%s'. Aborting.", r.ref))
+			return 1
+		}
+		say("Green", fmt.Sprintf("Branch '%s' created from stash and checked out.", name))
+	default:
+		errBlock(fmt.Sprintf("Error: Invalid action '%s'. Aborting.", action))
+		return 1
+	}
+	return 0
 }
