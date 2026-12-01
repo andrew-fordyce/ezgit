@@ -173,3 +173,25 @@ func remoteNames(remotes []remoteInfo) []string {
 	}
 	return names
 }
+
+// gitPath is the path information shared by file-oriented Git workflows.
+// Git reports the current path in path and, for renames/copies, the previous
+// path in orig. Both values use Git's slash-separated path format.
+type gitPath struct {
+	path, orig string
+}
+
+// fileStats contains line-count information returned by Git's numstat output.
+// Binary files do not have meaningful line counts, so binary is set instead.
+type fileStats struct {
+	insertions, deletions int
+	binary                bool
+}
+
+type fileChange struct {
+	gitPath
+	code, state string
+	untracked   bool
+	modified    time.Time
+	stats       fileStats
+}
