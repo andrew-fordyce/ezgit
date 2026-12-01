@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -311,6 +312,64 @@ func logShowFileDiffs(root, hash string, files []logFileRow, scope []string, sco
 	}
 	fmt.Println()
 	return failed == 0
+}
+
+// showCommit prints one commit for a person to read: who made it and when, its full message, the
+// files it changed, then the changes themselves. Naming paths limits the changes shown (not the
+// file list) to those files. It returns false, after printing an error, if git failed.
+func showCommit(root, revision string, paths ...string) bool {
+	detail, ok := readCommitDetail(root, revision)
+	if !ok {
+		errBlock(fmt.Sprintf("Error: could not read the commit '%s'.", revision))
+		return false
+	}
+	when := detail.author.when
+	fmt.Println()
+	say("Cyan", "Commit "+detail.shortHash+": "+detail.subject)
+	fmt.Printf("Author: %s <%s>, %s (%s)\n", detail.author.name, detail.author.email, when.Format(logDateLayout), elapsed(when))
+	if detail.decoration != "" {
+		fmt.Println("Branches and tags pointing here: " + detail.decoration)
+	}
+	if detail.isMerge() {
+		fmt.Printf("This is a merge commit joining %d lines of history; its changes are shown compared with the first (the branch merged into).\n", len(detail.parents))
+	}
+	if detail.body != "" {
+		fmt.Println()
+		for _, line := range strings.Split(detail.body, "\n") {
+			say("Gray", "    "+strings.TrimRight(line, "\r"))
+		}
+	}
+
+	if len(detail.files) > 0 {
+		rows := make([][]cell, len(detail.files))
+		for i, f := range detail.files {
+			label, color := nameStatus(f.code)
+			ins, del := "+"+strconv.Itoa(f.ins), "-"+strconv.Itoa(f.del)
+			if f.binary {
+				ins, del = "binary", ""
+			}
+			rows[i] = []cell{{filepath.FromSlash(f.path), ""}, {label, color}, {ins, "Green"}, {del, "Red"}}
+		}
+		table(fmt.Sprintf("Files changed (%d):", len(detail.files)), []string{"File", "Change", "Added", "Removed"}, rows, false)
+	}
+
+	// --format= hides the header already printed above; -m --first-parent makes a merge show the
+	// same changes as the file list instead of only the lines where both sides were combined.
+	args := []string{"-c", logColourArg(), "show", "--format="}
+	if detail.isMerge() {
+		args = append(args, "-m", "--first-parent")
+	}
+	args = append(append(args, detail.hash, "--"), paths...)
+	out, code := logGitCombined(root, args...)
+	if strings.TrimSpace(out) != "" {
+		fmt.Println()
+		fmt.Println(strings.TrimRight(out, "\r\n"))
+	}
+	if code != 0 {
+		say("Red", fmt.Sprintf("Error: could not show the changes (git exited with code %d).", code))
+		return false
+	}
+	return true
 }
 
 func logFileTable(title string, rows []logFileRow, withStats bool, status func(logFileRow) (string, string)) {
