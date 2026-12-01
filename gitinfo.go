@@ -435,38 +435,3 @@ func (t trackingInfo) remote() string {
 	name, _, _ := strings.Cut(t.upstream, "/")
 	return name
 }
-
-// maybe this should be in a conflict.go file
-
-// refuseDuringOperation prints why something can't start while another operation is half-finished,
-// and reports whether it is safe to carry on. starting describes what was about to happen, e.g.
-// "starting a merge" or "pulling".
-func refuseDuringOperation(root, starting string) bool {
-	state, ok := readRepoState(root)
-	if !ok {
-		errBlock("Error: could not read the repository state. Aborting.")
-		return false
-	}
-	op := state.operation()
-	if op == opNone {
-		return true
-	}
-	fmt.Println()
-	say("Red", fmt.Sprintf("Error: a %s is in progress. Finish or cancel it before %s.", op, starting))
-	steps := op.steps()
-	finish := steps.continueHint()
-	if finish != "" {
-		fmt.Println("Finish it (once any conflicts are resolved and staged) with:")
-		say("Magenta", finish)
-	}
-	if cancel := steps.abortHint(); cancel != "" {
-		if finish != "" {
-			fmt.Println("Or cancel it with:")
-		} else {
-			fmt.Println("Cancel it with:")
-		}
-		say("Magenta", cancel)
-	}
-	fmt.Println()
-	return false
-}

@@ -64,9 +64,9 @@ func runPullCommand(args []string) int {
 		errBlock("Error: this branch has no commits yet. To start from a remote branch, use `ezgit switch` and pick it.")
 		return 1
 	}
-	if !refuseDuringOperation(root, "pulling") {
-		return 1
-	}
+	// if !refuseDuringOperation(root, "pulling") {
+	// 	return 1
+	// }
 	branch, tracking := currentBranchTracking(root)
 	if !tracking.hasUpstream() {
 		errBlock(fmt.Sprintf("Error: '%s' isn't tracking a remote branch, so there is nothing to pull from.", branch))
