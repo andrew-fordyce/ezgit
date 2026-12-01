@@ -55,26 +55,48 @@ func stashTruncate(value string, width int) string {
 	return string(runes[:width-3]) + "..."
 }
 
-// stashPushArgs builds a `git stash push` command. Paths must come after "--" so git
-// treats them as paths and not options.
+// stashPushArgs builds the common portion of `git stash push` commands.
 func stashPushArgs(include, keep bool, message string, paths []string) []string {
+	return buildStashPushArgs(include, keep, message, paths, false, false)
+}
 
+// buildStashPushArgs does the real work. The interactive flow always passes a message
+// (includeEmptyMessage) and puts -m first (messageFirst); --push mode does neither.
+func buildStashPushArgs(include, keep bool, message string, paths []string, includeEmptyMessage, messageFirst bool) []string {
 	args := []string{"stash", "push"}
+	hasMessage := includeEmptyMessage || strings.TrimSpace(message) != ""
+	if messageFirst && hasMessage {
+		args = append(args, "-m", message)
+	}
 	if include {
-		args = append(args, "-u") // also stash untracked
+		args = append(args, "-u")
 	}
 	if keep {
-		args = append(args, "--keep-index") //leave staged changes staged
+		args = append(args, "--keep-index")
 	}
-	if strings.TrimSpace(message) != "" {
+	if !messageFirst && hasMessage {
 		args = append(args, "-m", message)
 	}
 	if len(paths) > 0 {
 		args = append(args, "--")
 		args = append(args, paths...)
 	}
-
 	return args
+}
+
+// stashCreate is the interactive variant: it always supplies a message.
+func stashCreate(root string, include, keep bool, message string, paths []string) bool {
+	args := buildStashPushArgs(include, keep, message, paths, true, true)
+	say("DarkGray", "Creating stash: "+displayCommand(args))
+	if !runGit(root, args...) {
+		return false
+	}
+	say("Green", "Stash created successfully.")
+	return true
+}
+
+func stashShowChanges(title string, changes []workChange) {
+	table(title, []string{"Modified", "Status", "File Name", "Path"}, stashChangeRows(changes), true)
 }
 
 func pushStash(root string, include bool, keep bool, message string, paths []string) bool {
@@ -138,6 +160,69 @@ func stashChangeRows(changes []workChange) [][]cell {
 	return rows
 }
 
+func createInteractiveStash(root string) int {
+	// re-read the working tree: it may have changed since the first table was drawn
+	changes, ok := workingChanges(root)
+	if !ok {
+		errBlock("Error: could not retrieve Git status. Aborting.")
+		return 1
+	}
+	if len(changes) == 0 {
+		say("Yellow", "No local changes to stash.")
+		return 0
+	}
+	stashShowChanges("Changed files:", changes)
+
+	mode, got := prompt("Input 'a' to stash all tracked changes, 'u' to stash tracked + untracked, 'k' to stash tracked and keep staged index, or 's' to stash selected files by ID/range, or 'q' to quit and press enter")
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if !got || mode == "q" {
+		fmt.Println("Quit.")
+		return 0
+	}
+
+	var paths []string
+	include, keep := false, false
+	switch mode {
+	case "a":
+		// defaults: tracked files only
+	case "u":
+		include = true
+	case "k":
+		keep = true
+	case "s":
+		say("DarkGray", "Syntax: separate by spaces for the listed IDs, hyphenate for the IDs in a range, prefix IDs with ^ to exclude them e.g. 1-3 5 ^2")
+		sel, _ := prompt("Input ID(s) of files to stash, and press enter")
+		ids, reason := resolveSelection(strings.TrimSpace(sel), len(changes))
+		if reason != "" {
+			errBlock("Error: " + reason + " Aborting.")
+			return 1
+		}
+		if len(ids) == 0 {
+			fmt.Println("No files remain after exclusions. Aborting.")
+			return 0
+		}
+		for _, id := range ids {
+			paths = append(paths, changes[id-1].path)
+			if changes[id-1].untracked {
+				include = true // an untracked file is only stashed with -u
+			}
+		}
+	default:
+		errBlock(fmt.Sprintf("Error: Invalid mode '%s'. Aborting.", mode))
+		return 1
+	}
+
+	msg, _ := prompt("Optional stash message (leave blank for auto message)")
+	if strings.TrimSpace(msg) == "" {
+		msg = "wip: " + time.Now().Format("2006-01-02 15:04")
+	}
+	if !stashCreate(root, include, keep, msg, paths) {
+		errBlock("Error: Failed to create stash. Aborting.")
+		return 1
+	}
+	return 0
+}
+
 func runStash(args []string) int {
 	fs, _ := flagsFor("stash")
 	push := fs.Bool("push", false, "create a stash without opening the interactive manager")
@@ -180,7 +265,20 @@ func runStash(args []string) int {
 	}
 	if len(rows) == 0 {
 		fmt.Println("No stashes exist yet.")
-		return 0 // create a stash here later
+		if len(changes) == 0 {
+			return 0
+		}
+		a, _ := prompt("Input 'c' to create a stash for your changes, or 'q' to quit")
+		a = strings.ToLower(strings.TrimSpace(a))
+		switch a {
+		case "c":
+			return createInteractiveStash(root)
+		case "q", "":
+			fmt.Println("Quit.")
+			return 0
+		}
+		errBlock(fmt.Sprintf("Error: Invalid input '%s'. Aborting.", a))
+		return 1
 	}
 
 	tr := make([][]cell, len(rows))
@@ -201,8 +299,16 @@ func runStash(args []string) int {
 	}
 	table("Current stash entries:", []string{"Created", "Stash", "Files", "Message"}, tr, true)
 
-	id, _ := prompt("Input stash ID to manage, [blank] = default: 1, or 'q' to quit, and press enter")
+	idPrompt := "Input stash ID to manage, [blank] = default: 1, or 'q' to quit, and press enter"
+	if len(changes) > 0 {
+		say("DarkGray", "Switches: you can input 's' to stash your current changes")
+		idPrompt = "Input stash ID to manage, [blank] = default: 1, a switch, or 'q' to quit, and press enter"
+	}
+	id, _ := prompt(idPrompt)
 	id = strings.ToLower(strings.TrimSpace(id))
+	if id == "s" && len(changes) > 0 {
+		return createInteractiveStash(root)
+	}
 	if id == "" {
 		id = "1"
 	}
@@ -217,7 +323,7 @@ func runStash(args []string) int {
 	}
 	r := rows[n-1]
 	fmt.Println("Selected stash: " + r.ref)
-		action, got := prompt("Input 'f' to show files, 'v' to view patch, 'a' to apply, 'p' to pop (apply and delete), 'd' to drop (delete), 'b' to create a branch, or 'q' to quit, and press enter")
+	action, got := prompt("Input 'f' to show files, 'v' to view patch, 'a' to apply, 'p' to pop (apply and delete), 'd' to drop (delete), 'b' to create a branch, or 'q' to quit, and press enter")
 	action = strings.ToLower(strings.TrimSpace(action))
 	if !got || action == "q" {
 		fmt.Println("Quit.")
