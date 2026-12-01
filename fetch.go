@@ -1,7 +1,11 @@
 // fetch.go - `ezgit fetch`: download new commits, branches and tags without touching your branches.
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
 
 // fetchRequest describes one `git fetch`. The zero value is a plain `git fetch`, which fetches
 // the current branch's upstream remote (or origin).
@@ -47,7 +51,7 @@ func runFetch(root, purpose string, f fetchRequest) bool {
 }
 
 func runFetchCommand(args []string) int {
-	fs, _ := flagsFor("fetch", "[remote] [branch...]")
+	fs, o := flagsFor("fetch", "[remote] [branch...]")
 	all := fs.Bool("all", false, "fetch from every remote")
 	prune := fs.Bool("prune", false, "also delete remote-tracking branches that were deleted on the remote")
 	tags := fs.Bool("tags", false, "fetch every tag from the remote")
@@ -61,17 +65,60 @@ func runFetchCommand(args []string) int {
 	}
 
 	root := preflight()
+	showTip(*o, "Fetching downloads new commits, branches and tags from a remote, but never changes your own branches or files.\n"+
+		"This command fetches, lists what arrived, and tells you whether your branch is now behind.")
+
+	remotes, ok := listRemotes(root)
+	if !ok {
+		errBlock("Error: could not list the configured remotes. Aborting.")
+		return 1
+	}
+	if len(remotes) == 0 {
+		errBlock("Error: this repository has no remotes, so there is nowhere to fetch from.")
+		fmt.Println("To connect it to a repository on a server, run:")
+		say("Magenta", "git remote add origin <repository-url>")
+		fmt.Println()
+		return 1
+	}
 
 	req := fetchRequest{all: *all, prune: *prune, tags: *tags}
 	if len(pos) > 0 {
 		req.remote, req.refspecs = pos[0], pos[1:]
+		if !slices.Contains(remoteNames(remotes), req.remote) {
+			errBlock(fmt.Sprintf("Error: there is no remote called '%s'. Configured remotes: %s.",
+				req.remote, strings.Join(remoteNames(remotes), ", ")))
+			return 1
+		}
+	} else if !req.all {
+		// fall back to the default for now
+		req.remote = chooseFetchRemote(remotes, "")
+		req.all = req.remote == ""
 	}
 
+	target := "every remote"
+	if !req.all {
+		target = req.remote
+	}
 	fmt.Println()
-	if !runFetch(root, "Fetching", req) {
+	if !runFetch(root, "Fetching from "+target, req) {
 		errBlock("Error: the fetch failed. Check your network connection and access to the remote, then try again.")
 		return 1
 	}
 	fmt.Println()
 	return 0
+}
+
+// chooseFetchRemote picks the remote for a fetch with no remote named: the remote your branch
+// tracks, otherwise the default remote (origin, or the only remote). It returns "" when neither
+// exists, meaning the caller should fetch every remote.
+func chooseFetchRemote(remotes []remoteInfo, upstreamRemote string) string {
+	names := remoteNames(remotes)
+	if upstreamRemote != "" && slices.Contains(names, upstreamRemote) {
+		return upstreamRemote
+	}
+	// pickDefaultRemote guesses "origin" even when it doesn't exist, so double-check it
+	if guess := pickDefaultRemote(remotes); slices.Contains(names, guess) {
+		return guess
+	}
+	return ""
 }
