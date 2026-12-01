@@ -66,8 +66,8 @@ git grew the same way: each command came first, and shared helpers were pulled o
 
     diff: fileDelta and numstat.
     <!-- log: reading commits and dates. --> 
-    <!-- branch and switch: gitRef and for-each-ref. -->
-    show and blame.
+    <!-- branch and switch: gitRef and for-each-ref, and show. -->
+    blame still to do
 
 6. Commands that change files: <!-- commit, --> unstage, stash, clean, rm, mv, undo.
 7. Remotes: init, clone, remote, tag, fetch, pull, push.
