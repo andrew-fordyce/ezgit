@@ -118,5 +118,54 @@ func runUnstage(args []string) int {
 			break
 		}
 	}
+
+	say("DarkGray", "Syntax: separate by spaces for the listed IDs, hyphenate for the IDs in a range, prefix IDs with ^ to exclude them e.g. 1-3 5 ^2")
+	pick, gotInput := prompt("Input ID(s) of file(s) to unstage, [blank] = default, 'a' for all, 'n' for none, or 'q' to quit, and press enter")
+	pick = strings.TrimSpace(strings.ToLower(pick))
+	if !gotInput { // don't treat input closed as blank
+		pick = "q"
+	}
+	if pick == "" {
+		var defaults []string
+		for i, r := range rows {
+			if r.modified.Format(minuteLayout) == latest.Format(minuteLayout) {
+				defaults = append(defaults, strconv.Itoa(i+1))
+			}
+		}
+		if len(defaults) == 0 {
+			defaults = []string{"1"}
+		}
+		pick = strings.Join(defaults, " ")
+	}
+	if pick == "q" {
+		fmt.Println("Quit.")
+		return 0
+	}
+	if pick == "n" {
+		fmt.Println("No files selected for unstaging, everything staged will remain staged. Aborting.")
+		return 0
+	}
+
+	var ids []int
+	if pick == "a" {
+		for i := range rows {
+			ids = append(ids, i+1)
+		}
+	} else {
+		var reason string
+		ids, reason = resolveSelection(pick, len(rows))
+		if reason != "" {
+			errBlock("Error: " + reason + " Aborting.")
+			return 1
+		}
+		if len(ids) == 0 {
+			fmt.Println("No files remain after exclusions. Aborting.")
+			return 0
+		}
+	}
+
+	for _, id := range ids {
+		fmt.Println("Would unstage:", rows[id-1].path)
+	}
 	return 0
 }
