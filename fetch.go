@@ -34,8 +34,8 @@ type refChange struct {
 	kind    refChangeKind
 	ref     gitRef // the ref after the fetch (before it, for deletions)
 	oldHash string // empty for new refs
-	added   int    // fill in later
-	removed int    // fill in later
+	added   int
+	removed int
 }
 
 // args turns the request into git arguments. Options come before the remote name, because
@@ -104,6 +104,27 @@ func diffRefSnapshots(before, after map[string]gitRef) []refChange {
 		return a.name < b.name
 	})
 	return changes
+}
+
+// countRefChange fills in how many commits an updated branch gained and lost. Losing commits means
+// the branch was force-pushed (rewritten), which is worth warning about. Tags are left alone:
+// commit counts mean little for them.
+func countRefChange(root string, c *refChange) {
+	if c.kind != refUpdated || c.ref.kind != refRemote {
+		return
+	}
+	// old...new with --left-right counts commits only on the old tip (removed) and only on the
+	// new tip (added). The old commits are still stored locally, so this works after the fetch.
+	out, ok := git(root, "rev-list", "--left-right", "--count", c.oldHash+"..."+c.ref.target)
+	if !ok {
+		return
+	}
+	if removed, added, ok := parseLeftRightCounts(out); ok {
+		c.removed, c.added = removed, added
+		if removed > 0 {
+			c.kind = refForced
+		}
+	}
 }
 
 // refChangeRows turns changes into table rows: change, name, commits, latest subject.
@@ -223,8 +244,18 @@ func runFetchCommand(args []string) int {
 		fmt.Println()
 		say("Green", "Nothing new: your copy of "+target+" was already up to date.")
 	} else {
+		for i := range changes {
+			countRefChange(root, &changes[i])
+		}
 		table(fmt.Sprintf("What changed on %s (%d)", target, len(changes)),
 			[]string{"Change", "Name", "Commits", "Latest commit"}, refChangeRows(changes), false)
+		for _, c := range changes {
+			if c.kind == refForced {
+				fmt.Println()
+				say("Yellow", "Some branches were rewritten (force-pushed). If you have work based on them, check before merging.")
+				break
+			}
+		}
 		if !req.prune {
 			say("DarkGray", "Tip: add --prune to also remove branches that were deleted on the remote.")
 		}
