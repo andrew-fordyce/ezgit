@@ -31,6 +31,7 @@ var commands = []command{
 	{"diff", "choose changed files and show their patches (--staged: only staged changes; a..b or --commits: any two commits)", runDiff},
 	{"log", "browse git logs", runLog},
 	{"unstage", "unstage staged files", runUnstage},
+	{"show", "look at one commit in full", runShow},
 }
 
 func usage(w io.Writer) {
