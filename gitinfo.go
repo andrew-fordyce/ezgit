@@ -361,3 +361,30 @@ func pickDefaultRemote(remotes []remoteInfo) string {
 	// conventional name as the most useful suggestion.
 	return "origin"
 }
+
+// headState describes what HEAD points at.
+//   - On a branch: branch is its name, e.g. "main".
+//   - Detached: branch is empty and detached is true (e.g. after checking out a commit or tag).
+//   - Unborn: a brand-new repository whose branch has no commits yet, so hash is empty.
+type headState struct {
+	branch   string
+	hash     string // full hash of the checked-out commit
+	detached bool
+	unborn   bool
+}
+
+// readHead reports the branch, commit, and detached/unborn state of HEAD.
+func readHead(root string) headState {
+	var h headState
+	// symbolic-ref only succeeds when HEAD names a branch.
+	if out, ok := git(root, "symbolic-ref", "--quiet", "--short", "HEAD"); ok {
+		h.branch = strings.TrimSpace(out)
+	} else {
+		h.detached = true
+	}
+	if out, ok := git(root, "rev-parse", "--quiet", "--verify", "HEAD^{commit}"); ok {
+		h.hash = strings.TrimSpace(out)
+	}
+	h.unborn = h.hash == "" && !h.detached
+	return h
+}
