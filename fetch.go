@@ -4,6 +4,7 @@ package main
 import (
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 )
 
@@ -16,6 +17,25 @@ type fetchRequest struct {
 	prune    bool     // --prune: delete remote-tracking branches that no longer exist on the remote
 	tags     bool     // --tags: fetch every tag, not only those pointing into fetched history
 	quiet    bool     // --quiet: hide Git's progress output
+}
+
+// refChangeKind says what a fetch did to one remote branch or tag.
+type refChangeKind string
+
+const (
+	refAdded   refChangeKind = "New"
+	refUpdated refChangeKind = "Updated"
+	refForced  refChangeKind = "Rewritten"
+	refDeleted refChangeKind = "Deleted"
+)
+
+// refChange is one ref that differs between two snapshots.
+type refChange struct {
+	kind    refChangeKind
+	ref     gitRef // the ref after the fetch (before it, for deletions)
+	oldHash string // empty for new refs
+	added   int    // fill in later
+	removed int    // fill in later
 }
 
 // args turns the request into git arguments. Options come before the remote name, because
@@ -40,6 +60,89 @@ func (f fetchRequest) args() []string {
 		args = append(args, f.refspecs...)
 	}
 	return args
+}
+
+// snapshotRefs records the remote-tracking branches and tags, keyed by full name. Symbolic refs
+// such as origin/HEAD are skipped because they only mirror another branch.
+func snapshotRefs(root string) (map[string]gitRef, bool) {
+	refs, ok := listRefs(root, "refs/remotes", "refs/tags")
+	if !ok {
+		return nil, false
+	}
+	snap := map[string]gitRef{}
+	for _, r := range refs {
+		if r.symref == "" {
+			snap[r.fullName] = r
+		}
+	}
+	return snap, true
+}
+
+// diffRefSnapshots lists refs that were added, moved or deleted between two snapshots, sorted.
+func diffRefSnapshots(before, after map[string]gitRef) []refChange {
+	var changes []refChange
+	for name, now := range after {
+		old, existed := before[name]
+		switch {
+		case !existed:
+			changes = append(changes, refChange{kind: refAdded, ref: now})
+		case old.hash != now.hash:
+			changes = append(changes, refChange{kind: refUpdated, ref: now, oldHash: old.hash})
+		}
+	}
+	for name, old := range before {
+		if _, still := after[name]; !still {
+			changes = append(changes, refChange{kind: refDeleted, ref: old, oldHash: old.hash})
+		}
+	}
+	// map iteration order is random in Go, so sort for a stable table
+	sort.Slice(changes, func(i, j int) bool {
+		a, b := changes[i].ref, changes[j].ref
+		if a.kind != b.kind {
+			return a.kind == refRemote // branches before tags
+		}
+		return a.name < b.name
+	})
+	return changes
+}
+
+// refChangeRows turns changes into table rows: change, name, commits, latest subject.
+func refChangeRows(changes []refChange) [][]cell {
+	rows := make([][]cell, 0, len(changes))
+	for _, c := range changes {
+		label, color := string(c.kind), "Gray"
+		commits := ""
+		switch c.kind {
+		case refAdded:
+			color = "Green"
+		case refUpdated:
+			color = "Yellow"
+			if c.added > 0 {
+				commits = fmt.Sprintf("+%d", c.added)
+			}
+		case refForced:
+			color = "Magenta"
+			commits = fmt.Sprintf("+%d / -%d", c.added, c.removed)
+		case refDeleted:
+			color = "Red"
+		}
+		if c.ref.kind == refTag {
+			label += " tag"
+		} else {
+			label += " branch"
+		}
+		subject := c.ref.subject
+		if c.kind == refDeleted {
+			subject = ""
+		}
+		rows = append(rows, []cell{
+			{text: label, color: color},
+			{text: c.ref.name},
+			{text: commits},
+			{text: truncate(subject, 60), color: "DarkGray"},
+		})
+	}
+	return rows
 }
 
 // runFetch prints what is about to run (prefixed with why), then runs it with git's own output
@@ -95,6 +198,11 @@ func runFetchCommand(args []string) int {
 		req.all = req.remote == ""
 	}
 
+	before, ok := snapshotRefs(root)
+	if !ok {
+		errBlock("Error: could not read the current remote branches. Aborting.")
+		return 1
+	}
 	target := "every remote"
 	if !req.all {
 		target = req.remote
@@ -103,6 +211,23 @@ func runFetchCommand(args []string) int {
 	if !runFetch(root, "Fetching from "+target, req) {
 		errBlock("Error: the fetch failed. Check your network connection and access to the remote, then try again.")
 		return 1
+	}
+	after, ok := snapshotRefs(root)
+	if !ok {
+		errBlock("Error: the fetch worked, but the updated remote branches could not be read.")
+		return 1
+	}
+
+	changes := diffRefSnapshots(before, after)
+	if len(changes) == 0 {
+		fmt.Println()
+		say("Green", "Nothing new: your copy of "+target+" was already up to date.")
+	} else {
+		table(fmt.Sprintf("What changed on %s (%d)", target, len(changes)),
+			[]string{"Change", "Name", "Commits", "Latest commit"}, refChangeRows(changes), false)
+		if !req.prune {
+			say("DarkGray", "Tip: add --prune to also remove branches that were deleted on the remote.")
+		}
 	}
 	fmt.Println()
 	return 0
