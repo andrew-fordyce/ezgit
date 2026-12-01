@@ -23,6 +23,11 @@ type fileDelta struct {
 	fileName, dir       string
 }
 
+// stats returns just the line counts, for callers that keep fileStats.
+func (d fileDelta) stats() fileStats {
+	return fileStats{insertions: d.ins, deletions: d.del, binary: d.binary}
+}
+
 // parseGitNameStatusZ parses NUL-delimited diff/log name-status output into
 // normalized file deltas. Rename and copy records preserve both paths.
 func parseGitNameStatusZ(raw string) []fileDelta {
@@ -174,6 +179,13 @@ func remoteNames(remotes []remoteInfo) []string {
 	return names
 }
 
+// gitPath is the path information shared by file-oriented Git workflows.
+// Git reports the current path in path and, for renames/copies, the previous
+// path in orig. Both values use Git's slash-separated path format.
+type gitPath struct {
+	path, orig string
+}
+
 // commitDetailFormat puts NUL between fields and the body last, so a message can contain
 // anything (including the "::" that the list format uses).
 const commitDetailFormat = "%H%x00%h%x00%P%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00%D%x00%s%x00%b"
@@ -291,9 +303,12 @@ type fileStats struct {
 	binary                bool
 }
 
-// stats returns just the line counts, for callers that keep fileStats.
-func (d fileDelta) stats() fileStats {
-	return fileStats{insertions: d.ins, deletions: d.del, binary: d.binary}
+type fileChange struct {
+	gitPath
+	code, state string
+	untracked   bool
+	modified    time.Time
+	stats       fileStats
 }
 
 // parseGitNumstat returns numstat keyed by normalized path for commands that

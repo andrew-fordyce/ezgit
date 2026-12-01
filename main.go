@@ -30,6 +30,7 @@ var commands = []command{
 	{"branch", "interactively create a new branch from an existing one", runBranch},
 	{"diff", "choose changed files and show their patches (--staged: only staged changes; a..b or --commits: any two commits)", runDiff},
 	{"log", "browse git logs", runLog},
+	{"unstage", "unstage staged files", runUnstage},
 	{"show", "look at one commit in full", runShow},
 }
 
