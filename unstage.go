@@ -186,7 +186,26 @@ func runUnstage(args []string) int {
 			return 1
 		}
 	}
-	say("Green", fmt.Sprintf("Unstaged %d file(s). Your edits are still on disk.", len(ids)))
+	say("DarkGray", "Checking unstaging result: git status")
+	after, ok := readStatus(root)
+	remaining := 0
+	if !ok { // if we can't actually verify, then don't assume
+		remaining = len(ids)
+	} else {
+		// read status because each file may have had a different result
+		for _, id := range ids {
+			for _, e := range after {
+				if e.path == rows[id-1].path && e.code[0] != ' ' && e.code != "??" {
+					remaining++
+				}
+			}
+		}
+	}
+	if remaining == 0 {
+		say("Green", fmt.Sprintf("Unstaging complete: all %d selected file(s) unstaged. Your edits are still on disk.", len(ids)))
+	} else {
+		say("Yellow", fmt.Sprintf("Unstaging complete. Warning: %d of %d selected file(s) still have staged changes.", remaining, len(ids)))
+	}
 	return 0
 }
 
