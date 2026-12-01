@@ -166,6 +166,54 @@ func refChangeRows(changes []refChange) [][]cell {
 	return rows
 }
 
+// currentBranchTracking reads the checked-out branch's upstream comparison from for-each-ref,
+// which (unlike readTracking) can also say the upstream branch was deleted ("gone").
+func currentBranchTracking(root string) (branch string, t trackingInfo) {
+	branch = checkedOutBranch(root)
+	if branch == "" {
+		return "", trackingInfo{}
+	}
+	refs, _ := listRefs(root, "refs/heads/"+branch)
+	for _, r := range refs {
+		// the pattern also matches branches *under* this name (main/x), so check exactly
+		if r.fullName == "refs/heads/"+branch {
+			return branch, r.tracking
+		}
+	}
+	return branch, trackingInfo{}
+}
+
+// reportTrackingAfterFetch explains how the current branch compares with its freshly fetched
+// upstream and suggests the next ezgit command.
+func reportTrackingAfterFetch(root string) {
+	branch, t := currentBranchTracking(root)
+	fmt.Println()
+	switch {
+	case branch == "":
+		say("DarkGray", "You are not on a branch (detached HEAD), so there is no upstream to compare with.")
+	case !t.hasUpstream():
+		say("Yellow", fmt.Sprintf("Branch '%s' is not tracking a remote branch, so there is nothing to compare.", branch))
+		fmt.Println("When you're ready to share it, publish it (this also sets its upstream) with:")
+		say("Magenta", "ezgit push")
+	case t.gone:
+		say("Yellow", fmt.Sprintf("Branch '%s' tracks '%s', which no longer exists on the remote.", branch, t.upstream))
+		fmt.Println("It was probably merged and deleted. To tidy up merged branches, run:")
+		say("Magenta", "ezgit prune")
+	case t.ahead == 0 && t.behind == 0:
+		say("Green", fmt.Sprintf("Branch '%s' is up to date with %s.", branch, t.upstream))
+	case t.behind == 0:
+		fmt.Printf("Branch '%s' is %d commit(s) ahead of %s. When you're ready to share them, run:\n", branch, t.ahead, t.upstream)
+		say("Magenta", "ezgit push")
+	case t.ahead == 0:
+		say("Yellow", fmt.Sprintf("Branch '%s' is %d commit(s) behind %s. To bring them into your branch, run:", branch, t.behind, t.upstream))
+		say("Magenta", "ezgit pull")
+	default:
+		say("Yellow", fmt.Sprintf("Branch '%s' has diverged from %s (%d ahead, %d behind).", branch, t.upstream, t.ahead, t.behind))
+		fmt.Println("Both sides have new commits. To combine them, run:")
+		say("Magenta", "ezgit pull")
+	}
+}
+
 // runFetch prints what is about to run (prefixed with why), then runs it with git's own output
 // visible. It returns whether the fetch succeeded; each caller decides if a failure is fatal.
 func runFetch(root, purpose string, f fetchRequest) bool {
@@ -214,8 +262,8 @@ func runFetchCommand(args []string) int {
 			return 1
 		}
 	} else if !req.all {
-		// fall back to the default for now
-		req.remote = chooseFetchRemote(remotes, "")
+		_, tracking := currentBranchTracking(root)
+		req.remote = chooseFetchRemote(remotes, tracking.remote())
 		req.all = req.remote == ""
 	}
 
@@ -260,6 +308,7 @@ func runFetchCommand(args []string) int {
 			say("DarkGray", "Tip: add --prune to also remove branches that were deleted on the remote.")
 		}
 	}
+	reportTrackingAfterFetch(root)
 	fmt.Println()
 	return 0
 }
