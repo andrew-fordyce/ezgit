@@ -48,7 +48,7 @@ git grew the same way: each command came first, and shared helpers were pulled o
     Add preflight() to check that you're inside a repository.
     You'll learn packages, functions that return two values, how Go handles errors, and os/exec for running programs.
 
-2. data structure: ezgit status
+2. data structure: ezgit status 
 
     Create the entry struct, and parseStatus to read git status --porcelain=v1 -z.
     Add coloured output (called it say), then the table renderer.
@@ -65,7 +65,7 @@ git grew the same way: each command came first, and shared helpers were pulled o
 5. Commands that only read
 
     diff: fileDelta and numstat.
-    log: reading commits and dates.
+    <!-- log: reading commits and dates. --> 
     <!-- branch and switch: gitRef and for-each-ref. -->
     show and blame.
 
@@ -90,9 +90,10 @@ Suggested order
 -->
     Commands that only read: diff
     
-    then do log, show, blame.
+    then do show, blame.
     Commands that change files: <!-- commit, --> unstage, stash, clean, rm, mv, undo.
     Remotes: init, clone, remote, tag, fetch, pull, push.
     Operations that can stop halfway: detecting a merge or rebase in progress and the conflict advice, then merge, cherry-pick, rebase, reflog.
     Last and hardest: hunks and patches for add -p and unstage -p.
+    also log -G and log -g
 
