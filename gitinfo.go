@@ -419,3 +419,19 @@ func aheadBehind(root, local, upstream string) (ahead, behind int, ok bool) {
 	}
 	return parseLeftRightCounts(out)
 }
+
+// checkedOutBranch returns the checked-out branch name, or "" when HEAD is detached. It is the
+// cheap, single-call version of readHead for code that only needs the name.
+func checkedOutBranch(root string) string {
+	out, _ := git(root, "symbolic-ref", "--quiet", "--short", "HEAD")
+	return strings.TrimSpace(out)
+}
+
+// hasUpstream reports whether the branch tracks a remote branch.
+func (t trackingInfo) hasUpstream() bool { return t.upstream != "" }
+
+// remote is the remote part of the upstream, e.g. "origin" for "origin/main".
+func (t trackingInfo) remote() string {
+	name, _, _ := strings.Cut(t.upstream, "/")
+	return name
+}
