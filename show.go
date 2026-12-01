@@ -57,13 +57,32 @@ func runShow(args []string) int {
 	showTip(*o, "A commit is a saved snapshot of your project. This function shows one commit in full, who made it and when,\n"+
 		"its whole message, the files it changed, and the changes themselves.")
 
-	if len(pos) == 0 {
-		return usageError("Name a commit to show, eg: ezgit show HEAD")
+	revision := ""
+	if len(pos) == 1 {
+		revision = strings.TrimSpace(pos[0])
+	} else {
+		if readHead(root).unborn {
+			fmt.Println()
+			fmt.Println("There are no commits yet, so there is nothing to show.")
+			fmt.Println()
+			return 0
+		}
+		commits, ok := recentCommits(root, *limit, "Recent commits:", "", nil)
+		if !ok {
+			return 1
+		}
+		picked, ok := chooseCommit(commits)
+		if !ok {
+			fmt.Println("Quit.")
+			fmt.Println()
+			return 0
+		}
+		revision = picked.hash
 	}
-	revision := strings.TrimSpace(pos[0])
 
+	// ^{commit} accepts anything that leads to a commit (a hash, branch, tag) and nothing else
 	if !isCommit(root, revision) {
-		errBlock(fmt.Sprintf("Error: could not find the commit '%s'. Check the hash, branch, or tag name. Aborting.", revision))
+		errBlock(fmt.Sprintf("Error: could not find a commit called '%s'. Check the hash, branch or tag name (ezgit log lists commits). Aborting.", revision))
 		return 1
 	}
 	if !showCommit(root, revision, repoRelativePaths(root, paths)...) {
