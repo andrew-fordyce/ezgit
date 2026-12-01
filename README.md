@@ -64,7 +64,7 @@ git grew the same way: each command came first, and shared helpers were pulled o
 
 5. Commands that only read
 
-    diff: fileDelta and numstat.
+    <!-- diff: fileDelta and numstat. -->
     <!-- log: reading commits and dates. --> 
     <!-- branch and switch: gitRef and for-each-ref. -->
     <!-- show --> and blame.
