@@ -161,14 +161,9 @@ func runPullCommand(args []string) int {
 	}
 
 	// 5. combine
+	// rebase placeholder
 	if rebasing {
-		rebaseArgs := rebaseRequest{upstream: upstream}.args()
-		say("DarkGray", fmt.Sprintf("Replaying your commits on top of %s: %s", upstream, displayCommand(rebaseArgs)))
-		if !runGit(root, rebaseArgs...) {
-			return explainRebaseStop(root)
-		}
-		say("Green", "Rebase successful.")
-	} else if runMergeRequest(root, mergeRequest{branch: upstream, ffOnly: ahead == 0}) != mergeDone {
+		say("DarkGray", fmt.Sprintf("Replaying your commits on top of %s:, note that rebase hasn't yet been implemented, so nothing has been done", upstream))
 		return 1
 	}
 
