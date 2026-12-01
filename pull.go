@@ -1,12 +1,51 @@
-// pull.go - `ezgit pull`: bring the new commits from your upstream into your branch.
+// pull.go - `ezgit pull`: brings the new commits from your branch's upstream into your branch.
+//
+//	ezgit pull               fetch, preview, then fast-forward (or merge if both sides have new commits)
+//	ezgit pull --rebase      replay your commits on top of the upstream instead of merging
+//	ezgit pull --merge       merge even if `git config pull.rebase` says to rebase
+//	ezgit pull --ff-only     only update if your branch has no commits of its own
+//
+// `git pull` is really `git fetch` followed by `git merge` (or `git rebase`). This command runs
+// those steps one at a time so it can show what is coming in before anything changes.
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
+// pullRebaseConfigured reads `git config pull.rebase`: true (or merges/interactive) means a plain
+// `git pull` rebases, so ezgit does the same unless told otherwise.
+func pullRebaseConfigured(root string) bool {
+	out, _ := git(root, "config", "--get", "pull.rebase")
+	switch strings.ToLower(strings.TrimSpace(out)) {
+	case "true", "merges", "m", "interactive", "i":
+		return true
+	}
+	return false
+}
+
+// pullFFOnlyConfigured reads `git config pull.ff`: "only" means never create a merge commit.
+func pullFFOnlyConfigured(root string) bool {
+	out, _ := git(root, "config", "--get", "pull.ff")
+	return strings.EqualFold(strings.TrimSpace(out), "only")
+}
+
+// runPullCommand fetches the current branch's upstream and brings its new commits in, explaining
+// each step. Returns the exit code.
 func runPullCommand(args []string) int {
 	fs, o := flagsFor("pull")
+	rebase := fs.Bool("rebase", false, "replay your commits on top of the upstream instead of creating a merge commit")
+	merge := fs.Bool("merge", false, "create a merge commit when both sides have new commits (the default, unless git config pull.rebase is set)")
+	ffOnly := fs.Bool("ff-only", false, "only update if your branch has no commits of its own (never merge or rebase)")
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
+	}
+	if *rebase && *merge {
+		return usageError("--rebase and --merge can't be used together: pick one way to combine the commits")
+	}
+	if *ffOnly && (*rebase || *merge) {
+		return usageError("--ff-only can't be combined with --rebase or --merge: it never combines diverged commits")
 	}
 
 	root := preflight()
@@ -65,7 +104,76 @@ func runPullCommand(args []string) int {
 		return 0
 	}
 
-	// placeholder
-	fmt.Printf("'%s' is %d commit(s) behind '%s' (you are %d ahead).\n", branch, behind, upstream, ahead)
+	// 3. decide how to combine: fast-forward if we can, else merge or rebase
+	useRebase := *rebase || (!*merge && !*ffOnly && pullRebaseConfigured(root))
+	onlyFF := *ffOnly || (!*rebase && !*merge && pullFFOnlyConfigured(root))
+	if ahead > 0 && onlyFF {
+		errBlock(fmt.Sprintf("Error: can't fast-forward: '%s' has %d commit(s) of its own and '%s' has %d new commit(s).", branch, ahead, upstream, behind))
+		fmt.Println("Run `ezgit pull --merge` to join them with a merge commit, or `ezgit pull --rebase` to replay yours on top.")
+		fmt.Println()
+		return 1
+	}
+
+	// 4. preview, then make sure uncommitted changes won't get in the way
+	if !previewMerge(root, upstream, behind) {
+		return 1
+	}
+	dirty, clash, problem := mergeOverlap(root, upstream)
+	if problem != "" {
+		errBlock("Error: " + problem + " Aborting.")
+		return 1
+	}
+	if len(clash) > 0 {
+		fmt.Println()
+		say("Yellow", fmt.Sprintf("Pull blocked: you have uncommitted changes in %d file(s) that '%s' also changes (flagged above).", len(clash), upstream))
+		fmt.Println("Commit them (ezgit commit) or put them aside (ezgit stash), then run this again.")
+		fmt.Println()
+		return 1
+	}
+	rebasing := useRebase && ahead > 0
+	if rebasing {
+		// git rebase refuses to start with changes to tracked files (new, untracked files are fine)
+		for _, e := range dirty {
+			if e.code != "??" {
+				fmt.Println()
+				say("Yellow", "Rebase blocked: you have uncommitted changes, and a rebase needs a clean working tree.")
+				fmt.Println("Commit them (ezgit commit) or put them aside (ezgit stash), then run this again.")
+				fmt.Println()
+				return 1
+			}
+		}
+	}
+
+	fmt.Println()
+	switch {
+	case ahead == 0:
+		say("Gray", fmt.Sprintf("Fast-forward: '%s' has no commits of its own, so it will simply move up to match '%s'.", branch, upstream))
+	case rebasing:
+		say("Gray", fmt.Sprintf("Rebase: your %d commit(s) will be replayed, one by one, on top of '%s'. This gives a straight-line history, but rewrites your commits (new hashes).", ahead, upstream))
+	default:
+		say("Gray", fmt.Sprintf("Merge commit: '%s' has %d commit(s) of its own and '%s' has %d new commit(s), so Git will create a merge commit that joins them.", branch, ahead, upstream, behind))
+	}
+	fmt.Println()
+	if !confirmYes(fmt.Sprintf("Pull %d commit(s) from '%s' into '%s'?", behind, upstream, branch)) {
+		fmt.Println("Quit. Your branch was not changed (the fetch did update your view of the remote).")
+		fmt.Println()
+		return 0
+	}
+
+	// 5. combine
+	if rebasing {
+		rebaseArgs := rebaseRequest{upstream: upstream}.args()
+		say("DarkGray", fmt.Sprintf("Replaying your commits on top of %s: %s", upstream, displayCommand(rebaseArgs)))
+		if !runGit(root, rebaseArgs...) {
+			return explainRebaseStop(root)
+		}
+		say("Green", "Rebase successful.")
+	} else if runMergeRequest(root, mergeRequest{branch: upstream, ffOnly: ahead == 0}) != mergeDone {
+		return 1
+	}
+
+	// 6. where does that leave us? (after a merge or rebase you have commits to push)
+	reportTrackingAfterFetch(root)
+	fmt.Println()
 	return 0
 }
