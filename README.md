@@ -67,15 +67,15 @@ git grew the same way: each command came first, and shared helpers were pulled o
     diff: fileDelta and numstat.
     <!-- log: reading commits and dates. --> 
     <!-- branch and switch: gitRef and for-each-ref. -->
-    show and blame.
+    <!-- show --> and blame.
 
-6. Commands that change files: <!-- commit, unstage,-->  stash, clean, rm, mv, undo.
-7. Remotes: init, clone, remote, tag, fetch, pull, push.
+6. Commands that change files: <!-- commit, unstage, stash,-->  clean, rm, mv, undo.
+7. Remotes: init, clone, remote, tag, <!-- fetch,--> pull, push.
 8. Operations that can stop halfway
 
     Detect <!--a merge,--> rebase, cherry-pick or revert in progress (gitstate.go).
     Add the conflict advice (conflicts.go).
-    Then build merge, cherry-pick, rebase and reflog.
+    Then build <!--merge,--> cherry-pick, rebase and reflog.
 
 9. Last and hardest: hunks and patches for add -p and unstage -p (gitpatch.go and hunkpick.go).
 
