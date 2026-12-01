@@ -164,8 +164,38 @@ func runUnstage(args []string) int {
 		}
 	}
 
-	for _, id := range ids {
-		fmt.Println("Would unstage:", rows[id-1].path)
+	// does HEAD exist? git returns ok=false in a repo with no commits yet
+	_, head := git(root, "rev-parse", "-q", "--verify", "HEAD")
+
+	fmt.Printf("Preparing to unstage %d file(s)\n", len(ids))
+	for position, id := range ids {
+		r := rows[id-1]
+		paths := []string{r.path}
+		if r.orig != "" {
+			// git status reports the old path separately for renames and copies
+			paths = append(paths, r.orig)
+		}
+		cmd := unstageFileArgs(head, paths)
+		description := fmt.Sprintf("Unstaging file %d of %d", position+1, len(ids))
+		if !head {
+			description += " (no commits yet, so no HEAD to restore from)"
+		}
+		say("DarkGray", description+": "+displayCommand(cmd))
+		if !runGit(root, cmd...) {
+			errBlock("Error: Git failed while unstaging '" + r.path + "'. Aborting.")
+			return 1
+		}
 	}
+	say("Green", fmt.Sprintf("Unstaged %d file(s). Your edits are still on disk.", len(ids)))
 	return 0
+}
+
+// unstageFileArgs is the git command that takes whole files back out of the staging area. Without
+// a HEAD there is nothing to restore them from, so they are removed from the index instead,
+// either way the files on disk are left alone.
+func unstageFileArgs(head bool, paths []string) []string {
+	if head {
+		return append([]string{"restore", "--staged", "--"}, paths...)
+	}
+	return append([]string{"rm", "--cached", "--quiet", "--"}, paths...)
 }
