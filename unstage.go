@@ -1,6 +1,14 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
 
 type stagedRow struct {
 	fileChange
@@ -11,21 +19,41 @@ var unstageConflictCodes = map[string]bool{
 	"UU": true, "AA": true, "DD": true, "UA": true, "AU": true, "UD": true, "DU": true,
 }
 
-func parseStagedRows(raw string) []stagedRow {
+func parseStagedRows(raw, root, numstat string) []stagedRow {
+	// Match numstat paths to porcelain entries so the table can show line counts
+	// can probably use z in the future, just porting rn
+	stats := parseGitNumstat(numstat)
 	var rows []stagedRow
 	for _, record := range parseGitNameStatusZ(raw) {
-		code := record.code
+		code, path, orig := record.code, record.path, record.orig
+		// don't try to resolve conflicts with restore --staged
 		if code[0] == ' ' || code == "??" || unstageConflictCodes[code] {
 			continue
 		}
+		t := time.Time{}
+		// a file deleted in the working tree has nothing to stat so skip it
+		if code[1] != 'D' {
+			if st, err := os.Stat(filepath.Join(root, filepath.FromSlash(path))); err == nil {
+				st.ModTime()
+			}
+		}
 		rows = append(rows, stagedRow{
 			fileChange: fileChange{
-				gitPath: gitPath{path: record.path, orig: record.orig},
-				code:    string(code[0]) + " ",
+				gitPath:  gitPath{path: path, orig: orig},
+				code:     string(code[0]) + " ",
+				modified: t,
+				stats:    stats[path],
 			},
 			fullState: code,
 		})
 	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		iDir, jDir := strings.ToLower(filepath.Dir(rows[i].path)), strings.ToLower(filepath.Dir(rows[j].path))
+		if iDir != jDir {
+			return iDir < jDir
+		}
+		return strings.ToLower(filepath.Base(rows[i].path)) < strings.ToLower(filepath.Base(rows[j].path))
+	})
 	return rows
 }
 
@@ -44,14 +72,51 @@ func runUnstage(args []string) int {
 		return 1
 	}
 
-	rows := parseStagedRows(raw)
+	say("DarkGray", "Retrieving line-change volume: git diff --cached --numstat")
+	num, _ := git(root, "-c", "core.quotepath=off", "diff", "--cached", "--numstat")
+	rows := parseStagedRows(raw, root, num)
 	if len(rows) == 0 {
 		fmt.Println("Nothing is staged, nothing to unstage. Aborting.")
 		return 0
 	}
-	for i, r := range rows {
-		fmt.Printf("%d %s %s\n", i+1, r.fullState, r.path)
+
+	// the most recent modified time, to highlight (compared to the minute, as displayed)
+	const minuteLayout = "2006-01-02 15:04"
+	latest := time.Time{}
+	for _, r := range rows {
+		if r.modified.After(latest) {
+			latest = r.modified
+		}
 	}
 
+	tableRows := make([][]cell, len(rows))
+	for i, r := range rows {
+		label, color := describe(r.code)
+		mt := r.modified.Format(minuteLayout)
+		dateColor := "DarkGray"
+		if mt == latest.Format(minuteLayout) {
+			dateColor = "Cyan"
+		}
+		adds, dels := strconv.Itoa(r.stats.insertions), strconv.Itoa(r.stats.deletions)
+		if r.stats.binary {
+			adds, dels = "-", "-"
+		}
+		tableRows[i] = []cell{
+			{label, color},
+			{mt, dateColor},
+			{filepath.Base(filepath.FromSlash(r.path)), ""},
+			{adds, "DarkGray"},
+			{dels, "DarkGray"},
+			{filepath.Dir(filepath.FromSlash(r.path)), ""},
+		}
+	}
+	table("Staged changes that can be unstaged:", []string{"Status", "Modified", "File Name", "+", "-", "Path"}, tableRows, true)
+
+	for _, r := range rows {
+		if len(r.fullState) == 2 && r.fullState[1] != ' ' {
+			say("DarkGray", "Note: some of these files also have unstaged edits; unstaging folds the staged edits back in with them.")
+			break
+		}
+	}
 	return 0
 }

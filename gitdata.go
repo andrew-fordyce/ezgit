@@ -23,6 +23,11 @@ type fileDelta struct {
 	fileName, dir       string
 }
 
+// stats returns just the line counts, for callers that keep fileStats.
+func (d fileDelta) stats() fileStats {
+	return fileStats{insertions: d.ins, deletions: d.del, binary: d.binary}
+}
+
 // parseGitNameStatusZ parses NUL-delimited diff/log name-status output into
 // normalized file deltas. Rename and copy records preserve both paths.
 func parseGitNameStatusZ(raw string) []fileDelta {
@@ -194,4 +199,14 @@ type fileChange struct {
 	untracked   bool
 	modified    time.Time
 	stats       fileStats
+}
+
+// parseGitNumstat returns numstat keyed by normalized path for commands that
+// only need a lookup rather than the complete file-delta records.
+func parseGitNumstat(raw string) map[string]fileStats {
+	stats := map[string]fileStats{}
+	for _, delta := range parseGitNumstatZ(raw) {
+		stats[delta.path] = delta.stats()
+	}
+	return stats
 }
