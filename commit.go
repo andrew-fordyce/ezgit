@@ -921,3 +921,10 @@ func runCommit(args []string) int {
 	// 8. squash offer and push guidance
 	return afterCommit(root, amend, fixup, wasPushed, target)
 }
+
+// confirmYes asks a yes/no question. Only 'y' counts as yes; blank, anything else, or closed input is no.
+func confirmYes(question string) bool {
+	line, got := prompt(question + " Input 'y' for yes or 'n' for no, and press enter")
+	fmt.Println()
+	return got && strings.EqualFold(strings.TrimSpace(line), "y")
+}

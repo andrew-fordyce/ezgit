@@ -548,3 +548,66 @@ func runMerge(args []string) int {
 	}
 	return 1
 }
+
+// mergePreviewLimit is how many incoming commits and files the preview lists before summarising.
+const mergePreviewLimit = 20
+
+// previewMerge lists the commits and files that the merge will bring in. Files you have also
+// changed (but not committed) are flagged. It returns false if git failed.
+func previewMerge(root, branch string, behind int) bool {
+	fmt.Println()
+	shown := min(behind, mergePreviewLimit)
+	title := fmt.Sprintf("Commits coming in from %s (%d):", branch, behind)
+	if behind > shown {
+		title = fmt.Sprintf("The newest %d of %d commits coming in from %s:", shown, behind, branch)
+	}
+	if _, ok := recentCommits(root, shown, title, "HEAD.."+branch, nil); !ok {
+		return false
+	}
+
+	files, problem := incomingMergeFiles(root, branch)
+	if problem != "" {
+		say("Yellow", problem+" Skipping the file preview.")
+		return true
+	}
+	if len(files) == 0 {
+		return true
+	}
+	dirty, _ := readStatus(root)
+	clashing := map[string]bool{}
+	for _, e := range overlapping(dirty, files) {
+		clashing[strings.ToLower(e.path)] = true
+	}
+	rows := make([][]cell, 0, min(len(files), mergePreviewLimit))
+	for _, f := range files[:min(len(files), mergePreviewLimit)] {
+		note := ""
+		if clashing[strings.ToLower(f)] {
+			note = "you have uncommitted changes here too"
+		}
+		rows = append(rows, []cell{{filepath.FromSlash(f), ""}, {note, "Yellow"}})
+	}
+	fmt.Println()
+	table(fmt.Sprintf("Files the merge will change (%d):", len(files)), []string{"File", "Note"}, rows, false)
+	if len(files) > mergePreviewLimit {
+		say("DarkGray", fmt.Sprintf("... and %d more.", len(files)-mergePreviewLimit))
+	}
+	return true
+}
+
+// mergeOverlap finds which uncommitted files `branch` would also change. dirty is every uncommitted
+// file and clash is the subset the merge touches. problem is set when git failed; the incoming file
+// list is only worked out when there is something dirty to compare it with.
+func mergeOverlap(root, branch string) (dirty, clash []entry, problem string) {
+	dirty, ok := readStatus(root)
+	if !ok {
+		return nil, nil, "Failed to read git status."
+	}
+	if len(dirty) == 0 {
+		return nil, nil, ""
+	}
+	incoming, problem := incomingMergeFiles(root, branch)
+	if problem != "" {
+		return dirty, nil, problem
+	}
+	return dirty, overlapping(dirty, incoming), ""
+}
