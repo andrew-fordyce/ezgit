@@ -32,6 +32,7 @@ var commands = []command{
 	{"log", "browse git logs", runLog},
 	{"unstage", "unstage staged files", runUnstage},
 	{"show", "look at one commit in full", runShow},
+	{"stash", "lmanage stashes, make, pop, delete", runStash},
 }
 
 func usage(w io.Writer) {
