@@ -30,11 +30,35 @@ func runClean(args []string) int {
 		return code
 	}
 
-	// root := preflight()
+	root := preflight()
+
+	previewArg, cleanArg := cleanArgs(*ignored)
+	say("DarkGray", "Previewing untracked paths: "+cleanCommand(root, previewArg))
+	preview, ok := cleanPreview(root, *ignored)
+	if !ok {
+		errBlock("Error: git clean preview failed. Aborting.")
+		return 1
+	}
+	if len(preview) == 0 {
+		say("Green", "No untracked paths are available to clean.")
+		return 0
+	}
+	say("Yellow", "Git proposes to permanently remove:")
+	for _, line := range preview {
+		say("Gray", "  "+line)
+	}
 
 	if *ignored {
 		say("Yellow", "Warning: untracked files are included.")
 	}
 
+	say("DarkGray", "Cleaning untracked paths: "+cleanCommand(root, cleanArg))
+
+	if !runGit(root, "clean", cleanArg) {
+		errBlock("Error: git clean failed. Aborting.")
+		fmt.Println("Review Git's messages above; some paths may already have been removed.")
+		return 1
+	}
+	say("Green", "Untracked paths cleaned successfully.")
 	return 0
 }
