@@ -70,7 +70,7 @@ git grew the same way: each command came first, and shared helpers were pulled o
 
 -->
 
-6. Commands that change files: <!-- commit, unstage, stash,-->  clean, rm, mv, undo.
+6. Commands that change files: <!-- commit, unstage, stash, clean, rm, mv, --> undo.
 7. Remotes: init, clone, remote, tag, <!-- fetch, pull, push. --> 
 8. Operations that can stop halfway
 
