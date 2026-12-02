@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -267,15 +268,19 @@ func runUndoCommitFlow(root string, max int) undoFlowResult {
 	}
 	table("Recent commits reachable from '"+branch+"':", []string{"Date", "Hash", "Author", "Message"}, undoCommitRows(commits), true)
 	fmt.Println("ID 1 is current HEAD.")
+	fmt.Println("Choose how you want to undo your changes:")
+	fmt.Println("Revert operates on one selected commit; reset rolls the branch back to a selected point in history.")
 	fmt.Println("  r = revert            add a new commit that reverses one selected commit")
-	fmt.Println("  (s, m and h, the reset options, come in the next step)")
+	fmt.Println("  s = reset --soft      keep the undone commits' changes staged")
+	fmt.Println("  m = reset --mixed     keep the undone commits' changes unstaged")
+	fmt.Println("  h = reset --hard      discard the undone commits' changes")
 	action, got := prompt("Input an undo option or 'q' to quit, and press enter")
 	action = strings.ToLower(strings.TrimSpace(action))
 	if !got || action == "q" {
 		fmt.Println("Quit.")
 		return undoFlowResult{}
 	}
-	if action != "r" {
+	if action != "r" && action != "s" && action != "m" && action != "h" {
 		errBlock(fmt.Sprintf("Error: Invalid undo option '%s'. Aborting.", action))
 		return undoFlowResult{code: 1}
 	}
@@ -287,74 +292,161 @@ func runUndoCommitFlow(root string, max int) undoFlowResult {
 	if !picked {
 		return undoFlowResult{}
 	}
-	fmt.Printf("Selected commit to reverse: %s %s\n", chosen.hash, chosen.message)
+	head, headOK := git(root, "rev-parse", "--short", "HEAD")
+	if !headOK {
+		errBlock("Error: failed to determine HEAD revision. Aborting.")
+		return undoFlowResult{code: 1}
+	}
+	if action != "r" && chosen.hash == strings.TrimSpace(head) {
+		errBlock("Error: the selected commit is already HEAD; resetting to HEAD would not change the branch. Aborting.")
+		return undoFlowResult{code: 1}
+	}
+	aheadRaw, _ := git(root, "rev-list", "--count", chosen.hash+"..HEAD")
+	if action == "r" {
+		fmt.Printf("Selected commit to reverse: %s %s\n", chosen.hash, chosen.message)
+	} else {
+		fmt.Printf("Selected branch rollback target: %s %s\nCommits above target: %s\n", chosen.hash, chosen.message, strings.TrimSpace(aheadRaw))
+	}
 
 	// a revert needs a clean tree; offer to stash instead of failing halfway
+	if action == "r" {
+		dirty, statusOK := readStatus(root)
+		if !statusOK {
+			errBlock("Error: failed to read git status. Aborting.")
+			return undoFlowResult{code: 1}
+		}
+		if len(dirty) > 0 {
+			say("Yellow", fmt.Sprintf("You have uncommitted changes in %d file(s), and git revert is likely to be blocked:", len(dirty)))
+			for _, item := range dirty {
+				fmt.Println(" - " + item.path)
+			}
+			choice, _ := prompt("Input 's' to stash changes and continue with revert, or 'q' to quit, and press enter")
+			choice = strings.ToLower(strings.TrimSpace(choice))
+			if choice == "q" {
+				fmt.Println("Quit.")
+				return undoFlowResult{}
+			}
+			if choice != "s" {
+				errBlock(fmt.Sprintf("Error: Invalid input '%s'. Aborting.", choice))
+				return undoFlowResult{code: 1}
+			}
+			if !stashPush(root, true, false, "ezgit undo auto-stash before revert of "+chosen.hash) {
+				return undoFlowResult{code: 1}
+			}
+			fmt.Println("Local changes stashed. Inspect them before running git stash pop if the reverted commit touched the same files.")
+		}
+
+		// a merge commit has several parents, so git needs to know which side counts as "the mainline"
+		parentList, parentOK := commitParents(root, chosen.hash)
+		if !parentOK || len(parentList) == 0 {
+			errBlock(fmt.Sprintf("Error: Could not determine parent information for '%s'. Aborting.", chosen.hash))
+			return undoFlowResult{code: 1}
+		}
+		args := []string{"revert", "--no-edit"}
+		if len(parentList) > 1 {
+			say("Yellow", fmt.Sprintf("Selected commit is a merge commit with %d parents.", len(parentList)))
+			for i, parent := range parentList {
+				fmt.Printf("  %d = %s\n", i+1, parent)
+			}
+			mainline, _ := prompt(fmt.Sprintf("Input mainline parent number (1-%d) or 'q' to quit, and press enter", len(parentList)))
+			if strings.EqualFold(strings.TrimSpace(mainline), "q") {
+				fmt.Println("Quit.")
+				return undoFlowResult{}
+			}
+			n, err := strconv.Atoi(strings.TrimSpace(mainline))
+			if err != nil || n < 1 || n > len(parentList) {
+				errBlock(fmt.Sprintf("Error: Invalid mainline parent '%s'. Aborting.", mainline))
+				return undoFlowResult{code: 1}
+			}
+			args = append(args, "-m", strconv.Itoa(n))
+		}
+		args = append(args, chosen.hash)
+
+		say("DarkGray", "Reverting commit with default git message: "+displayCommand(args))
+		if !runGit(root, args...) {
+			errBlock("Error: Revert failed.")
+			if unmerged, _ := unmergedPaths(root); len(unmerged) > 0 {
+				steps := opRevert.steps()
+				fmt.Printf("Revert produced conflicts. Resolve them and run `%s`, or cancel with `%s`.\n", steps.continueHint(), steps.abortHint())
+			} else {
+				fmt.Println("Check git status for details, then retry when ready.")
+			}
+			return undoFlowResult{code: 1}
+		}
+		say("Green", "Revert complete. History preserved with a new inverse commit.")
+		return undoFlowResult{}
+	}
+	// ---- reset: soft, mixed or hard ----
 	dirty, statusOK := readStatus(root)
 	if !statusOK {
 		errBlock("Error: failed to read git status. Aborting.")
 		return undoFlowResult{code: 1}
 	}
 	if len(dirty) > 0 {
-		say("Yellow", fmt.Sprintf("You have uncommitted changes in %d file(s), and git revert is likely to be blocked:", len(dirty)))
-		for _, item := range dirty {
-			fmt.Println(" - " + item.path)
-		}
-		choice, _ := prompt("Input 's' to stash changes and continue with revert, or 'q' to quit, and press enter")
-		choice = strings.ToLower(strings.TrimSpace(choice))
-		if choice == "q" {
-			fmt.Println("Quit.")
-			return undoFlowResult{}
-		}
-		if choice != "s" {
-			errBlock(fmt.Sprintf("Error: Invalid input '%s'. Aborting.", choice))
-			return undoFlowResult{code: 1}
-		}
-		if !stashPush(root, true, false, "ezgit undo auto-stash before revert of "+chosen.hash) {
-			return undoFlowResult{code: 1}
-		}
-		fmt.Println("Local changes stashed. Inspect them before running git stash pop if the reverted commit touched the same files.")
-	}
-
-	// a merge commit has several parents, so git needs to know which side counts as "the mainline"
-	parentList, parentOK := commitParents(root, chosen.hash)
-	if !parentOK || len(parentList) == 0 {
-		errBlock(fmt.Sprintf("Error: Could not determine parent information for '%s'. Aborting.", chosen.hash))
+		say("Yellow", "Working tree is not clean. Rewrite modes are blocked to keep this safe.")
+		fmt.Println("Commit, stash, or clean your changes first, then rerun: ezgit undo --commit")
 		return undoFlowResult{code: 1}
 	}
-	args := []string{"revert", "--no-edit"}
-	if len(parentList) > 1 {
-		say("Yellow", fmt.Sprintf("Selected commit is a merge commit with %d parents.", len(parentList)))
-		for i, parent := range parentList {
-			fmt.Printf("  %d = %s\n", i+1, parent)
+	if upstream := upstreamOf(root, ""); upstream != "" {
+		countRaw, countCode := gitCode(root, "rev-list", "--count", chosen.hash+".."+upstream)
+		count, _ := strconv.Atoi(strings.TrimSpace(countRaw))
+		if countCode == 0 && count > 0 {
+			say("Red", fmt.Sprintf("Warning: %d commit(s) beyond your target are already on '%s'.", count, upstream))
+			fmt.Println("Rewriting history will diverge from the shared remote and require a force-push.")
+			answer, _ := prompt("Input 'y' to continue anyway, or anything else to cancel, and press enter")
+			if strings.TrimSpace(answer) != "y" {
+				fmt.Println("Cancelled.")
+				return undoFlowResult{}
+			}
 		}
-		mainline, _ := prompt(fmt.Sprintf("Input mainline parent number (1-%d) or 'q' to quit, and press enter", len(parentList)))
-		if strings.EqualFold(strings.TrimSpace(mainline), "q") {
-			fmt.Println("Quit.")
+	}
+
+	mode := map[string]string{"s": "soft", "m": "mixed", "h": "hard"}[action]
+	if action == "h" {
+		say("Red", "WARNING: reset --hard discards local state to match the target commit exactly.")
+		phrase, _ := prompt("Type 'hard reset' exactly to continue")
+		if phrase != "hard reset" {
+			say("Yellow", "Confirmation failed. Aborting.")
 			return undoFlowResult{}
 		}
-		n, err := strconv.Atoi(strings.TrimSpace(mainline))
-		if err != nil || n < 1 || n > len(parentList) {
-			errBlock(fmt.Sprintf("Error: Invalid mainline parent '%s'. Aborting.", mainline))
-			return undoFlowResult{code: 1}
-		}
-		args = append(args, "-m", strconv.Itoa(n))
 	}
-	args = append(args, chosen.hash)
-
-	say("DarkGray", "Reverting commit with default git message: "+displayCommand(args))
-	if !runGit(root, args...) {
-		errBlock("Error: Revert failed.")
-		if unmerged, _ := unmergedPaths(root); len(unmerged) > 0 {
-			steps := opRevert.steps()
-			fmt.Printf("Revert produced conflicts. Resolve them and run `%s`, or cancel with `%s`.\n", steps.continueHint(), steps.abortHint())
-		} else {
-			fmt.Println("Check git status for details, then retry when ready.")
-		}
+	backup, backupOK := createBackupBranch(root, "HEAD")
+	if !backupOK {
+		errBlock("Error: Failed to create safety branch. Aborting.")
 		return undoFlowResult{code: 1}
 	}
-	say("Green", "Revert complete. History preserved with a new inverse commit.")
+	resetArgs := []string{"reset", "--" + mode, chosen.hash}
+	say("DarkGray", "Executing reset: "+displayCommand(resetArgs))
+	if !runGit(root, resetArgs...) {
+		errBlock(fmt.Sprintf("Error: %s reset failed. Backup branch retained: %s", strings.ToUpper(mode[:1])+mode[1:], backup))
+		fmt.Printf("Recover with: git switch %s\n", backup)
+		return undoFlowResult{code: 1}
+	}
+	say("Green", fmt.Sprintf("Reset complete. Backup branch: %s", backup))
+	switch action {
+	case "s":
+		fmt.Println("Your undone commits are now staged as changes.")
+	case "m":
+		fmt.Println("Your undone commits are now local unstaged changes.")
+	case "h":
+		fmt.Printf("If needed, recover with: git switch %s\n", backup)
+	}
 	return undoFlowResult{}
+}
+
+// createBackupBranch protects the current commit before undo rewrites the branch.
+func createBackupBranch(root, target string) (string, bool) {
+	branch := checkedOutBranch(root)
+	if branch == "" {
+		branch = "detached"
+	}
+	invalid := regexp.MustCompile(`[^a-zA-Z0-9._/-]`)
+	branch = invalid.ReplaceAllString(branch, "-")
+	now := time.Now()
+	stamp := fmt.Sprintf("%s-%03d", now.Format("20060102-150405"), now.Nanosecond()/1_000_000)
+	name := fmt.Sprintf("undo-backup/%s-%s", stamp, branch)
+	say("DarkGray", "Creating safety backup branch: "+displayCommand([]string{"branch", name}))
+	return name, runGit(root, "branch", name, target)
 }
 
 func runUndo(args []string) int {
