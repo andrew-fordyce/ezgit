@@ -37,6 +37,7 @@ var commands = []command{
 	{"clean", "clean up files", runClean},
 	{"mv", "rename or move a file or folder", runMv},
 	{"rm", "delete tracked files (or just stop tracking them)", runRm},
+	{"undo", "take back changes safely", runUndo},
 }
 
 func usage(w io.Writer) {

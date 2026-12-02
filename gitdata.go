@@ -503,3 +503,92 @@ func shortHash(hash string) string {
 	}
 	return hash
 }
+
+// ---------- operations that can stop part-way ----------
+
+// gitOperation names a multi-step Git operation that can stop part-way (usually on a conflict)
+// and wait for you to finish it, skip a commit, or cancel it. It is a named string type, so the
+// constants below print nicely ("a rebase is in progress") but can't be mixed up with other text.
+type gitOperation string
+
+const (
+	opNone       gitOperation = ""
+	opRebase     gitOperation = "rebase"
+	opMerge      gitOperation = "merge"
+	opCherryPick gitOperation = "cherry-pick"
+	opRevert     gitOperation = "revert"
+	opBisect     gitOperation = "bisect"
+)
+
+// operationSteps is how to move an operation on once it has stopped. A nil args slice means the
+// operation has no such step (a merge can't skip a commit; a bisect has nothing to continue).
+type operationSteps struct {
+	continueArgs []string // finish (or move on to the next commit) once conflicts are resolved and staged
+	abortArgs    []string // cancel everything and go back to how things were before it started
+	skipArgs     []string // leave out the commit that stopped and carry on with the rest
+	// ezgit's own command for each step, when it has one; otherwise the git command is suggested.
+	ezgitContinue, ezgitAbort, ezgitSkip string
+}
+
+// operationStepTable lists the steps for every operation. When an ezgit command takes over an
+// operation (e.g. `ezgit rebase --continue`), fill in its ezgit commands here and every message
+// that gives advice about it updates automatically.
+var operationStepTable = map[gitOperation]operationSteps{
+	opMerge: {
+		// `git merge --continue` opens an editor for the message; committing with --no-edit
+		// finishes the merge with the message Git has already prepared.
+		continueArgs:  []string{"commit", "--no-edit"},
+		abortArgs:     []string{"merge", "--abort"},
+		ezgitContinue: "ezgit merge --continue",
+		ezgitAbort:    "ezgit merge --abort",
+	},
+	opRebase: {
+		continueArgs:  []string{"rebase", "--continue"},
+		abortArgs:     []string{"rebase", "--abort"},
+		skipArgs:      []string{"rebase", "--skip"},
+		ezgitContinue: "ezgit rebase --continue",
+		ezgitAbort:    "ezgit rebase --abort",
+		ezgitSkip:     "ezgit rebase --skip",
+	},
+	opCherryPick: {
+		// --no-edit keeps the copied commit's message; otherwise Git opens an editor after a conflict.
+		continueArgs:  []string{"cherry-pick", "--no-edit", "--continue"},
+		abortArgs:     []string{"cherry-pick", "--abort"},
+		skipArgs:      []string{"cherry-pick", "--skip"},
+		ezgitContinue: "ezgit cherry-pick --continue",
+		ezgitAbort:    "ezgit cherry-pick --abort",
+		ezgitSkip:     "ezgit cherry-pick --skip",
+	},
+	opRevert: {
+		// --no-edit keeps the "Revert ..." message Git prepared; otherwise Git opens an editor after a conflict.
+		continueArgs: []string{"revert", "--no-edit", "--continue"},
+		abortArgs:    []string{"revert", "--abort"},
+		skipArgs:     []string{"revert", "--skip"},
+	},
+	opBisect: {
+		abortArgs: []string{"bisect", "reset"},
+	},
+}
+
+// steps returns how to continue, cancel or skip this operation (all empty for opNone).
+func (op gitOperation) steps() operationSteps { return operationStepTable[op] }
+
+// continueHint is the command to suggest for finishing the operation, or "" if there isn't one.
+func (s operationSteps) continueHint() string { return stepHint(s.ezgitContinue, s.continueArgs) }
+
+// abortHint is the command to suggest for cancelling the operation, or "" if there isn't one.
+func (s operationSteps) abortHint() string { return stepHint(s.ezgitAbort, s.abortArgs) }
+
+// skipHint is the command to suggest for skipping the commit that stopped, or "" if there isn't one.
+func (s operationSteps) skipHint() string { return stepHint(s.ezgitSkip, s.skipArgs) }
+
+// stepHint prefers ezgit's own command, falling back to the git command it would run.
+func stepHint(ezgitCommand string, args []string) string {
+	switch {
+	case ezgitCommand != "":
+		return ezgitCommand
+	case args != nil:
+		return displayCommand(args)
+	}
+	return ""
+}
