@@ -467,3 +467,13 @@ func unmergedPaths(root string) ([]string, bool) {
 	}
 	return paths, true
 }
+
+// upstreamOf returns the upstream of branch ("" means the current branch), or "" when the
+// branch tracks nothing.
+func upstreamOf(root, branch string) string {
+	out, ok := git(root, "rev-parse", "--abbrev-ref", branch+"@{u}")
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
