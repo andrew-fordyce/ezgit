@@ -21,6 +21,31 @@ type blameRequest struct {
 	detectMoves        bool // -M -C: credit lines moved or copied (within or between files) to where they came from
 }
 
+// args builds the git command for the request. --porcelain gives output parseBlamePorcelain can read
+func (r blameRequest) args() []string {
+    args := []string{"blame", "--line-porcelain"}
+
+    if r.ignoreWhitespace {
+        args = append(args, "-w")
+    }
+    if r.detectMoves {
+        args = append(args, "-M", "-C")
+    }
+    if r.lineStart > 0 || r.lineEnd > 0 {
+        start := strconv.Itoa(r.lineStart)
+        end := strconv.Itoa(r.lineEnd)
+
+        if r.lineStart == 0 {
+            start = "1"
+        }
+        args = append(args, "-L", start+","+end)
+    }
+    if r.revision != "" {
+        args = append(args, r.revision)
+    }
+    return append(args, "--", r.path)
+}
+
 // blameCommit is a commit that last changed one or more lines of a blamed file. It is shared
 // by all of that commit's lines.
 type blameCommit struct {
@@ -82,6 +107,15 @@ func printBlameHeader(c *blameCommit) {
 	sayInline("DarkGray", c.author.when.Format("2006-01-02")+"  ")
 	sayInline("Cyan", truncate(c.author.name, 25)+"  ")
 	say("Gray", truncate(c.summary, 70))
+}
+``
+// blameFile runs the blame described by req and parses the result.
+func blameFile(root string, req blameRequest) ([]blameLine, bool) {
+	out, ok := git(root, req.args()...)
+	if !ok {
+		return nil, false
+	}
+	return parseBlamePorcelain(out), true
 }
 
 func runBlame(args []string) int {
