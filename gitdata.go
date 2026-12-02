@@ -463,6 +463,7 @@ func parseUpstreamTrack(track string) (ahead, behind int, gone bool) {
 	}
 	return ahead, behind, gone
 }
+
 // statusRecord is one record from Git's porcelain status output, including
 // the original path Git supplies for renames and copies.
 type statusRecord struct {
@@ -492,4 +493,13 @@ func parseGitStatusZ(raw string) []statusRecord {
 		}
 	}
 	return out
+}
+
+// shortHash shortens a full commit hash to the 7 characters people usually see. Git itself may use
+// more when 7 would be ambiguous, so use this for display, not for naming a commit to git.
+func shortHash(hash string) string {
+	if len(hash) > 7 {
+		return hash[:7]
+	}
+	return hash
 }
