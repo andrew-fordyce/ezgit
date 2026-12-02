@@ -571,3 +571,26 @@ func chooseFetchRemote(remotes []remoteInfo, upstreamRemote string) string {
 	}
 	return ""
 }
+
+// quoteArgs joins arguments with spaces the way they are shown to the person: arguments containing
+// whitespace are wrapped in single quotes (PowerShell style) so the line can be copied and re-run.
+func quoteArgs(args []string) string {
+	parts := make([]string, len(args))
+	for i, a := range args {
+		if strings.ContainsAny(a, " \t\r\n") {
+			a = "'" + strings.ReplaceAll(a, "'", "''") + "'"
+		}
+		parts[i] = a
+	}
+	return strings.Join(parts, " ")
+}
+
+// gitInput runs a git command that reads from standard input, such as `git apply -` ("-" means
+// "read the patch from standard input"), and feeds it input. It returns everything git printed
+// (normal output and error messages together, so a failure can be explained) and whether it worked.
+func gitInput(root, input string, args ...string) (string, bool) {
+	cmd := gitCommand(root, args...)
+	cmd.Stdin = strings.NewReader(input)
+	out, err := cmd.CombinedOutput()
+	return string(out), err == nil
+}
