@@ -594,3 +594,11 @@ func gitInput(root, input string, args ...string) (string, bool) {
 	out, err := cmd.CombinedOutput()
 	return string(out), err == nil
 }
+
+// expandAllSelection turns the friendly "a" shortcut into the full valid ID range.
+func expandAllSelection(input string, limit int) string {
+	if strings.EqualFold(strings.TrimSpace(input), "a") {
+		return fmt.Sprintf("1-%d", limit)
+	}
+	return input
+}
