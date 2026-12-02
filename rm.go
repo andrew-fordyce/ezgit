@@ -13,8 +13,12 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 )
+
+// rmListLimit is how many files are listed before the rest are summed up as "... and N more".
+const rmListLimit = 30
 
 // rmRequest is one `git rm`: what was typed, and every tracked file that covers.
 type rmRequest struct {
@@ -149,10 +153,40 @@ func runRm(args []string) int {
 		return explainRmRefusal(req, out)
 	}
 
+	// look up each file's current status so the table can show what state it is in
+	codes := map[string]string{}
+	if entries, read := readStatus(root); read {
+		for _, e := range entries {
+			codes[e.path] = e.code
+		}
+	}
+
+	var rows [][]cell
+	alreadyGone := 0
+	for i, f := range req.files {
+		label, color := "Unchanged", "DarkGray"
+		if c, changed := codes[f]; changed {
+			label, color = describe(c)
+			if c[1] == 'D' {
+				alreadyGone++
+			}
+		}
+		if i < rmListLimit {
+			rows = append(rows, []cell{
+				{label, color},
+				{filepath.Base(filepath.FromSlash(f)), ""},
+				{filepath.Dir(filepath.FromSlash(f)), "DarkGray"},
+			})
+		}
+	}
 	fmt.Println()
-	fmt.Println("These tracked files will be deleted from your computer, and the deletion staged:")
-	for _, f := range req.files {
-		fmt.Println("  " + f)
+	table("These tracked files will be deleted from your computer, and the deletion staged:",
+		[]string{"Status", "File Name", "Path"}, rows, false)
+	if len(req.files) > rmListLimit {
+		say("DarkGray", fmt.Sprintf("... and %d more (%d files in total).", len(req.files)-rmListLimit, len(req.files)))
+	}
+	if alreadyGone > 0 {
+		say("DarkGray", "Files marked Deleted are already gone from your computer; this just stages their deletion.")
 	}
 	fmt.Println()
 	if !confirmYes(fmt.Sprintf("Remove %d file(s)?", len(req.files))) {
