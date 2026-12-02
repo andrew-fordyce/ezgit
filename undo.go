@@ -209,35 +209,72 @@ func restoreUndoItems(root, ref string, items []undoItem, lookup map[string]stri
 
 func runUndo(args []string) int {
 	fs, _ := flagsFor("undo")
+	var target, filter string
+	for _, name := range []string{"branch-target", "BranchTarget"} {
+		fs.StringVar(&target, name, "", "compare against this revision (default: the trunk branch)")
+	}
+	for _, name := range []string{"text-filter", "TextFilter"} {
+		fs.StringVar(&filter, name, "", "only list files whose path contains this text (wildcards work)")
+	}
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
 	}
 	root := preflight()
 
-	target, ok := resolveUndoTarget(root, "HEAD")
-	if !ok {
-		errBlock("Error: could not resolve HEAD. Does this repository have any commits yet? Aborting.")
+	// default comparison point: the trunk branch
+	if target == "" {
+		trunk := resolveTrunk(root)
+		if !trunk.ok {
+			errBlock("Error: could not determine a trunk branch. " + trunk.err + " Specify --branch-target and try again. Aborting.")
+			return 1
+		}
+		target = trunk.remoteName
+	}
+	if !isCommit(root, target) {
+		errBlock(fmt.Sprintf("Error: Target ref '%s' does not exist. Aborting.", target))
 		return 1
 	}
-	say("DarkGray", "Comparing your files with the last commit: git diff HEAD --name-status")
-	items, ok := changedUndoItems(root, target)
+	effective, ok := resolveUndoTarget(root, target)
+	if !ok {
+		errBlock(fmt.Sprintf("Error: could not resolve a comparison point for '%s'.", target))
+		return 1
+	}
+	head, _ := git(root, "rev-parse", "HEAD")
+	atHead := strings.TrimSpace(head) == effective
+	if atHead {
+		fmt.Printf("Comparing against HEAD (commit %s), only uncommitted changes will be found.\n", effective)
+	} else {
+		fmt.Printf("Comparing against the commit where your branch diverged from %s (%s)\n", target, effective)
+	}
+
+	items, ok := changedUndoItems(root, effective)
 	if !ok {
 		errBlock("Error: could not inspect working tree differences. Aborting.")
 		return 1
 	}
 	if len(items) == 0 {
-		fmt.Println("No uncommitted changes to undo.")
+		fmt.Printf("No changes of yours detected vs %s.\n", target)
+		return 0 // Step 8 turns this into a mode-switch prompt
+	}
+	var candidates []undoItem
+	for _, item := range items {
+		if matchesFilter(item.RelPath, filter) {
+			candidates = append(candidates, item)
+		}
+	}
+	if len(candidates) == 0 {
+		fmt.Printf("No files matching text filter: '%s' found.\n", filter)
 		return 0
 	}
-	table("File changes vs HEAD:", []string{"File Name", "Folder", "Action"}, undoFileRows(items), true)
 
 	// blank = the most recently modified file
 	defaultID := 1
-	for i := 1; i < len(items); i++ {
-		if items[i].modified.After(items[defaultID-1].modified) {
+	for i := 1; i < len(candidates); i++ {
+		if candidates[i].modified.After(candidates[defaultID-1].modified) {
 			defaultID = i + 1
 		}
 	}
+	table("File changes vs "+target+":", []string{"File Name", "Folder", "Action"}, undoFileRows(candidates), true)
 	fmt.Println("Syntax: separate IDs with spaces, use ranges, and prefix exclusions with ^ (for example 1-3 5 ^2).")
 	a, got := prompt(fmt.Sprintf("Input ID(s) of files to revert, [blank] = default: %d, 'a' for all, or 'q' to quit, and press enter", defaultID))
 	a = strings.ToLower(strings.TrimSpace(a))
@@ -248,7 +285,7 @@ func runUndo(args []string) int {
 	if a == "" {
 		a = strconv.Itoa(defaultID)
 	}
-	ids, reason := resolveSelection(expandAllSelection(a, len(items)), len(items))
+	ids, reason := resolveSelection(expandAllSelection(a, len(candidates)), len(candidates))
 	if reason != "" {
 		errBlock("Error: " + reason + " Aborting.")
 		return 1
@@ -259,24 +296,38 @@ func runUndo(args []string) int {
 	}
 	selected := make([]undoItem, 0, len(ids))
 	for _, id := range ids {
-		selected = append(selected, items[id-1])
+		selected = append(selected, candidates[id-1])
 	}
 
 	fmt.Println()
 	table("The following files will be reverted:", []string{"File Name", "Folder", "Action"}, undoFileRows(selected), true)
-	fmt.Println("Files marked Restore: content goes back to the last commit, and is staged.")
-	fmt.Println("Files marked Delete: removed because they don't exist in the last commit.")
+	fmt.Println("Files marked Restore: content will be reverted to before your changes, and staged.")
+	fmt.Println("Files marked Delete: removed because they don't exist at the target commit.")
 	confirm, _ := prompt("Input 'y' to confirm, or anything else to cancel, and press enter")
 	if strings.TrimSpace(confirm) != "y" {
 		fmt.Println("Cancelled.")
 		return 0
 	}
 
-	done, failed := restoreUndoItems(root, target, selected, nil)
+	done, failed := restoreUndoItems(root, effective, selected, nil)
 	if len(failed) > 0 {
-		errBlock(fmt.Sprintf("Restore incomplete: %d of %d file(s) completed. Failed: %s", done, len(selected), strings.Join(failed, ", ")))
+		errBlock(fmt.Sprintf("Restore incomplete: %d of %d file(s) completed. Failed file(s): %s", done, len(selected), strings.Join(failed, ", ")))
 		return 1
 	}
+	if done == 0 {
+		fmt.Println("No files were changed.")
+		return 0
+	}
 	fmt.Printf("%d of %d file(s) reverted and staged.\n", done, len(selected))
+	remaining, _ := git(root, "status", "--porcelain")
+	if atHead {
+		if n := len(nonEmptyLines(remaining)); n == 0 {
+			fmt.Println("Your working tree is now clean and matches your last commit.")
+		} else {
+			fmt.Printf("%d file(s) still have uncommitted changes. Run ezgit undo to revert them, or ezgit commit to keep them.\n", n)
+		}
+	} else {
+		fmt.Println("To finalise these changes, make a commit by running: ezgit commit")
+	}
 	return 0
 }
