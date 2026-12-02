@@ -571,3 +571,16 @@ func chooseFetchRemote(remotes []remoteInfo, upstreamRemote string) string {
 	}
 	return ""
 }
+
+// quoteArgs joins arguments with spaces the way they are shown to the person: arguments containing
+// whitespace are wrapped in single quotes (PowerShell style) so the line can be copied and re-run.
+func quoteArgs(args []string) string {
+	parts := make([]string, len(args))
+	for i, a := range args {
+		if strings.ContainsAny(a, " \t\r\n") {
+			a = "'" + strings.ReplaceAll(a, "'", "''") + "'"
+		}
+		parts[i] = a
+	}
+	return strings.Join(parts, " ")
+}
