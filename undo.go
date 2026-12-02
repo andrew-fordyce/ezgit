@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"sort"
 )
 
 // undoItem is one path that differs from the target.
@@ -449,6 +450,176 @@ func createBackupBranch(root, target string) (string, bool) {
 	return name, runGit(root, "branch", name, target)
 }
 
+// historyPathLookup finds the path a file had at each recent commit, following renames.
+func historyPathLookup(root, path string, count int) (map[string]string, bool) {
+	out, ok := git(root, "log", "--follow", "-z", "-n", strconv.Itoa(count), "--format=C=%h", "--name-status", "--", path)
+	if !ok {
+		return nil, false
+	}
+	t := strings.Split(out, "\x00")
+	m := map[string]string{}
+	var hash string
+	for i := 0; i < len(t); i++ {
+		if t[i] == "" {
+			continue
+		}
+		if strings.HasPrefix(t[i], "C=") {
+			hash = strings.TrimSpace(t[i][2:])
+			continue
+		}
+		if i+1 >= len(t) {
+			break
+		}
+		if strings.HasPrefix(t[i], "R") {
+			if i+2 >= len(t) {
+				return nil, false
+			}
+			m[hash] = t[i+2]
+			i += 2
+		} else {
+			m[hash] = t[i+1]
+			i++
+		}
+	}
+	return m, true
+}
+
+// undoTrackedFiles lists tracked files matching the filter, sorted by folder then name.
+func undoTrackedFiles(root, filter string) ([]string, bool) {
+	out, ok := git(root, "ls-files")
+	if !ok {
+		errBlock("Error: failed to list tracked files. Aborting.")
+		return nil, false
+	}
+	var paths []string
+	for _, p := range nonEmptyLines(out) {
+		if matchesFilter(p, filter) {
+			paths = append(paths, p)
+		}
+	}
+	sort.Slice(paths, func(i, j int) bool {
+		di, dj := filepath.Dir(paths[i]), filepath.Dir(paths[j])
+		if di == dj {
+			return filepath.Base(paths[i]) < filepath.Base(paths[j])
+		}
+		return di < dj
+	})
+	return paths, true
+}
+
+func undoRollbackFileRows(paths []string) [][]cell {
+	rows := make([][]cell, len(paths))
+	for i, p := range paths {
+		dir := filepath.ToSlash(filepath.Dir(filepath.FromSlash(p)))
+		if dir == "" {
+			dir = "."
+		}
+		rows[i] = []cell{{filepath.Base(filepath.FromSlash(p)), ""}, {dir, ""}}
+	}
+	return rows
+}
+
+// runUndoFileRollbackFlow picks a tracked file, then an older commit, and restores the file to it.
+func runUndoFileRollbackFlow(root, filter, explicit string, max int) undoFlowResult {
+	selectedPath := ""
+	if explicit != "" {
+		if filepath.IsAbs(explicit) {
+			errBlock("Error: --path must be relative to the repository root.")
+			return undoFlowResult{code: 1}
+		}
+		selectedPath = filepath.ToSlash(filepath.Clean(explicit))
+		if _, code := gitCode(root, "ls-files", "--error-unmatch", "--", selectedPath); code != 0 {
+			errBlock(fmt.Sprintf("Error: tracked path '%s' was not found.", selectedPath))
+			return undoFlowResult{code: 1}
+		}
+	} else {
+		paths, ok := undoTrackedFiles(root, filter)
+		if !ok {
+			return undoFlowResult{code: 1}
+		}
+		if len(paths) == 0 {
+			fmt.Printf("No tracked files found (filter: '%s').\n", filter)
+			return undoFlowResult{}
+		}
+		table("Tracked files:", []string{"File Name", "Path"}, undoRollbackFileRows(paths), true)
+		a, got := prompt("Input file ID to browse history, or 'q' to quit, and press enter")
+		a = strings.ToLower(strings.TrimSpace(a))
+		if !got || a == "q" {
+			fmt.Println("Quit.")
+			return undoFlowResult{}
+		}
+		id, err := strconv.Atoi(a)
+		if err != nil || id < 1 || id > len(paths) {
+			errBlock(fmt.Sprintf("Error: Invalid file ID '%s'. Aborting.", a))
+			return undoFlowResult{code: 1}
+		}
+		selectedPath = paths[id-1]
+	}
+
+	commits, ok := recentCommits(root, max, "History for '"+selectedPath+"':", "", []string{selectedPath})
+	if !ok {
+		return undoFlowResult{code: 1}
+	}
+	if len(commits) == 0 {
+		say("Yellow", fmt.Sprintf("No commit history found for '%s'.", selectedPath))
+		return undoFlowResult{}
+	}
+	lookup, lookupOK := historyPathLookup(root, selectedPath, max)
+	if !lookupOK {
+		errBlock(fmt.Sprintf("Error: failed to determine historical paths for '%s'. Aborting.", selectedPath))
+		return undoFlowResult{code: 1}
+	}
+	a, got := prompt("Input commit ID to restore this file to, or 'q' to quit, and press enter")
+	a = strings.ToLower(strings.TrimSpace(a))
+	if !got || a == "q" {
+		fmt.Println("Quit.")
+		return undoFlowResult{}
+	}
+	id, err := strconv.Atoi(a)
+	if err != nil || id < 1 || id > len(commits) {
+		errBlock(fmt.Sprintf("Error: Invalid commit ID '%s'. Aborting.", a))
+		return undoFlowResult{code: 1}
+	}
+	chosen := commits[id-1]
+
+	status, ok := readStatus(root)
+	if !ok {
+		errBlock("Error: failed to read git status. Aborting.")
+		return undoFlowResult{code: 1}
+	}
+	for _, e := range status {
+		if e.path == selectedPath {
+			say("Yellow", fmt.Sprintf("'%s' has uncommitted changes that will be discarded by this restore.", selectedPath))
+			break
+		}
+	}
+	for {
+		confirm, _ := prompt(fmt.Sprintf("Input 'y' to restore '%s' to its state at %s (%s), 'd' to preview the diff first, or anything else to cancel, and press enter", selectedPath, chosen.hash, chosen.message))
+		if strings.TrimSpace(confirm) == "d" {
+			diffPath := selectedPath
+			if old := lookup[chosen.hash]; old != "" {
+				diffPath = old
+			}
+			say("DarkGray", "Previewing what this restore would change: "+displayCommand([]string{"diff", chosen.hash, "--", diffPath}))
+			_ = runGit(root, "diff", chosen.hash, "--", diffPath)
+			continue
+		}
+		if strings.TrimSpace(confirm) != "y" {
+			fmt.Println("Cancelled.")
+			return undoFlowResult{}
+		}
+		break
+	}
+	item := undoItem{RelPath: selectedPath, FullPath: filepath.Join(root, filepath.FromSlash(selectedPath))}
+	done, failed := restoreUndoItems(root, chosen.hash, []undoItem{item}, lookup)
+	if done != 1 || len(failed) > 0 {
+		errBlock("Error: Restore failed. Check git status for details.")
+		return undoFlowResult{code: 1}
+	}
+	fmt.Printf("'%s' restored to its state at %s and staged. To finalise, run: ezgit commit\n", selectedPath, chosen.hash)
+	return undoFlowResult{}
+}
+
 func runUndo(args []string) int {
 	fs, _ := flagsFor("undo")
 	var target, filter string
@@ -465,6 +636,12 @@ func runUndo(args []string) int {
 	for _, name := range []string{"text-filter", "TextFilter"} {
 		fs.StringVar(&filter, name, "", "only list files whose path contains this text (wildcards work)")
 	}
+	for _, name := range []string{"file-rollback", "FileRollback"} {
+		fs.BoolVar(&fileRollback, name, false, "restore a tracked file from an older commit")
+	}
+	for _, name := range []string{"path", "Path"} {
+		fs.StringVar(&path, name, "", "path for File Rollback (relative to the repository root)")
+	}
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
 	}
@@ -475,6 +652,13 @@ func runUndo(args []string) int {
 	}
 	if commit {
 		return runUndoCommitFlow(root, max).code
+	}
+
+	if commit && fileRollback {
+		return usageError("undo modes are mutually exclusive")
+	}
+	if fileRollback {
+		return runUndoFileRollbackFlow(root, filter, path, max).code
 	}
 
 	// default comparison point: the trunk branch
