@@ -207,9 +207,166 @@ func restoreUndoItems(root, ref string, items []undoItem, lookup map[string]stri
 	return done, failed
 }
 
+// undoFlowResult is what a mode returns: an exit code, and (from Step 8) the mode to switch to.
+type undoFlowResult struct {
+	code int
+	mode string
+}
+
+// undoCommitRows formats commits as choices for commit-level undo.
+func undoCommitRows(commits []commitInfo) [][]cell {
+	rows := make([][]cell, len(commits))
+	for i, c := range commits {
+		color := "Gray"
+		if i == 0 {
+			color = "Cyan" // ID 1 is HEAD
+		}
+		rows[i] = []cell{{c.date.Format("2006-01-02 15:04"), color}, {c.hash, color}, {truncate(c.author, 20), color}, {truncate(c.message, 80), color}}
+	}
+	return rows
+}
+
+// undoPickCommit asks which commit to act on. picked is false if the person quit; bad is true
+// after an error message has been printed.
+func undoPickCommit(commits []commitInfo, action string) (chosen commitInfo, picked, bad bool) {
+	wording := "reverse"
+	if action != "r" {
+		wording = "roll the branch back to"
+	}
+	a, got := prompt(fmt.Sprintf("Input the commit ID to %s, [blank] = default: 1, or 'q' to quit, and press enter", wording))
+	a = strings.TrimSpace(a)
+	if !got || strings.EqualFold(a, "q") {
+		fmt.Println("Quit.")
+		return commitInfo{}, false, false
+	}
+	if a == "" {
+		a = "1"
+	}
+	id, err := strconv.Atoi(a)
+	if err != nil || id < 1 || id > len(commits) {
+		errBlock(fmt.Sprintf("Error: Invalid commit ID '%s'. Aborting.", a))
+		return commitInfo{}, false, true
+	}
+	return commits[id-1], true, false
+}
+
+// runUndoCommitFlow is commit-level undo. This step only does revert.
+func runUndoCommitFlow(root string, max int) undoFlowResult {
+	branch := checkedOutBranch(root)
+	if branch == "" {
+		errBlock("Error: Detached HEAD detected. Commit mode currently expects a branch checkout. Aborting.")
+		return undoFlowResult{code: 1}
+	}
+	commits, ok := recentCommits(root, max, "", "", nil)
+	if !ok {
+		return undoFlowResult{code: 1}
+	}
+	if len(commits) == 0 {
+		say("Yellow", "No commits found. Aborting.")
+		return undoFlowResult{}
+	}
+	table("Recent commits reachable from '"+branch+"':", []string{"Date", "Hash", "Author", "Message"}, undoCommitRows(commits), true)
+	fmt.Println("ID 1 is current HEAD.")
+	fmt.Println("  r = revert            add a new commit that reverses one selected commit")
+	fmt.Println("  (s, m and h, the reset options, come in the next step)")
+	action, got := prompt("Input an undo option or 'q' to quit, and press enter")
+	action = strings.ToLower(strings.TrimSpace(action))
+	if !got || action == "q" {
+		fmt.Println("Quit.")
+		return undoFlowResult{}
+	}
+	if action != "r" {
+		errBlock(fmt.Sprintf("Error: Invalid undo option '%s'. Aborting.", action))
+		return undoFlowResult{code: 1}
+	}
+
+	chosen, picked, bad := undoPickCommit(commits, action)
+	if bad {
+		return undoFlowResult{code: 1}
+	}
+	if !picked {
+		return undoFlowResult{}
+	}
+	fmt.Printf("Selected commit to reverse: %s %s\n", chosen.hash, chosen.message)
+
+	// a revert needs a clean tree; offer to stash instead of failing halfway
+	dirty, statusOK := readStatus(root)
+	if !statusOK {
+		errBlock("Error: failed to read git status. Aborting.")
+		return undoFlowResult{code: 1}
+	}
+	if len(dirty) > 0 {
+		say("Yellow", fmt.Sprintf("You have uncommitted changes in %d file(s), and git revert is likely to be blocked:", len(dirty)))
+		for _, item := range dirty {
+			fmt.Println(" - " + item.path)
+		}
+		choice, _ := prompt("Input 's' to stash changes and continue with revert, or 'q' to quit, and press enter")
+		choice = strings.ToLower(strings.TrimSpace(choice))
+		if choice == "q" {
+			fmt.Println("Quit.")
+			return undoFlowResult{}
+		}
+		if choice != "s" {
+			errBlock(fmt.Sprintf("Error: Invalid input '%s'. Aborting.", choice))
+			return undoFlowResult{code: 1}
+		}
+		if !stashPush(root, true, false, "ezgit undo auto-stash before revert of "+chosen.hash) {
+			return undoFlowResult{code: 1}
+		}
+		fmt.Println("Local changes stashed. Inspect them before running git stash pop if the reverted commit touched the same files.")
+	}
+
+	// a merge commit has several parents, so git needs to know which side counts as "the mainline"
+	parentList, parentOK := commitParents(root, chosen.hash)
+	if !parentOK || len(parentList) == 0 {
+		errBlock(fmt.Sprintf("Error: Could not determine parent information for '%s'. Aborting.", chosen.hash))
+		return undoFlowResult{code: 1}
+	}
+	args := []string{"revert", "--no-edit"}
+	if len(parentList) > 1 {
+		say("Yellow", fmt.Sprintf("Selected commit is a merge commit with %d parents.", len(parentList)))
+		for i, parent := range parentList {
+			fmt.Printf("  %d = %s\n", i+1, parent)
+		}
+		mainline, _ := prompt(fmt.Sprintf("Input mainline parent number (1-%d) or 'q' to quit, and press enter", len(parentList)))
+		if strings.EqualFold(strings.TrimSpace(mainline), "q") {
+			fmt.Println("Quit.")
+			return undoFlowResult{}
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(mainline))
+		if err != nil || n < 1 || n > len(parentList) {
+			errBlock(fmt.Sprintf("Error: Invalid mainline parent '%s'. Aborting.", mainline))
+			return undoFlowResult{code: 1}
+		}
+		args = append(args, "-m", strconv.Itoa(n))
+	}
+	args = append(args, chosen.hash)
+
+	say("DarkGray", "Reverting commit with default git message: "+displayCommand(args))
+	if !runGit(root, args...) {
+		errBlock("Error: Revert failed.")
+		if unmerged, _ := unmergedPaths(root); len(unmerged) > 0 {
+			steps := opRevert.steps()
+			fmt.Printf("Revert produced conflicts. Resolve them and run `%s`, or cancel with `%s`.\n", steps.continueHint(), steps.abortHint())
+		} else {
+			fmt.Println("Check git status for details, then retry when ready.")
+		}
+		return undoFlowResult{code: 1}
+	}
+	say("Green", "Revert complete. History preserved with a new inverse commit.")
+	return undoFlowResult{}
+}
+
 func runUndo(args []string) int {
 	fs, _ := flagsFor("undo")
 	var target, filter string
+	var commit bool
+	var max int
+	for _, name := range []string{"commit", "Commit"} {
+		fs.BoolVar(&commit, name, false, "revert or reset to a selected commit")
+	}
+	fs.IntVar(&max, "n", 20, "maximum commits to show")
+	fs.IntVar(&max, "max-commits", 20, "maximum commits to show")
 	for _, name := range []string{"branch-target", "BranchTarget"} {
 		fs.StringVar(&target, name, "", "compare against this revision (default: the trunk branch)")
 	}
@@ -220,6 +377,13 @@ func runUndo(args []string) int {
 		return code
 	}
 	root := preflight()
+
+	if max < 1 {
+		return usageError("--max-commits must be at least 1")
+	}
+	if commit {
+		return runUndoCommitFlow(root, max).code
+	}
 
 	// default comparison point: the trunk branch
 	if target == "" {
