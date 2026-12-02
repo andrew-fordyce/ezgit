@@ -452,3 +452,28 @@ func parseGitZone(tz string) *time.Location {
 	}
 	return time.FixedZone(tz, offset)
 }
+
+// unmergedPaths lists files that still have merge conflicts. -z keeps unusual file names exact.
+func unmergedPaths(root string) ([]string, bool) {
+	out, ok := git(root, "diff", "--name-only", "--diff-filter=U", "-z")
+	if !ok {
+		return nil, false
+	}
+	var paths []string
+	for _, p := range strings.Split(out, "\x00") {
+		if p != "" {
+			paths = append(paths, p)
+		}
+	}
+	return paths, true
+}
+
+// upstreamOf returns the upstream of branch ("" means the current branch), or "" when the
+// branch tracks nothing.
+func upstreamOf(root, branch string) string {
+	out, ok := git(root, "rev-parse", "--abbrev-ref", branch+"@{u}")
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
