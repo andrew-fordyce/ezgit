@@ -35,6 +35,8 @@ var commands = []command{
 	{"stash", "lmanage stashes, make, pop, delete", runStash},
 	{"blame", "view git blame", runBlame},
 	{"clean", "clean up files", runClean},
+	{"mv", "rename or move a file or folder", runMv},
+	{"rm", "delete tracked files (or just stop tracking them)", runRm},
 }
 
 func usage(w io.Writer) {
