@@ -20,8 +20,78 @@ import (
 
 // sameFileOnDisk reports whether two paths are the same file, which happens on Windows and macOS
 // when the names differ only in capital letters (those systems ignore case in file names).
+func sameFileOnDisk(a, b string) bool {
+	infoA, errA := os.Stat(a)
+	infoB, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
+}
 
 // askPath asks for a path when none was typed on the command line. ok is false if the person quit.
+func askPath(question string) (answer string, ok bool) {
+	answer, got := prompt(question + ", or 'q' to quit, and press enter")
+	answer = strings.TrimSpace(answer)
+	if !got || answer == "" || strings.EqualFold(answer, "q") {
+		fmt.Println("Quit.")
+		return "", false
+	}
+	return answer, true
+}
+
+// repoPathFromHere turns a path typed relative to the folder you're in (prefix is that folder, from
+// `git rev-parse --show-prefix`, e.g. "docs/") or an absolute path into a slash-separated path from
+// the repository root, which is where ezgit runs git. ok is false for a path outside the repository.
+func repoPathFromHere(root, prefix, typed string) (string, bool) {
+	p := strings.TrimSpace(typed)
+	if filepath.IsAbs(p) {
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return "", false
+		}
+		p = filepath.ToSlash(rel)
+	} else {
+		p = prefix + filepath.ToSlash(p)
+	}
+	// path.Clean tidies "docs/../a.txt" into "a.txt"; anything still starting ".." is outside
+	p = path.Clean(p)
+	if p == ".." || strings.HasPrefix(p, "../") {
+		return "", false
+	}
+	return p, true
+}
+
+// currentPrefix is the folder you're in, from the repository root ("" at the root, else e.g. "docs/").
+func currentPrefix() string {
+	prefix, _ := git("", "rev-parse", "--show-prefix")
+	return strings.TrimSpace(prefix)
+}
+
+// hereRelative is the opposite of repoPathFromHere: a path from the repository root, rewritten
+// from the folder you're in (prefix), so a suggested command can be copied and run as shown.
+func hereRelative(prefix, repoPath string) string {
+	if prefix == "" {
+		return repoPath
+	}
+	rel, err := filepath.Rel(filepath.FromSlash(prefix), filepath.FromSlash(repoPath))
+	if err != nil {
+		return repoPath
+	}
+	return filepath.ToSlash(rel)
+}
+
+// explainNotTracked says why Git found nothing at a path: either nothing is there at all, or it's
+// there but Git has never tracked it (then hint says what to do instead). Returns the exit code.
+func explainNotTracked(root, typed, repoPath, hint string) int {
+	errBlock(fmt.Sprintf("Error: Git isn't tracking anything at '%s'. Aborting.", typed))
+	if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(repoPath))); err == nil {
+		fmt.Println("It's on your computer, but Git has never tracked it (it's untracked or ignored).")
+		fmt.Println(hint)
+	} else {
+		fmt.Println("Check the spelling, and that the path is written from the folder you're in.")
+		fmt.Println("To list every file Git tracks, run: git ls-files")
+	}
+	fmt.Println()
+	return 1
+}
 
 // runMv is `ezgit mv [from] [to]`. Returns the exit code.
 func runMv(args []string) int {
