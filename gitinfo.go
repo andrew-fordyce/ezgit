@@ -435,3 +435,20 @@ func (t trackingInfo) remote() string {
 	name, _, _ := strings.Cut(t.upstream, "/")
 	return name
 }
+
+// parseGitZone reads a Git timezone offset such as "+1300" or "-0530".
+func parseGitZone(tz string) *time.Location {
+	if len(tz) != 5 || (tz[0] != '+' && tz[0] != '-') {
+		return time.UTC
+	}
+	hours, errH := strconv.Atoi(tz[1:3])
+	minutes, errM := strconv.Atoi(tz[3:5])
+	if errH != nil || errM != nil {
+		return time.UTC
+	}
+	offset := hours*3600 + minutes*60
+	if tz[0] == '-' {
+		offset = -offset
+	}
+	return time.FixedZone(tz, offset)
+}
