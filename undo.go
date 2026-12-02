@@ -3,6 +3,8 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -55,6 +57,84 @@ func parseUndoDiff(raw string) ([]undoItem, bool) {
 	return items, true
 }
 
+// changedUndoItems builds the full list: tracked changes (staged, unstaged, deleted, renamed)
+// plus untracked files, each with its path at the target and its modified time.
+func changedUndoItems(root, target string) ([]undoItem, bool) {
+	raw, ok := git(root, "diff", target, "--name-status", "--find-renames", "-z", "--")
+	if !ok {
+		return nil, false
+	}
+	items, good := parseUndoDiff(raw)
+	if !good {
+		return nil, false
+	}
+
+	// git diff never lists untracked files, so add them from status
+	status, ok := readStatus(root)
+	if !ok {
+		return nil, false
+	}
+	seen := map[string]bool{}
+	for _, x := range items {
+		seen[x.RelPath] = true
+	}
+	for _, x := range status {
+		if x.code == "??" && !seen[x.path] {
+			items = append(items, undoItem{RelPath: x.path, status: "??"})
+			seen[x.path] = true
+		}
+	}
+
+	// which paths exist at the target? that decides "restore" versus "delete"
+	tree, ok := git(root, "ls-tree", "-r", "--name-only", target)
+	if !ok {
+		return nil, false
+	}
+	inTree := map[string]bool{}
+	for _, p := range nonEmptyLines(tree) {
+		inTree[p] = true
+	}
+	for i := range items {
+		if items[i].TargetPath == "" && inTree[items[i].RelPath] {
+			items[i].TargetPath = items[i].RelPath
+		}
+		items[i].FullPath = filepath.Join(root, filepath.FromSlash(items[i].RelPath))
+		if info, err := os.Stat(items[i].FullPath); err == nil {
+			items[i].modified = info.ModTime()
+		}
+	}
+	return items, true
+}
+
+// undoItemAction turns an item into the plain-language action shown to the person.
+func undoItemAction(item undoItem) string {
+	if item.TargetPath == "" {
+		return "Delete (Untracked)"
+	}
+	if item.TargetPath != item.RelPath {
+		return "Restore (Rename)"
+	}
+	return "Restore (Undo Your Edit)"
+}
+
+// undoFileRows converts items into table rows: file name, folder, action.
+func undoFileRows(items []undoItem) [][]cell {
+	rows := make([][]cell, len(items))
+	for i, item := range items {
+		folder := filepath.ToSlash(filepath.Dir(filepath.FromSlash(item.RelPath)))
+		if folder == "." || folder == "" {
+			folder = "/"
+		}
+		action := undoItemAction(item)
+		color := "Cyan"
+		if strings.HasPrefix(action, "Delete") {
+			color = "Red"
+		}
+		rows[i] = []cell{{filepath.Base(filepath.FromSlash(item.RelPath)), ""}, {folder, ""}, {action, color}}
+	}
+	return rows
+}
+
 func runUndo(args []string) int {
 	fs, _ := flagsFor("undo")
 	if code, ok := parseFlags(fs, args); !ok {
@@ -68,22 +148,15 @@ func runUndo(args []string) int {
 		return 1
 	}
 	say("DarkGray", "Comparing your files with the last commit: git diff HEAD --name-status")
-	raw, ok := git(root, "diff", target, "--name-status", "--find-renames", "-z", "--")
+	items, ok := changedUndoItems(root, target)
 	if !ok {
 		errBlock("Error: could not inspect working tree differences. Aborting.")
-		return 1
-	}
-	items, good := parseUndoDiff(raw)
-	if !good {
-		errBlock("Error: could not read git's list of changed files. Aborting.")
 		return 1
 	}
 	if len(items) == 0 {
 		fmt.Println("No uncommitted changes to undo.")
 		return 0
 	}
-	for i, it := range items {
-		fmt.Printf("%d  %-4s %s\n", i+1, it.status, it.RelPath)
-	}
+	table("File changes vs HEAD:", []string{"File Name", "Folder", "Action"}, undoFileRows(items), true)
 	return 0
 }
