@@ -1,3 +1,13 @@
+// blame.go - `ezgit blame`: find who last changed each line of a file. Port of a Git blame workflow.
+//
+//	ezgit blame                choose a tracked file, then blame the working-tree version
+//	ezgit blame README.md       blame a file matching README.md
+//	ezgit blame -L 10,40        only blame lines 10 through 40
+//	ezgit blame -w              ignore whitespace-only changes
+//	ezgit blame --moves         credit moved or copied lines to their original commit
+//	ezgit blame --rev main      blame the file as it existed at main
+//
+// The file and commit are then used to display blame blocks, with an option to inspect each commit.
 package main
 
 import (
@@ -9,6 +19,7 @@ import (
 	"strings"
 	"time"
 )
+
 const blameFilePickLimit = 40
 
 // blameRequest describes one `git blame`.
@@ -24,19 +35,19 @@ type blameRequest struct {
 
 // args builds the git command for the request. --porcelain gives output parseBlamePorcelain can read
 func (r blameRequest) args() []string {
-    args := []string{"blame", "--line-porcelain"}
+	args := []string{"blame", "--line-porcelain"}
 
-    if r.ignoreWhitespace {
-        args = append(args, "-w")
-    }
-    if r.detectMoves {
-        args = append(args, "-M", "-C")
-    }
-    if r.lineStart > 0 || r.lineEnd > 0 {
-        start := ""
-        end := ""
+	if r.ignoreWhitespace {
+		args = append(args, "-w")
+	}
+	if r.detectMoves {
+		args = append(args, "-M", "-C")
+	}
+	if r.lineStart > 0 || r.lineEnd > 0 {
+		start := ""
+		end := ""
 
-        if r.lineStart > 0 {
+		if r.lineStart > 0 {
 			start = strconv.Itoa(r.lineStart)
 		}
 		if r.lineEnd > 0 {
@@ -45,12 +56,12 @@ func (r blameRequest) args() []string {
 		if start == "" {
 			start = "1"
 		}
-        args = append(args, "-L", start+","+end)
-    }
-    if r.revision != "" {
-        args = append(args, r.revision)
-    }
-    return append(args, "--", r.path)
+		args = append(args, "-L", start+","+end)
+	}
+	if r.revision != "" {
+		args = append(args, r.revision)
+	}
+	return append(args, "--", r.path)
 }
 
 // blameCommit is a commit that last changed one or more lines of a blamed file. It is shared
@@ -156,10 +167,10 @@ func unixTime(seconds string) time.Time {
 // isUncommitted reports whether these lines aren't in any commit yet. When the working tree
 // version is blamed, Git gives such lines the all-zero hash "0000000000000000000000000000000000000000".
 func (c *blameCommit) isUncommitted() bool {
-    if c == nil || c.hash == "" {
-        return true
-    }
-    return strings.Trim(c.hash, "0") == ""
+	if c == nil || c.hash == "" {
+		return true
+	}
+	return strings.Trim(c.hash, "0") == ""
 }
 
 // blameBlock is a run of neighbouring lines that came from the same commit, which is how blame
@@ -169,8 +180,6 @@ type blameBlock struct {
 	startLine, endLine int // first and last line numbers in the blamed file (inclusive)
 	lines              []blameLine
 }
-
-
 
 // groupBlame joins neighbouring lines from the same commit into blocks, in file order.
 func groupBlame(lines []blameLine) []blameBlock {

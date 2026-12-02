@@ -60,17 +60,18 @@ git grew the same way: each command came first, and shared helpers were pulled o
     That grammar is an ideal exercise: small, tricky and fully testable. Copy its tests from common_test.go first, then write code until they pass.
 
 4. Flags: flagsFor, parseFlags and --no-tip.
--->
 
 5. Commands that only read
 
-    <!-- diff: fileDelta and numstat. -->
-    <!-- log: reading commits and dates. --> 
-    <!-- branch and switch: gitRef and for-each-ref. -->
-    <!-- show --> and blame.
+    diff: fileDelta and numstat.
+    log: reading commits and dates. 
+    branch and switch: gitRef and for-each-ref.
+    show and blame.
+
+-->
 
 6. Commands that change files: <!-- commit, unstage, stash,-->  clean, rm, mv, undo.
-7. Remotes: init, clone, remote, tag, <!-- fetch,--> pull, push.
+7. Remotes: init, clone, remote, tag, <!-- fetch, pull, push. --> 
 8. Operations that can stop halfway
 
     Detect <!--a merge,--> rebase, cherry-pick or revert in progress (gitstate.go).
