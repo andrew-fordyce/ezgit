@@ -10,24 +10,31 @@
 // staging both sides gives the same result; `git mv` just does it in one step.
 package main
 
+import "strings"
+
+// runMv is `ezgit mv [from] [to]`. Returns the exit code.
 func runMv(args []string) int {
-	root := preflight()
-	fs, o := flagsFor("mv")
-	if code, ok := parseFlags(fs, args); !ok {
+	fs, o := flagsFor("mv", "[from] [to]")
+	pos, code, ok := logParseArgs(fs, args, 2)
+	if !ok {
 		return code
 	}
-	showTip(*o, "Renaming or moving a file or folder is the same as deleting it and adding it again. "+
-		"This command does both in one step and stages the change for your next commit.")
+	root := preflight()
+	showTip(*o, "Renaming or moving a file this way stages the change straight away. Git doesn't store renames:\n"+
+		"it notices them when a file vanished and a very similar one appeared, so the file's history\n"+
+		"carries on under the new name (ezgit log follows it across the rename).")
 
-	if len(*o) != 2 {
-		return usageError("exactly two paths are required: the old path and the new path")
+	from, to := "", ""
+	if len(pos) > 0 {
+		from = strings.TrimSpace(pos[0])
 	}
-	oldPath := (*o)[0]
-	newPath := (*o)[1]
-
-	if !runGit(root, "mv", "--", oldPath, newPath) {
-		errBlock("Error: Git failed while renaming '" + oldPath + "' to '" + newPath + "'. Aborting.")
-		return 1
+	if len(pos) > 1 {
+		to = strings.TrimSpace(pos[1])
+	}
+	if from == "" {
+		if from, ok = askPath("Input the file or folder to rename or move (from the folder you're in)"); !ok {
+			return 0
+		}
 	}
 	say("Green", "Renamed '"+oldPath+"' to '"+newPath+"', and staged that change for your next commit.")
 	return 0
