@@ -26,6 +26,7 @@ type rmRequest struct {
 	typed     []string // the same paths as typed, from the folder you're in (for commands shown to you)
 	files     []string // every tracked file those paths cover, each listed once
 	recursive bool     // true when a path is a folder or pattern (so `git rm` would need -r)
+	cached    bool     // stop tracking, but leave the files on disk
 }
 
 // args is the git command that does the removal. The file list is fed in on standard input
@@ -36,6 +37,9 @@ func (r rmRequest) args(dryRun bool) []string {
 	args := []string{"--literal-pathspecs", "rm", "--pathspec-from-file=-", "--pathspec-file-nul"}
 	if dryRun {
 		args = append(args, "-n") // report what would happen, change nothing
+	}
+	if r.cached {
+		args = append(args, "--cached")
 	}
 	return args
 }
@@ -50,6 +54,9 @@ func (r rmRequest) shownCommand(dryRun bool) string {
 	args := []string{"rm"}
 	if dryRun {
 		args = append(args, "-n")
+	}
+	if r.cached {
+		args = append(args, "--cached")
 	}
 	if r.recursive {
 		args = append(args, "-r")
@@ -71,6 +78,9 @@ func explainRmRefusal(r rmRequest, gitSaid string) int {
 		fmt.Println("Some of these files have changes you haven't committed. Removing them would lose those")
 		fmt.Println("changes for good, so Git stops you. Your options:")
 		fmt.Println("  - keep the changes: commit them first (ezgit commit) or put them aside (ezgit stash), then try again")
+		if !r.cached {
+			fmt.Println("  - keep the files on your computer and just stop tracking them: ezgit rm --cached " + paths)
+		}
 		fmt.Println("  - throw the changes away and remove anyway: ezgit rm --force " + paths)
 	}
 	if strings.Contains(gitSaid, "staged content different") {
@@ -91,14 +101,20 @@ func runRm(args []string) int {
 	fs, o := flagsFor("rm", "[path...]")
 	// git needs -r for folders; ezgit always lists a folder's files first, so -r is just accepted
 	fs.Bool("r", false, "accepted for familiarity: folders are always allowed (their files are listed first)")
+	cached := fs.Bool("cached", false, "stop tracking the files but keep them on your computer")
 	typed, code, ok := logParseArgs(fs, args, -1)
 	if !ok {
 		return code
 	}
 	root := preflight()
-	showTip(*o, "Removing a file deletes it from your computer and stages that deletion for your next commit,\n"+
-		"exactly as if you'd deleted it in Explorer and then staged it.")
-
+	if *cached {
+		showTip(*o, "--cached makes Git stop tracking files but leaves them on your computer: the usual fix for\n"+
+			"something that should never have been committed, such as .env, node_modules or build output.\n"+
+			"Your next commit records them as deleted, and older commits still contain them.")
+	} else {
+		showTip(*o, "Removing a file deletes it from your computer and stages that deletion for your next commit,\n"+
+			"exactly as if you'd deleted it in Explorer and then staged it.")
+	}
 	if len(typed) == 0 {
 		answer, got := prompt("Input the file or folder to remove (from the folder you're in), or 'q' to quit, and press enter")
 		answer = strings.TrimSpace(answer)
@@ -180,16 +196,31 @@ func runRm(args []string) int {
 		}
 	}
 	fmt.Println()
-	table("These tracked files will be deleted from your computer, and the deletion staged:",
-		[]string{"Status", "File Name", "Path"}, rows, false)
+	title := "These tracked files will be deleted from your computer, and the deletion staged:"
+	if req.cached {
+		title = "Git will stop tracking these files (they stay on your computer):"
+	}
+	table(title, []string{"Status", "File Name", "Path"}, rows, false)
 	if len(req.files) > rmListLimit {
 		say("DarkGray", fmt.Sprintf("... and %d more (%d files in total).", len(req.files)-rmListLimit, len(req.files)))
 	}
-	if alreadyGone > 0 {
+	if alreadyGone > 0 && !req.cached {
 		say("DarkGray", "Files marked Deleted are already gone from your computer; this just stages their deletion.")
 	}
-	fmt.Println()
-	if !confirmYes(fmt.Sprintf("Remove %d file(s)?", len(req.files))) {
+	if req.cached {
+		say("Yellow", "Three things to know before you stop tracking files:")
+		fmt.Println("  1. When others pull this commit, Git deletes these files from their computers (it records them as deleted).")
+		fmt.Println("     Let your team know, so anyone who needs their copy can back it up first.")
+		fmt.Println("  2. Older commits still contain them. If one holds a password or key, change that password or key.")
+		fmt.Println("  3. Unless .gitignore covers them, they'll show up as untracked and can easily be added again.")
+		fmt.Println()
+	}
+
+	question := fmt.Sprintf("Remove %d file(s)?", len(req.files))
+	if req.cached {
+		question = fmt.Sprintf("Stop tracking %d file(s)?", len(req.files))
+	}
+	if !confirmYes(question) {
 		fmt.Println("Quit.")
 		return 0
 	}
@@ -202,6 +233,10 @@ func runRm(args []string) int {
 		}
 		return 1
 	}
-	say("Green", fmt.Sprintf("Removed %d file(s) and staged the deletion.", len(req.files)))
+	if req.cached {
+		say("Green", fmt.Sprintf("Git no longer tracks %d file(s); they're still on your computer.", len(req.files)))
+	} else {
+		say("Green", fmt.Sprintf("Removed %d file(s) and staged the deletion.", len(req.files)))
+	}
 	return 0
 }
