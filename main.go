@@ -33,6 +33,8 @@ var commands = []command{
 	{"unstage", "unstage staged files", runUnstage},
 	{"show", "look at one commit in full", runShow},
 	{"stash", "lmanage stashes, make, pop, delete", runStash},
+	{"blame", "view git blame", runBlame},
+	{"clean", "clean up files", runClean},
 }
 
 func usage(w io.Writer) {
