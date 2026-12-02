@@ -1,3 +1,9 @@
+// clean.go - `ezgit clean`: safely preview and remove untracked files and directories.
+//
+//	ezgit clean                      preview and optionally delete untracked paths
+//	ezgit clean --include-ignored    also include ignored files, with stricter confirmation
+//
+// Cleaning is destructive: the exact scope is previewed twice and every removal is confirmed.
 package main
 
 import (
