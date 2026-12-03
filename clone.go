@@ -11,9 +11,95 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 )
+
+// cloneFolderName works out the folder Git would create for a URL: the last part of the address,
+// without a trailing ".git". So https://github.com/you/proj.git, git@github.com:you/proj.git and
+// C:\code\proj all give "proj". It returns "" when there's nothing usable.
+func cloneFolderName(url string) string {
+	name := strings.TrimRight(strings.TrimSpace(url), `/\`)
+	name = strings.TrimSuffix(name, ".git")
+	name = strings.TrimRight(name, `/\`)
+	// the name starts after the last / or \ (paths) or : (the git@host:path style)
+	if i := strings.LastIndexAny(name, `/\:`); i >= 0 {
+		name = name[i+1:]
+	}
+	return name
+}
+
+// cloneArgs is `git clone [-b branch] -- <url> <folder>`. "--" stops a URL or folder starting with
+// "-" being read as an option.
+func cloneArgs(url, folder, branch string) []string {
+	args := []string{"clone"}
+	if branch != "" {
+		args = append(args, "-b", branch)
+	}
+	return append(args, "--", url, folder)
+}
+
+// folderInTheWay explains why a folder can't be cloned into ("" when it's fine). Git only clones
+// into a folder that doesn't exist yet or is completely empty.
+func folderInTheWay(abs string) string {
+	info, err := os.Stat(abs)
+	if err != nil {
+		return "" // doesn't exist yet: Git will create it
+	}
+	if !info.IsDir() {
+		return fmt.Sprintf("%s is a file", abs)
+	}
+	if entries, err := os.ReadDir(abs); err != nil || len(entries) > 0 {
+		return fmt.Sprintf("the folder %s already exists and isn't empty", abs)
+	}
+	return ""
+}
+
+// clonedBranches lists the branches the new copy knows about on origin (without origin/HEAD,
+// which only points at the default branch).
+func clonedBranches(root string) []string {
+	out, _ := git(root, "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin")
+	var names []string
+	for _, n := range nonEmptyLines(out) {
+		n = strings.TrimSpace(n)
+		if strings.Contains(n, "/") && !strings.HasSuffix(n, "/HEAD") {
+			names = append(names, n)
+		}
+	}
+	return names
+}
+
+// askCloneURL asks for the address to clone. ok is false when the person quits.
+func askCloneURL() (string, bool) {
+	fmt.Println("The URL is on the repository's page (GitHub: the green 'Code' button), e.g.")
+	fmt.Println("https://github.com/someone/project.git or git@github.com:someone/project.git")
+	line, got := prompt("Input the URL to clone, or 'q' (or blank) to quit, and press enter")
+	fmt.Println()
+	url := strings.TrimSpace(line)
+	if !got || url == "" || strings.EqualFold(url, "q") {
+		return "", false
+	}
+	return url, true
+}
+
+// askCloneFolder asks which folder to clone into, offering the name from the URL.
+func askCloneFolder(suggestion string) (string, bool) {
+	text := "Input the folder to clone into"
+	if suggestion != "" {
+		text += fmt.Sprintf(", [blank] = %s", suggestion)
+	}
+	line, got := prompt(text + ", or 'q' to quit, and press enter")
+	fmt.Println()
+	folder := strings.TrimSpace(line)
+	if !got || strings.EqualFold(folder, "q") {
+		return "", false
+	}
+	if folder == "" {
+		folder = suggestion
+	}
+	return folder, folder != ""
+}
 
 // runClone is `ezgit clone [url] [folder] [-b branch]`. Returns the exit code.
 func runClone(args []string) int {
