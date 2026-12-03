@@ -65,8 +65,8 @@ git grew the same way: each command came first, and shared helpers were pulled o
     Detect a merge,rebase, cherry-pick or revert in progress (gitstate.go).
     Add the conflict advice (conflicts.go).
     Then build merge,cherry-pick, rebase and reflog.
--->
 9. Last and hardest: hunks and patches for add -p and unstage -p (gitpatch.go and hunkpick.go).
+-->
 10. sort out the undo structure, back when i wrote the powershell, i rolled together all the undo
   options into one lump, but i think splitting out revert and reset would be better, i could still 
   wrap them in a helpful undo function that still controls the flow and picks files
