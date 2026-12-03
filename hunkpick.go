@@ -67,22 +67,80 @@ func hunkLines(h diffHunk) string {
 // --- Part 2: display & splitting ---
 
 func showHunkRow(id int, file filePatch, row hunkRow) {
-	// print header and either whole-file reason or up to maxHunkPreview colored lines.
+	fmt.Println()
+	if row.hunk < 0 {
+		say("Cyan", fmt.Sprintf("ID %d: %s - whole file only (%s)", id, file.path, wholeFileReason(file)))
+		return
+	}
+	h := file.hunks[row.hunk]
+	added, removed := h.changes()
+	say("Cyan", fmt.Sprintf("ID %d: %s, line(s) %s (+%d -%d)", id, file.path, hunkLines(h), added, removed))
+	for i, l := range h.lines {
+		if i == maxHunkPreview {
+			say("DarkGray", fmt.Sprintf("... %d more line(s) not shown", len(h.lines)-i))
+			break
+		}
+		color := "DarkGray"
+		switch l.kind {
+		case lineAdded:
+			color = "Green"
+		case lineRemoved:
+			color = "Red"
+		}
+		say(color, string(l.kind)+strings.TrimRight(l.text, "\r"))
+		if l.noNewline {
+			say("DarkGray", noNewlineMarker)
+		}
+	}
 }
 
 func hunkTableRows(files []filePatch, rows []hunkRow) [][]cell {
-	// build {path, lines, +, -} table cells ("-" for binary files).
-	return nil
+	cells := make([][]cell, len(rows))
+	for i, row := range rows {
+		file := files[row.file]
+		var added, removed int
+		lines := "whole file (" + wholeFileReason(file) + ")"
+		if row.hunk >= 0 {
+			added, removed = file.hunks[row.hunk].changes()
+			lines = hunkLines(file.hunks[row.hunk])
+		} else {
+			for _, h := range file.hunks {
+				a, r := h.changes()
+				added, removed = added+a, removed+r
+			}
+		}
+		plus, minus := strconv.Itoa(added), strconv.Itoa(removed)
+		if file.binary {
+			plus, minus = "-", "-"
+		}
+		cells[i] = []cell{{file.path, ""}, {lines, "Cyan"}, {plus, "Green"}, {minus, "Red"}}
+	}
+	return cells
 }
 
 func canSplitAny(files []filePatch, rows []hunkRow) bool {
-	// return true if any hunk row has len(splitHunk(...)) > 1.
+	for _, row := range rows {
+		if row.hunk >= 0 && len(splitHunk(files[row.file].hunks[row.hunk])) > 1 {
+			return true
+		}
+	}
 	return false
 }
 
 func splitAllHunks(files []filePatch) []filePatch {
-	// return copy of files with splittable hunks expanded via splitHunk.
-	return nil
+	out := make([]filePatch, len(files))
+	for i, file := range files {
+		out[i] = file
+		if !file.canPickHunks() {
+			continue
+		}
+		var pieces []diffHunk
+		for _, h := range file.hunks {
+			pieces = append(pieces, splitHunk(h)...)
+		}
+		out[i].hunks = pieces
+	}
+	return out
 }
 
 // --- Part 3: selection & applying ---
