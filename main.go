@@ -40,6 +40,7 @@ var commands = []command{
 	{"undo", "take back changes safely", runUndo},
 	{"init", "create a new repository in a folder", runInit},
 	{"clone", "clone a repository from a URL", runClone},
+	{"remote", "manage remotes", runRemote},
 }
 
 func usage(w io.Writer) {
