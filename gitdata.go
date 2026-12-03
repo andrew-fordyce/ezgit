@@ -1,9 +1,12 @@
 package main
 
 import (
+	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+	"os"
 )
 
 // fileDelta is the normalized representation of one file changed by a Git
@@ -591,4 +594,136 @@ func stepHint(ezgitCommand string, args []string) string {
 		return displayCommand(args)
 	}
 	return ""
+}
+
+// ---------- rebase todo list ----------
+
+// rebaseTodoItem is one line of an interactive rebase todo list, e.g. "pick abc1234 Fix typo".
+// Cherry-picks and reverts of several commits keep a list in the same format (.git/sequencer/todo).
+//   - Commit actions (pick, reword, edit, squash, fixup, drop, revert) use hash and subject.
+//   - fixup may carry an option: "-C" or "-c" to keep that commit's message.
+//   - Other actions (exec, break, label, reset, merge, update-ref) keep their text in arg.
+type rebaseTodoItem struct {
+	action, option string
+	hash, subject  string
+	arg            string
+}
+
+// rebaseActionNames expands Git's one-letter todo abbreviations.
+var rebaseActionNames = map[string]string{
+	"p": "pick", "r": "reword", "e": "edit", "s": "squash", "f": "fixup", "d": "drop",
+	"x": "exec", "b": "break", "l": "label", "t": "reset", "m": "merge", "u": "update-ref",
+}
+
+// rebaseActionTakesCommit reports whether an action is followed by a commit hash.
+func rebaseActionTakesCommit(action string) bool {
+	switch action {
+	case "pick", "reword", "edit", "squash", "fixup", "drop", "revert":
+		return true
+	}
+	return false
+}
+
+// parseRebaseTodo reads a todo list, skipping blank lines and # comments.
+func parseRebaseTodo(raw string) []rebaseTodoItem {
+	var items []rebaseTodoItem
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		action, rest, _ := strings.Cut(line, " ")
+		action = strings.ToLower(action)
+		if full, ok := rebaseActionNames[action]; ok {
+			action = full
+		}
+		rest = strings.TrimSpace(rest)
+		item := rebaseTodoItem{action: action}
+		if !rebaseActionTakesCommit(action) {
+			item.arg = rest
+			items = append(items, item)
+			continue
+		}
+		if action == "fixup" && (strings.HasPrefix(rest, "-C ") || strings.HasPrefix(rest, "-c ")) {
+			item.option, rest = rest[:2], strings.TrimSpace(rest[3:])
+		}
+		item.hash, item.subject, _ = strings.Cut(rest, " ")
+		// Git writes "pick <hash> # <subject>" in the lists it saves; the "# " is only decoration.
+		item.subject = strings.TrimPrefix(strings.TrimSpace(item.subject), "# ")
+		items = append(items, item)
+	}
+	return items
+}
+
+// formatRebaseTodo writes items back in the format Git reads.
+func formatRebaseTodo(items []rebaseTodoItem) string {
+	var b strings.Builder
+	for _, item := range items {
+		parts := []string{item.action}
+		if rebaseActionTakesCommit(item.action) {
+			parts = append(parts, item.option, item.hash, item.subject)
+		} else {
+			parts = append(parts, item.arg)
+		}
+		var kept []string
+		for _, p := range parts {
+			if p != "" {
+				kept = append(kept, p)
+			}
+		}
+		b.WriteString(strings.Join(kept, " ") + "\n")
+	}
+	return b.String()
+}
+
+// readyToContinue checks that every conflict has been resolved and staged before an operation is
+// allowed to carry on. If not, it lists the files still needing work and returns false.
+func readyToContinue(root string, op gitOperation) bool {
+	unresolved, ok := unmergedPaths(root)
+	if !ok {
+		errBlock("Error: could not list the files with conflicts. Aborting.")
+		return false
+	}
+	if len(unresolved) > 0 {
+		fmt.Println()
+		say("Yellow", "These file(s) still have unresolved conflicts:")
+		for _, f := range unresolved {
+			fmt.Println(" - " + filepath.FromSlash(f))
+		}
+		fmt.Println()
+		fmt.Println("Fix the conflict markers, stage each file (for example with ezgit add), then run this again.")
+		fmt.Println()
+		return false
+	}
+
+	// staging a file marks it resolved even if markers were left behind, so double-check
+	staged, _ := git(root, "diff", "--cached", "--name-only", "-z")
+	if leftovers := filesWithConflictMarkers(root, logSplitZ(staged)); len(leftovers) > 0 {
+		fmt.Println()
+		say("Yellow", "These staged file(s) still contain conflict markers (<<<<<<<, |||||||, =======, >>>>>>>):")
+		for _, f := range leftovers {
+			fmt.Println(" - " + filepath.FromSlash(f))
+		}
+		fmt.Println()
+		fmt.Println("Remove the markers and stage the files again, then run this again.")
+		fmt.Printf("If those lines really are meant to be there, finish the %s yourself with:\n", op)
+		say("Magenta", displayCommand(op.steps().continueArgs))
+		fmt.Println()
+		return false
+	}
+	return true
+}
+
+// filesWithConflictMarkers returns the paths (relative to root) whose contents still contain
+// conflict markers such as "<<<<<<<". Files that can't be read are skipped.
+func filesWithConflictMarkers(root string, paths []string) []string {
+	var found []string
+	for _, rel := range paths {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		say("DarkGray", "Scanning for conflict markers: "+full)
+		if data, err := os.ReadFile(full); err == nil && conflictMarker.Match(data) {
+			found = append(found, rel)
+		}
+	}
+	return found
 }

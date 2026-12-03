@@ -35,12 +35,12 @@ const rebasePlanDir = "ezgit-rebase"
 
 // rebaseRequest describes one `git rebase`.
 type rebaseRequest struct {
-	upstream    string
-	onto        string
-	root        bool
-	interactive bool
-	autosquash  bool
-	autostash   bool
+	upstream    string // replay the commits after this one (e.g. "main" or "abc123~1")
+	onto        string // put them on top of this instead of upstream (--onto)
+	root        bool   // replay every commit, right back to the first one (--root); upstream is ignored
+	interactive bool   // let a todo list choose what happens to each commit (--interactive)
+	autosquash  bool   // move "fixup!" commits next to the commit they fix (--autosquash)
+	autostash   bool   // put uncommitted changes aside first and bring them back after (--autostash)
 }
 
 // args builds the git command for the request, e.g. ["rebase", "--autostash", "main"].
@@ -74,6 +74,7 @@ func (r rebaseRequest) args() []string {
 // it's safe. blockReason is "" when it is; otherwise it says why not: a rebase flattens merge
 // commits, so a merge anywhere in that stretch would be lost. ok is false when git failed.
 func rewriteCheck(root, oldest string) (base rebaseRequest, blockReason string, ok bool) {
+	// rev-list --parents prints the commit then its parents: 0 parents = the first commit
 	parentLine, good := git(root, "rev-list", "--parents", "-n", "1", oldest)
 	if !good || strings.TrimSpace(parentLine) == "" {
 		return base, "", false
@@ -164,6 +165,38 @@ func trackedChanges(root string) (n int, ok bool) {
 		}
 	}
 	return n, true
+}
+
+// pickOtherBranch lists every local and remote branch except the current one under title, and
+// lets you choose one. none is printed when there are no other branches.
+func pickOtherBranch(root, title, none string) (ref string, code int, ok bool) {
+	choices, listed := branchChoices(root)
+	if !listed {
+		errBlock("Error: failed to list branches. Aborting.")
+		return "", 1, false
+	}
+	// Filter out the current branch; branchChoices returns []branchChoice, a distinct slice type
+	// from []branchItem, so compact it in place instead of passing it to slices.DeleteFunc.
+	filtered := choices[:0]
+	for _, b := range choices {
+		if !b.current {
+			filtered = append(filtered, b)
+		}
+	}
+	choices = filtered
+	if len(choices) == 0 {
+		fmt.Println()
+		fmt.Println(none)
+		fmt.Println()
+		return "", 0, false
+	}
+	chosen, selected := selectBranch(choices, title, choices[0].name, false, false, true)
+	if !selected {
+		fmt.Println("Quit.")
+		return "", 0, false
+	}
+	fmt.Println()
+	return chosen.ref, 0, true
 }
 
 // ---------- replaying onto another branch ----------
@@ -783,7 +816,7 @@ func runRebase(args []string) int {
 	count := fs.Int("n", 0, "with -i, tidy this many of your latest commits (default: this branch's own commits, or the last 10)")
 	cont := fs.Bool("continue", false, "carry on once every conflict is resolved and staged")
 	skip := fs.Bool("skip", false, "leave out the commit the rebase stopped on and carry on with the rest")
-	abort := fs.Bool("abort", false, "cancel the rebase and put the branch back as it was before it started")
+	abort := fs.Bool("abort", false, "cancel the rebase and put the branch back as it was before it")
 	pos, code, ok := logParseArgs(fs, args, 1)
 	if !ok {
 		return code
@@ -824,19 +857,4 @@ func runRebase(args []string) int {
 		return tidyBranch(*o, root, name, *count)
 	}
 	return rebaseOntoBranch(*o, root, name)
-
-	// validate conflicting flags (-n with non-interactive or base, multiple step flags).
-	_ = o
-	_ = interactive
-	_ = count
-	_ = cont
-	_ = skip
-	_ = abort
-	_ = name
-	_ = preflight
-	_ = fmt.Sprint
-	_ = os.DevNull
-	_ = filepath.Join
-	_ = strconv.Itoa
-	return 0
 }
