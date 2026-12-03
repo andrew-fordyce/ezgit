@@ -122,8 +122,8 @@ func addRemote(root, name, url string, remotes []remoteInfo) int {
 	return 0
 }
 
-// runRemoteCommand is `ezgit remote [add [name] [url]]`. Returns the exit code.
-func runRemoteCommand(args []string) int {
+// runRemote is `ezgit remote [add [name] [url]]`. Returns the exit code.
+func runRemote(args []string) int {
 	fs, o := flagsFor("remote", "[add [name] [url]]")
 	pos, code, ok := logParseArgs(fs, args, 3)
 	if !ok {
