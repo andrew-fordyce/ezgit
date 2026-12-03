@@ -4,12 +4,16 @@
 //	ezgit remote                          list the remotes and their URLs
 //	ezgit remote add                      add a remote, asking for its name and URL
 //	ezgit remote add origin https://...   add the remote 'origin' with that URL
+//	ezgit remote prune [name]             delete your copies of branches that were deleted on the server
+//	ezgit remote show [name]              what the server has: its branches, which are new or stale
+//	ezgit remote set-head [name] [branch] fix which branch the remote counts as its default
 //
 // A remote is just a saved name for a URL, so you can type `origin` instead of the whole address.
 package main
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -62,6 +66,73 @@ func checkRemoteName(root, name string, existing []remoteInfo) string {
 		return fmt.Sprintf("'%s' isn't a usable remote name: use letters, numbers, '-' or '_', e.g. origin or upstream", name)
 	}
 	return ""
+}
+
+// remoteActionArgs is how many arguments each action takes after its name.
+var remoteActionArgs = map[string]int{"add": 2, "remove": 1, "rename": 2, "set-url": 2, "prune": 1, "show": 1, "set-head": 2}
+
+// findRemote looks up a remote by name
+func findRemote(remotes []remoteInfo, name string) (remoteInfo, bool) {
+	for _, r := range remotes {
+		if r.name == name {
+			return r, true
+		}
+	}
+	return remoteInfo{}, false
+}
+
+// chooseRemote returns the remote named, or lists them and asks when no name was given.
+// ok is false when there is nothing to do (code 0) or something went wrong (code 1).
+func chooseRemote(remotes []remoteInfo, name, doing string) (r remoteInfo, code int, ok bool) {
+	if len(remotes) == 0 {
+		fmt.Println("This repository has no remotes yet, so there is nothing to " + doing + ".")
+		return remoteInfo{}, 0, false
+	}
+	if name != "" {
+		if found, exists := findRemote(remotes, name); exists {
+			return found, 0, true
+		}
+		names := make([]string, len(remotes))
+		for i, x := range remotes {
+			names[i] = x.name
+		}
+		errBlock(fmt.Sprintf("Error: there is no remote called '%s'. Configured remotes: %s.", name, strings.Join(names, ", ")))
+		return remoteInfo{}, 1, false
+	}
+	rows := make([][]cell, len(remotes))
+	for i, x := range remotes {
+		rows[i] = []cell{{x.name, "Cyan"}, {x.fetchURL, ""}}
+	}
+	table("Remotes:", []string{"Name", "URL"}, rows, true)
+	answer, got := prompt(fmt.Sprintf("Input the ID of the remote to %s, or 'q' to quit, and press enter", doing))
+	fmt.Println()
+	answer = strings.TrimSpace(answer)
+	if !got || answer == "" || strings.EqualFold(answer, "q") {
+		fmt.Println("Quit.")
+		return remoteInfo{}, 0, false
+	}
+	id, err := strconv.Atoi(answer)
+	if err != nil || id < 1 || id > len(remotes) {
+		errBlock(fmt.Sprintf("Error: Invalid remote ID '%s'. Aborting.", answer))
+		return remoteInfo{}, 1, false
+	}
+	return remotes[id-1], 0, true
+}
+
+// branchesTracking lists the local branches whose upstream is on the given remote.
+func branchesTracking(root, remote string) []string {
+	out, ok := git(root, "for-each-ref", "--format=%(refname:short)%00%(upstream:remotename)", "refs/heads")
+	if !ok {
+		return nil
+	}
+	var names []string
+	for _, line := range nonEmptyLines(out) {
+		name, up, _ := strings.Cut(line, "\x00")
+		if strings.TrimSpace(up) == remote {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // addRemote asks for anything missing, adds the remote, and offers to fetch from it.
@@ -122,19 +193,335 @@ func addRemote(root, name, url string, remotes []remoteInfo) int {
 	return 0
 }
 
+// removeRemote forgets a remote after explaining what that does and doesn't touch.
+func removeRemote(root, name string, remotes []remoteInfo) int {
+	r, code, ok := chooseRemote(remotes, name, "remove")
+	if !ok {
+		return code
+	}
+	tracking := branchesTracking(root, r.name)
+
+	fmt.Println()
+	say("Yellow", fmt.Sprintf("This removes the remote '%s' (%s) from this repository.", r.name, r.fetchURL))
+	fmt.Println("Only your computer changes: nothing on the server is deleted.")
+	fmt.Printf("Your copies of its branches (such as %s/main) are deleted too; they come back if you add the remote again and fetch.\n", r.name)
+	if len(tracking) > 0 {
+		fmt.Printf("These local branches track it and will stop having an upstream: %s\n", strings.Join(tracking, ", "))
+	}
+	fmt.Println()
+	if !confirmYes(fmt.Sprintf("Remove the remote '%s'?", r.name)) {
+		fmt.Println("Quit. Nothing was changed.")
+		return 0
+	}
+
+	args := []string{"remote", "remove", "--", r.name}
+	say("DarkGray", "Removing the remote: "+displayCommand(args))
+	if !runGit(root, args...) {
+		errBlock(fmt.Sprintf("Error: Git could not remove the remote '%s'. Aborting.", r.name))
+		return 1
+	}
+	say("Green", fmt.Sprintf("Removed the remote '%s'.", r.name))
+	fmt.Println("To add it back, run:")
+	say("Magenta", fmt.Sprintf("ezgit remote add %s %s", r.name, r.fetchURL))
+	return 0
+}
+
+// renameRemote changes a remote's name. Git moves its remote-tracking branches and updates the
+// branches that track it, so nothing is lost.
+func renameRemote(root, oldName, newName string, remotes []remoteInfo) int {
+	r, code, ok := chooseRemote(remotes, oldName, "rename")
+	if !ok {
+		return code
+	}
+	if newName == "" {
+		answer, got := prompt(fmt.Sprintf("Input the new name for '%s', or 'q' (or blank) to quit, and press enter", r.name))
+		fmt.Println()
+		newName = strings.TrimSpace(answer)
+		if !got || newName == "" || strings.EqualFold(newName, "q") {
+			fmt.Println("Quit.")
+			return 0
+		}
+	}
+	if problem := checkRemoteName(root, newName, remotes); problem != "" {
+		errBlock("Error: " + problem + ". Aborting.")
+		return 1
+	}
+
+	args := []string{"remote", "rename", "--", r.name, newName}
+	say("DarkGray", "Renaming the remote: "+displayCommand(args))
+	if !runGit(root, args...) {
+		errBlock(fmt.Sprintf("Error: Git could not rename '%s'. Aborting.", r.name))
+		return 1
+	}
+	say("Green", fmt.Sprintf("Renamed '%s' to '%s'. Its URL and branches are unchanged.", r.name, newName))
+	fmt.Printf("Anything that typed '%s' (scripts, CI settings, your muscle memory) needs updating.\n", r.name)
+	return 0
+}
+
+// setRemoteURL points a remote at a new address. With pushOnly it changes only where pushes go.
+func setRemoteURL(root, name, url string, pushOnly bool, remotes []remoteInfo) int {
+	r, code, ok := chooseRemote(remotes, name, "change the URL of")
+	if !ok {
+		return code
+	}
+	current, which := r.fetchURL, "URL"
+	if pushOnly {
+		which = "push URL"
+		if r.pushURL != "" {
+			current = r.pushURL
+		}
+	}
+	fmt.Printf("The current %s of '%s' is %s\n", which, r.name, current)
+	if url == "" {
+		answer, got := prompt(fmt.Sprintf("Input the new %s, or 'q' (or blank) to quit, and press enter", which))
+		fmt.Println()
+		url = strings.TrimSpace(answer)
+		if !got || url == "" || strings.EqualFold(url, "q") {
+			fmt.Println("Quit.")
+			return 0
+		}
+	}
+	if url == current {
+		fmt.Println("That is already its " + which + ", so there is nothing to do.")
+		return 0
+	}
+
+	args := []string{"remote", "set-url"}
+	if pushOnly {
+		args = append(args, "--push")
+	}
+	args = append(args, "--", r.name, url)
+	say("DarkGray", "Changing the "+which+": "+displayCommand(args))
+	if !runGit(root, args...) {
+		errBlock(fmt.Sprintf("Error: Git could not change the %s of '%s'. Aborting.", which, r.name))
+		return 1
+	}
+	say("Green", fmt.Sprintf("'%s' now uses %s", r.name, url))
+
+	// a fetch proves a new fetch URL works; a push URL can only be tested by pushing
+	if !pushOnly && confirmYes(fmt.Sprintf("Fetch from '%s' now, to check the new URL works?", r.name)) {
+		if !runFetch(root, "Fetching", fetchRequest{remote: r.name}) {
+			errBlock(fmt.Sprintf("Error: the fetch failed. Check the URL and that you have access. To change it again, run: ezgit remote set-url %s <URL>", r.name))
+			return 1
+		}
+		say("Green", fmt.Sprintf("Fetched from '%s'.", r.name))
+	}
+	return 0
+}
+
+// parseWouldPrune reads `git remote prune --dry-run` output: one " * [would prune] origin/x"
+// line per remote-tracking branch that no longer exists on the server.
+func parseWouldPrune(raw string) []string {
+	var out []string
+	for _, line := range strings.Split(raw, "\n") {
+		if _, rest, ok := strings.Cut(line, "[would prune]"); ok {
+			if ref := strings.TrimSpace(rest); ref != "" {
+				out = append(out, ref)
+			}
+		}
+	}
+	return out
+}
+
+// localsTrackingAny lists local branches whose upstream is one of the given remote-tracking refs.
+func localsTrackingAny(root string, refs []string) []string {
+	want := map[string]bool{}
+	for _, r := range refs {
+		want[r] = true
+	}
+	out, ok := git(root, "for-each-ref", "--format=%(refname:short)%00%(upstream:short)", "refs/heads")
+	if !ok {
+		return nil
+	}
+	var names []string
+	for _, line := range nonEmptyLines(out) {
+		name, up, _ := strings.Cut(line, "\x00")
+		if want[strings.TrimSpace(up)] {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// remoteDefaultBranch is the branch refs/remotes/<name>/HEAD points at ("" when it isn't set).
+func remoteDefaultBranch(root, name string) string {
+	out, code := gitCode(root, "symbolic-ref", "--short", "-q", "refs/remotes/"+name+"/HEAD")
+	if code != 0 {
+		return ""
+	}
+	return strings.TrimPrefix(strings.TrimSpace(out), name+"/")
+}
+
+// pruneRemote deletes remote-tracking branches whose originals were deleted on the server.
+// A dry run comes first, so the person sees exactly what would go.
+func pruneRemote(root, name string, remotes []remoteInfo) int {
+	r, code, ok := chooseRemote(remotes, name, "prune")
+	if !ok {
+		return code
+	}
+	dry := []string{"remote", "prune", "--dry-run", "--", r.name}
+	say("DarkGray", "Checking what the server no longer has (this contacts it): "+displayCommand(dry))
+	out, ok := git(root, dry...)
+	if !ok {
+		errBlock(fmt.Sprintf("Error: could not check '%s'. Check your connection and access to the remote. Aborting.", r.name))
+		return 1
+	}
+	stale := parseWouldPrune(out)
+	if len(stale) == 0 {
+		fmt.Println()
+		say("Green", fmt.Sprintf("Nothing to prune: every copy of a '%s' branch still exists on the server.", r.name))
+		fmt.Println()
+		return 0
+	}
+
+	rows := make([][]cell, len(stale))
+	for i, s := range stale {
+		rows[i] = []cell{{s, "Red"}}
+	}
+	fmt.Println()
+	table(fmt.Sprintf("Branches deleted on '%s' (%d), whose copies on your computer will go:", r.name, len(stale)), []string{"Remote-tracking branch"}, rows, false)
+	if locals := localsTrackingAny(root, stale); len(locals) > 0 {
+		fmt.Printf("These local branches track them. They stay, but will show as 'gone': %s\n", strings.Join(locals, ", "))
+	}
+	fmt.Println("Only your computer's copies of the remote's branches are deleted. Your own branches and the server are untouched.")
+	fmt.Println()
+	if !confirmYes(fmt.Sprintf("Delete these %d remote-tracking branch(es)?", len(stale))) {
+		fmt.Println("Quit. Nothing was changed.")
+		return 0
+	}
+
+	args := []string{"remote", "prune", "--", r.name}
+	say("DarkGray", "Pruning: "+displayCommand(args))
+	if !runGit(root, args...) {
+		errBlock(fmt.Sprintf("Error: Git could not prune '%s'. Aborting.", r.name))
+		return 1
+	}
+	say("Green", fmt.Sprintf("Pruned %d branch(es).", len(stale)))
+	return 0
+}
+
+// showRemote turns `git remote show` into a table of the server's branches.
+func showRemote(root, name string, remotes []remoteInfo) int {
+	r, code, ok := chooseRemote(remotes, name, "show")
+	if !ok {
+		return code
+	}
+	args := []string{"remote", "show", "--", r.name}
+	say("DarkGray", "Asking the server (this contacts it): "+displayCommand(args))
+	out, ok := git(root, args...)
+	if !ok {
+		errBlock(fmt.Sprintf("Error: could not read '%s'. Check your connection and access to the remote. Aborting.", r.name))
+		return 1
+	}
+
+	// the "Remote branches:" block lists "    name   tracked | new (...) | stale (...)"
+	var rows [][]cell
+	head, inBranches, stale := "", false, 0
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimRight(line, "\r")
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(trimmed, "HEAD branch:"):
+			head = strings.TrimSpace(strings.TrimPrefix(trimmed, "HEAD branch:"))
+		case strings.HasPrefix(trimmed, "Remote branch"):
+			inBranches = true
+		case inBranches && strings.HasPrefix(line, "    "):
+			fields := strings.Fields(trimmed)
+			if len(fields) < 2 {
+				continue
+			}
+			status, color := strings.Join(fields[1:], " "), ""
+			switch {
+			case strings.HasPrefix(status, "stale"):
+				color = "Yellow"
+				stale++
+			case strings.HasPrefix(status, "new"):
+				color = "Cyan"
+			}
+			rows = append(rows, []cell{{fields[0], ""}, {status, color}})
+		default:
+			inBranches = false
+		}
+	}
+	if len(rows) == 0 {
+		// output in an unexpected shape (another language, or no branches): show it as Git wrote it
+		fmt.Println(out)
+		return 0
+	}
+	fmt.Println()
+	fmt.Printf("Default branch on '%s': %s\n", r.name, head)
+	table(fmt.Sprintf("Branches on '%s':", r.name), []string{"Branch", "Status"}, rows, false)
+	if stale > 0 {
+		fmt.Printf("%d stale branch(es) were deleted on the server. To remove your copies, run:\n", stale)
+		say("Magenta", "ezgit remote prune "+r.name)
+	}
+	return 0
+}
+
+// setRemoteHead fixes which branch the remote counts as its default (refs/remotes/<name>/HEAD).
+// With no branch it asks the server, which is right after a rename such as master to main.
+func setRemoteHead(root, name, branch string, remotes []remoteInfo) int {
+	r, code, ok := chooseRemote(remotes, name, "set the default branch of")
+	if !ok {
+		return code
+	}
+	before := remoteDefaultBranch(root, r.name)
+	if before == "" {
+		fmt.Printf("'%s' has no default branch recorded on your computer.\n", r.name)
+	} else {
+		fmt.Printf("Your computer thinks the default branch of '%s' is '%s'.\n", r.name, before)
+	}
+
+	args := []string{"remote", "set-head", r.name}
+	if branch == "" {
+		args = append(args, "--auto")
+		say("DarkGray", "Asking the server for its default branch (this contacts it): "+displayCommand(args))
+	} else {
+		if !refExists(root, "refs/remotes/"+r.name+"/"+branch) {
+			errBlock(fmt.Sprintf("Error: there is no branch '%s/%s' here. Run 'ezgit fetch %s' first, or check the name. Aborting.", r.name, branch, r.name))
+			return 1
+		}
+		args = append(args, branch)
+		say("DarkGray", "Setting the default branch: "+displayCommand(args))
+	}
+	if !runGit(root, args...) {
+		errBlock(fmt.Sprintf("Error: Git could not set the default branch of '%s'. Aborting.", r.name))
+		return 1
+	}
+	after := remoteDefaultBranch(root, r.name)
+	switch {
+	case after == before:
+		say("Green", fmt.Sprintf("Already correct: the default branch of '%s' is '%s'.", r.name, after))
+	default:
+		say("Green", fmt.Sprintf("The default branch of '%s' is now '%s'.", r.name, after))
+	}
+	return 0
+}
+
 // runRemote is `ezgit remote [add [name] [url]]`. Returns the exit code.
 func runRemote(args []string) int {
-	fs, o := flagsFor("remote", "[add [name] [url]]")
+	fs, o := flagsFor("remote", "[add|remove|rename|set-url|prune|show|set-head] [name] [value]")
+	push := fs.Bool("push", false, "set-url: change only where pushes go, not where fetches come from")
 	pos, code, ok := logParseArgs(fs, args, 3)
 	if !ok {
 		return code
 	}
-	adding := len(pos) > 0 && pos[0] == "add"
-	if len(pos) > 0 && !adding {
-		return usageError(fmt.Sprintf("unknown remote action '%s'; use 'ezgit remote' to list, or 'ezgit remote add'", pos[0]))
+	action := ""
+	if len(pos) > 0 {
+		action = pos[0]
+		if action == "rm" {
+			action = "remove"
+		}
+		limit, known := remoteActionArgs[action]
+		if !known {
+			return usageError(fmt.Sprintf("unknown remote action '%s'; use add, remove, rename or set-url, or no action to list", pos[0]))
+		}
+		if len(pos)-1 > limit {
+			return usageError(fmt.Sprintf("'ezgit remote %s' takes at most %d argument(s)", action, limit))
+		}
 	}
-	if !adding && len(pos) > 1 {
-		return usageError("only 'ezgit remote add' takes a name and URL")
+	if *push && action != "set-url" {
+		return usageError("--push only applies to 'ezgit remote set-url'")
 	}
 
 	root := preflight()
@@ -147,15 +534,27 @@ func runRemote(args []string) int {
 		return 1
 	}
 
-	if adding {
-		name, url := "", ""
-		if len(pos) > 1 {
-			name = strings.TrimSpace(pos[1])
+	arg := func(i int) string {
+		if len(pos) > i {
+			return strings.TrimSpace(pos[i])
 		}
-		if len(pos) > 2 {
-			url = strings.TrimSpace(pos[2])
-		}
-		return addRemote(root, name, url, remotes)
+		return ""
+	}
+	switch action {
+	case "add":
+		return addRemote(root, arg(1), arg(2), remotes)
+	case "remove":
+		return removeRemote(root, arg(1), remotes)
+	case "rename":
+		return renameRemote(root, arg(1), arg(2), remotes)
+	case "set-url":
+		return setRemoteURL(root, arg(1), arg(2), *push, remotes)
+	case "prune":
+		return pruneRemote(root, arg(1), remotes)
+	case "show":
+		return showRemote(root, arg(1), remotes)
+	case "set-head":
+		return setRemoteHead(root, arg(1), arg(2), remotes)
 	}
 
 	if len(remotes) == 0 {

@@ -124,7 +124,8 @@ commands too.
  -  `undo`: split into clearer `restore`, `reset`, and `revert` commands,
     keeping `undo` as the guided entry point that picks files and commits
  -  `remote`: add `remove`, `rename`, and `set-url` (currently list and add only)
- -  `tag`: add deleting tags and pushing a single tag (currently list and create only)
+ -  `tag`: add deleting, (renaming?) tags and pushing a single tag (currently list 
+    and create only)
  -  `config`: see and change common settings (name, email, `pull.rebase`,
     editor, line endings), with `--local` for this repository only
 
