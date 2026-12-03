@@ -108,41 +108,15 @@ func normalizedBranchName(raw string) string {
 	return branchWhitespace.ReplaceAllString(strings.TrimSpace(raw), "-")
 }
 
-func runBranch(args []string) int {
-	// The optional name is accepted positionally; all other choices remain interactive.
-	fs, o := flagsFor("branch", "[name]")
-	fetch := fs.Bool("fetch", false, "run `git fetch --all` before listing possible base branches")
-	var maxBranches int
-	fs.IntVar(&maxBranches, "n", 20, "most recent base branches to show")
-	fs.IntVar(&maxBranches, "max-branches", 20, "most recent base branches to show")
-	deleteFlag := fs.Bool("d", false, "delete a local branch (picked from a list if no name is given)")
-	forceDelete := fs.Bool("D", false, "delete a local branch even if it has commits nothing else has, after a simple y/q")
-	pos, code, ok := parseFlagsPos(fs, args, 1)
-	if !ok {
-		return code
-	}
-	if maxBranches < 1 {
-		return usageError("--max-branches must be at least 1")
-	}
-	if *deleteFlag || *forceDelete {
-		if *fetch {
-			return usageError("-d deletes a local branch, so --fetch isn't needed")
-		}
-		name := ""
-		if len(pos) > 0 {
-			name = pos[0]
-		}
-		return deleteBranch(o, preflight(), name, *forceDelete)
-	}
-
-	root := preflight()
+func createBranch(o *options, root, name, baseRef string, fetch bool, maxBranches int) int {
+	// Implementation for creating a new branch
 	remote, remoteOK := defaultRemote(root)
 	if !remoteOK {
 		errBlock("Error: could not determine the default remote. Aborting.")
 		return 1
 	}
 	showTip(*o, "Branches are independent lines of work, letting you experiment or build something without touching main.\nThis command lists existing branches so you can pick a base, prompts for a new branch name, then creates and switches you onto it.")
-	if *fetch {
+	if fetch {
 		if !runFetch(root, "Fetching updates", fetchRequest{all: true, quiet: true}) {
 			errBlock("Error: Failed to fetch remote updates. Aborting.")
 			return 1
@@ -257,17 +231,22 @@ func runBranch(args []string) int {
 			}
 		}
 	}
-	base, selected := selectBranch(choices, "Branches available as a base:", defaultDescription, detached, true, true)
-	if !selected {
-		fmt.Println("Quit.")
-		return 0
-	}
-	name := ""
-	if len(pos) > 0 {
-		name = pos[0]
+	var base branchItem
+	if baseRef != "" {
+		// the menu already chose the base eg n 2
+		base = branchItem{ref: baseRef, name: baseRef, kind: "Local"}
 	} else {
-		fmt.Println("Suggestions: ticket-name, feature/new-feature, fix/broken-thing, note that any spaces will be replaced with hyphens")
-		name, _ = prompt("Input the new branch name and press enter, leave blank and press enter to quit")
+		var selected bool
+		base, selected = selectBranch(choices, "Branches available as a base:", defaultDescription, detached, true, true)
+		if !selected {
+			fmt.Println("Quit.")
+			return 0
+		}
+	}
+
+	if name == "" {
+		fmt.Println("Suggestions: ticket-name, feature/new-feature, fix/broken-thing, any spaces will be replaced with hyphens")
+		name, _ = prompt("Input a name for the new branch, or leave blank to quit, and press enter")
 	}
 	name = normalizedBranchName(name)
 	if name == "" {
@@ -292,6 +271,46 @@ func runBranch(args []string) int {
 	say("Magenta", "git push -u "+remote+" HEAD")
 	fmt.Println("This will upload your branch to GitHub and link it to a remote branch of the same name.")
 	return 0
+}
+
+func runBranch(args []string) int {
+	// The optional name is accepted positionally; all other choices remain interactive.
+	fs, o := flagsFor("branch", "[name]")
+	fetch := fs.Bool("fetch", false, "run `git fetch --all` before listing possible base branches")
+	var maxBranches int
+	fs.IntVar(&maxBranches, "n", 20, "most recent base branches to show")
+	fs.IntVar(&maxBranches, "max-branches", 20, "most recent base branches to show")
+	deleteFlag := fs.Bool("d", false, "delete a local branch (picked from a list if no name is given)")
+	forceDelete := fs.Bool("D", false, "delete a local branch even if it has commits nothing else has, after a simple y/q")
+	pos, code, ok := parseFlagsPos(fs, args, 1)
+	if !ok {
+		return code
+	}
+	if maxBranches < 1 {
+		return usageError("--max-branches must be at least 1")
+	}
+	if *deleteFlag || *forceDelete {
+		if *fetch {
+			return usageError("-d deletes a local branch, so --fetch isn't needed")
+		}
+		name := ""
+		if len(pos) > 0 {
+			name = pos[0]
+		}
+		return deleteBranch(o, preflight(), name, *forceDelete)
+	}
+
+	root := preflight()
+	name := ""
+	if len(pos) > 0 {
+		name = pos[0]
+	}
+	// a name or --fetch means the person knows what they want, skip the menu
+	if name != "" || *fetch {
+		return createBranch(o, root, name, "", *fetch, maxBranches)
+	}
+
+	return branchMenu(o, root, maxBranches)
 }
 
 func worktreeBranches(root string) (map[string]bool, bool) {
@@ -443,16 +462,9 @@ func deleteBranch(o *options, root, name string, force bool) int {
 	return 0
 }
 
-func runPrune(args []string) int {
-	// Prune is deliberately conservative: only branches Git reports as merged are offered.
-	fs, o := flagsFor("prune")
-	noFetch := fs.Bool("no-fetch", false, "skip `git fetch --all --prune`")
-	if code, ok := parseFlags(fs, args); !ok {
-		return code
-	}
-	root := preflight()
+func pruneBranches(o *options, root string, noFetch bool) int {
 	showTip(*o, "Pruning removes remote-tracking names that no longer exist on the server; deleting merged local branches removes labels, not commits still reachable from trunk.\nThis function protects your current, trunk, unmerged, and worktree branches.")
-	if !*noFetch && !runFetch(root, "Updating and pruning remote references", fetchRequest{all: true, prune: true}) {
+	if !noFetch && !runFetch(root, "Updating and pruning remote references", fetchRequest{all: true, prune: true}) {
 		errBlock("Error: failed to fetch and prune remote references. Aborting.")
 		fmt.Println("Run ezgit prune --no-fetch to inspect merged branches without fetching.")
 		return 1
@@ -554,6 +566,18 @@ func runPrune(args []string) int {
 	return 0
 }
 
+func runPrune(args []string) int {
+	// Prune is deliberately conservative: only branches Git reports as merged are offered.
+	fs, o := flagsFor("prune")
+	noFetch := fs.Bool("no-fetch", false, "skip `git fetch --all --prune`")
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
+	}
+	root := preflight()
+
+	return pruneBranches(o, root, *noFetch)
+}
+
 func localBranches(root string) ([]branchItem, bool) {
 	// Rename only considers local refs, unlike the base-branch picker.
 	refs, ok := listRefs(root, "refs/heads")
@@ -567,14 +591,8 @@ func localBranches(root string) ([]branchItem, bool) {
 	return branches, true
 }
 
-func runRename(args []string) int {
-	// Renaming changes the local ref name; it does not update a remote automatically.
-	fs, o := flagsFor("rename", "[new-name]")
-	pos, code, ok := parseFlagsPos(fs, args, 1)
-	if !ok {
-		return code
-	}
-	root := preflight()
+func renameBranch(o *options, root, oldName, newName string) int {
+
 	showTip(*o, "Renaming a branch changes its label, not the commits on it.\nThis function updates the local name only; published branches need a separate push if the new name should reach the remote.")
 	say("DarkGray", "Listing local branches: git for-each-ref refs/heads/")
 	branches, ok := localBranches(root)
@@ -598,15 +616,27 @@ func runRename(args []string) int {
 			break
 		}
 	}
-	old, selected := selectBranch(branches, "Local branches available to rename:", defaultDescription, detached, false, false)
-	if !selected {
-		fmt.Println("Quit.")
-		return 0
-	}
-	newName := ""
-	if len(pos) > 0 {
-		newName = pos[0]
+	var old branchItem
+	if oldName != "" {
+		found := false
+		for _, b := range branches {
+			if b.name == oldName {
+				old, found = b, true
+			}
+		}
+		if !found {
+			errBlock(fmt.Sprintf("Error: there is no local branch called '%s'. Aborting.", oldName))
+			return 1
+		}
 	} else {
+		var selected bool
+		old, selected = selectBranch(branches, "Local branches available to rename:", defaultDescription, detached, false, false)
+		if !selected {
+			fmt.Println("Quit.")
+			return 0
+		}
+	}
+	if newName == "" {
 		newName, _ = prompt(fmt.Sprintf("Input the new branch name for '%s', or leave blank to quit", old.name))
 	}
 	newName = normalizedBranchName(newName)
@@ -638,4 +668,113 @@ func runRename(args []string) int {
 	}
 	say("Green", fmt.Sprintf("Renamed branch '%s' to '%s'.", old.name, newName))
 	return 0
+}
+
+func runRename(args []string) int {
+	// Renaming changes the local ref name; it does not update a remote automatically.
+	fs, o := flagsFor("rename", "[new-name]")
+	pos, code, ok := parseFlagsPos(fs, args, 1)
+	if !ok {
+		return code
+	}
+	root := preflight()
+	newName := ""
+	if len(pos) > 0 {
+		newName = normalizedBranchName(pos[0])
+	}
+	return renameBranch(o, root, "", newName)
+}
+
+// branchMenu is what plain `ezgit branch` does: list the local branches, then take one letter
+// (optionally followed by a branch ID, e.g. "d 2") to create, delete, rename or prune.
+func branchMenu(o *options, root string, maxBranches int) int {
+	say("DarkGray", "Listing local branches: git for-each-ref refs/heads/")
+	branches, ok := localBranches(root)
+	if !ok {
+		errBlock("Error: failed to list local branches. Aborting.")
+		return 1
+	}
+	current := checkedOutBranch(root)
+	rows := make([][]cell, len(branches))
+	for i := range branches {
+		branches[i].current = branches[i].name == current
+		marker, color := "", ""
+		if branches[i].current {
+			marker, color = "(current)", "Cyan"
+		}
+		rows[i] = []cell{{branches[i].date.Format(logDateLayout), "Gray"}, {marker, "Cyan"}, {branches[i].name, color}}
+	}
+	if len(branches) == 0 {
+		fmt.Println("There are no local branches yet.")
+	} else {
+		table("Local branches:", []string{"Latest Commit", "Current", "Branch Name"}, rows, true)
+	}
+
+	fmt.Println()
+	say("DarkGray", "Switches: 'n' new branch (or 'n 2' to base it on branch 2), 'd' delete, 'r' rename, 'p' prune merged branches")
+	say("DarkGray", "Add a branch ID to skip the question, e.g. 'd 2'. To switch branches, run: ezgit switch")
+	line, got := prompt("Input a switch, [blank] = n (new branch), or 'q' to quit, and press enter")
+	fmt.Println()
+	fields := strings.Fields(strings.ToLower(line))
+	if !got || (len(fields) > 0 && fields[0] == "q") {
+		fmt.Println("Quit.")
+		return 0
+	}
+	if len(fields) == 0 {
+		fields = []string{"n"}
+	}
+	if len(fields) > 2 {
+		errBlock("Error: too many values. Use a letter, then optionally a branch ID, e.g. 'd 2'. Aborting.")
+		return 1
+	}
+	letter := fields[0]
+	if len(letter) != 1 || !strings.Contains("ndrp", letter) {
+		errBlock(fmt.Sprintf("Error: Invalid input '%s'. Aborting.", letter))
+		return 1
+	}
+	if letter == "p" {
+		if len(fields) > 1 {
+			errBlock("Error: 'p' works on every merged branch, so it doesn't take a branch ID. Aborting.")
+			return 1
+		}
+		return pruneBranches(o, root, false)
+	}
+
+	// which branch? an ID typed after the letter, otherwise ask for one when the letter needs it
+	pickedName, pickedRef := "", ""
+	needsID := letter == "d" || letter == "r"
+	if needsID || len(fields) > 1 {
+		if len(branches) == 0 {
+			errBlock("Error: there are no local branches to choose from. Aborting.")
+			return 1
+		}
+		answer := ""
+		if len(fields) > 1 {
+			answer = fields[1]
+		} else {
+			verb := map[string]string{"d": "delete", "r": "rename"}[letter]
+			a, got := prompt(fmt.Sprintf("Input the ID of the branch to %s, or 'q' (or blank) to quit, and press enter", verb))
+			fmt.Println()
+			answer = strings.TrimSpace(a)
+			if !got || answer == "" || strings.EqualFold(answer, "q") {
+				fmt.Println("Quit.")
+				return 0
+			}
+		}
+		id, err := strconv.Atoi(answer)
+		if err != nil || id < 1 || id > len(branches) {
+			errBlock(fmt.Sprintf("Error: Invalid branch ID '%s' (1-%d). Aborting.", answer, len(branches)))
+			return 1
+		}
+		pickedName, pickedRef = branches[id-1].name, branches[id-1].ref
+	}
+
+	switch letter {
+	case "d":
+		return deleteBranch(o, root, pickedName, false)
+	case "r":
+		return renameBranch(o, root, pickedName, "")
+	default: // "n"
+		return createBranch(o, root, "", pickedRef, false, maxBranches)
+	}
 }
