@@ -44,6 +44,7 @@ var commands = []command{
 	{"tag", "create or list tags", runTag},
 	{"rebase", "interactively rebase your branch onto another", runRebase},
 	{"cherry-pick", "copy commits from another branch", runCherryPick},
+	{"reflog", "look at where HEAD (or a branch) has been and recover or return to one of those places", runReflog},
 }
 
 func usage(w io.Writer) {
