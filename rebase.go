@@ -167,38 +167,6 @@ func trackedChanges(root string) (n int, ok bool) {
 	return n, true
 }
 
-// pickOtherBranch lists every local and remote branch except the current one under title, and
-// lets you choose one. none is printed when there are no other branches.
-func pickOtherBranch(root, title, none string) (ref string, code int, ok bool) {
-	choices, listed := branchChoices(root)
-	if !listed {
-		errBlock("Error: failed to list branches. Aborting.")
-		return "", 1, false
-	}
-	// Filter out the current branch; branchChoices returns []branchChoice, a distinct slice type
-	// from []branchItem, so compact it in place instead of passing it to slices.DeleteFunc.
-	filtered := choices[:0]
-	for _, b := range choices {
-		if !b.current {
-			filtered = append(filtered, b)
-		}
-	}
-	choices = filtered
-	if len(choices) == 0 {
-		fmt.Println()
-		fmt.Println(none)
-		fmt.Println()
-		return "", 0, false
-	}
-	chosen, selected := selectBranch(choices, title, choices[0].name, false, false, true)
-	if !selected {
-		fmt.Println("Quit.")
-		return "", 0, false
-	}
-	fmt.Println()
-	return chosen.ref, 0, true
-}
-
 // ---------- replaying onto another branch ----------
 
 // rebaseOntoBranch is `ezgit rebase [branch]`: it replays the current branch's own commits on top

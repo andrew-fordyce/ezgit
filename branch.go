@@ -1,68 +1,36 @@
-// branch.go - ezgit branch - Interactive branch creation with base-branch selection
-// and uncommitted-change awareness. Port of New-GitBranch.ps1.
-//
-// Lists local and remote branches to pick a base from, warns about any uncommitted
-// changes that will carry over to the new branch, suggests (but doesn't enforce) a
-// naming prefix, and reminds you how to set the upstream on first push.
+// branch.go - create, remove, and rename local branches.
 package main
 
 import (
 	"fmt"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
-	"time"
 )
-
-const branchDateLayout = "2006-01-02 15:04:05"
-
-type branchChoice struct {
-	ref, display, kind, name string
-	date                     time.Time
-	current                  bool
-}
-
-func parseBranchDate(s string) time.Time {
-	t, err := time.ParseInLocation(branchDateLayout, strings.TrimSpace(s), time.Local)
-	if err != nil {
-		return time.Date(1900, 1, 1, 0, 0, 0, 0, time.Local)
-	}
-	return t
-}
 
 // branchChoices mirrors `git branch -a`: symbolic remote HEAD entries are omitted and
 // origin/foo is displayed as foo, while retaining the actual ref used for creation.
-func branchChoices(root string) ([]branchChoice, bool) {
-	format := "%(refname:short)%00%(HEAD)%00%(committerdate:format:%Y-%m-%d %H:%M:%S)%00%(symref)"
-	out, ok := git(root, "for-each-ref", "--sort=-committerdate", "--format="+format,
-		"refs/heads", "refs/remotes")
+func branchChoices(root string) ([]branchItem, bool) {
+	refs, ok := listRefs(root, "refs/heads", "refs/remotes")
 	if !ok {
 		return nil, false
 	}
-	var result []branchChoice
+	var result []branchItem
 	seen := map[string]int{}
-	for _, line := range nonEmptyLines(out) {
-		p := strings.SplitN(line, "\x00", 4)
-		if len(p) < 4 || strings.TrimSpace(p[0]) == "" || strings.TrimSpace(p[3]) != "" {
+	for _, r := range refs {
+		if r.symref != "" { // origin/HEAD is an alias for another branch, not a branch of its own
 			continue
 		}
-		ref := strings.TrimSpace(p[0])
-		if strings.HasPrefix(ref, "(HEAD detached") {
-			continue
+		choice := r.toBranchItem()
+		if r.kind == refRemote && r.remote != "origin" {
+			// Only origin's prefix is dropped, so upstream/foo can't be mistaken for your own foo.
+			choice.name = r.name
 		}
-		display, kind := ref, "Local"
-		if strings.HasPrefix(ref, "origin/") {
-			display, kind = strings.TrimPrefix(ref, "origin/"), "Remote"
-		}
-		key := strings.ToLower(display)
-		choice := branchChoice{
-			ref: ref, display: display, kind: kind,
-			date: parseBranchDate(p[2]), current: strings.TrimSpace(p[1]) == "*",
-		}
+		key := strings.ToLower(choice.name)
+		// Prefer a local branch when its remote counterpart has the same display name.
 		if previous, exists := seen[key]; exists {
 			// A local ref is the useful choice when both local and origin/foo exist.
-			if result[previous].kind == "Remote" && kind == "Local" {
+			if result[previous].kind == "Remote" && choice.kind == "Local" {
 				result[previous] = choice
 			}
 			continue
@@ -70,16 +38,17 @@ func branchChoices(root string) ([]branchChoice, bool) {
 		seen[key] = len(result)
 		result = append(result, choice)
 	}
-	sort.SliceStable(result, func(i, j int) bool { return result[i].date.After(result[j].date) })
+	sortBranchItems(result)
 	return result, true
 }
 
-func selectBranch(choices []branchChoice, title, defaultDescription string, detached, detachedDefaultsToHead, showType bool) (branchChoice, bool) {
+func selectBranch(choices []branchItem, title, defaultDescription string, detached, detachedDefaultsToHead, showType bool) (branchItem, bool) {
 	if len(choices) == 0 {
-		return branchChoice{}, false
+		return branchItem{}, false
 	}
 	rows := make([][]cell, len(choices))
 	defaultID := 1
+	// In a normal checkout, Enter selects the current branch; detached HEAD uses the first row.
 	if !detached {
 		for i, b := range choices {
 			if b.current {
@@ -88,12 +57,7 @@ func selectBranch(choices []branchChoice, title, defaultDescription string, deta
 			}
 		}
 	}
-	latest := choices[0].date
-	for _, branch := range choices[1:] {
-		if branch.date.After(latest) {
-			latest = branch.date
-		}
-	}
+	latest := latestBranchDate(choices)
 	for i, b := range choices {
 		current := ""
 		if b.current {
@@ -107,10 +71,11 @@ func selectBranch(choices []branchChoice, title, defaultDescription string, deta
 		if b.date.Equal(latest) {
 			dateColor = "Cyan"
 		}
+		// The rename picker does not need the local/remote type column.
 		if showType {
-			rows[i] = []cell{{b.date.Format(branchDateLayout), dateColor}, {current, "Cyan"}, {b.display, color}, {b.kind, ""}}
+			rows[i] = []cell{{b.date.Format(logDateLayout), dateColor}, {current, "Cyan"}, {b.name, color}, {b.kind, ""}}
 		} else {
-			rows[i] = []cell{{b.date.Format(branchDateLayout), dateColor}, {current, "Cyan"}, {b.display, color}}
+			rows[i] = []cell{{b.date.Format(logDateLayout), dateColor}, {current, "Cyan"}, {b.name, color}}
 		}
 	}
 	headers := []string{"Latest Commit", "Current", "Branch Name", "Type"}
@@ -120,47 +85,54 @@ func selectBranch(choices []branchChoice, title, defaultDescription string, deta
 	table(title, headers, rows, true)
 	answer, got := prompt(fmt.Sprintf("Input branch ID, [blank] = default: %s, or 'q' to quit", defaultDescription))
 	if !got || strings.EqualFold(strings.TrimSpace(answer), "q") {
-		return branchChoice{}, false
+		return branchItem{}, false
 	}
 	if detached && detachedDefaultsToHead && strings.TrimSpace(answer) == "" {
-		return branchChoice{ref: "HEAD", display: "HEAD", kind: "Local"}, true
+		// HEAD is a valid base even though it is not represented by a branch row.
+		return branchItem{ref: "HEAD", name: "HEAD", kind: "Local"}, true
 	}
-	id := defaultID
-	if strings.TrimSpace(answer) != "" {
-		n, err := strconv.Atoi(strings.TrimSpace(answer))
-		if err != nil || n < 1 || n > len(choices) {
-			errText := strings.TrimSpace(answer)
-			if err != nil {
-				errText = fmt.Sprintf("Invalid input '%s', expected ID number.", errText)
-			} else {
-				errText = fmt.Sprintf("ID '%s' is out of range (1-%d).", errText, len(choices))
-			}
-			errBlock("Error: " + errText)
-			return branchChoice{}, false
+	id, reason, valid := parsePickerIndex(answer, defaultID-1, len(choices))
+	if !valid {
+		if reason != "" {
+			errBlock("Error: " + reason + ".")
 		}
-		id = n
+		return branchItem{}, false
 	}
-	return choices[id-1], true
+	return choices[id], true
 }
 
 var branchWhitespace = regexp.MustCompile(`\s+`)
 
 func normalizedBranchName(raw string) string {
+	// Git permits no whitespace in a branch ref, so make pasted names usable.
 	return branchWhitespace.ReplaceAllString(strings.TrimSpace(raw), "-")
 }
 
 func runBranch(args []string) int {
+	// The optional name is accepted positionally; all other choices remain interactive.
 	fs, o := flagsFor("branch", "[name]")
 	fetch := fs.Bool("fetch", false, "run `git fetch --all` before listing possible base branches")
 	var maxBranches int
 	fs.IntVar(&maxBranches, "n", 20, "most recent base branches to show")
 	fs.IntVar(&maxBranches, "max-branches", 20, "most recent base branches to show")
+	deleteFlag := fs.Bool("d", false, "delete a local branch (picked from a list if no name is given)")
+	forceDelete := fs.Bool("D", false, "delete a local branch even if it has commits nothing else has, after a simple y/q")
 	pos, code, ok := parseFlagsPos(fs, args, 1)
 	if !ok {
 		return code
 	}
 	if maxBranches < 1 {
 		return usageError("--max-branches must be at least 1")
+	}
+	if *deleteFlag || *forceDelete {
+		if *fetch {
+			return usageError("-d deletes a local branch, so --fetch isn't needed")
+		}
+		name := ""
+		if len(pos) > 0 {
+			name = pos[0]
+		}
+		return deleteBranch(o, preflight(), name, *forceDelete)
 	}
 
 	root := preflight()
@@ -171,20 +143,20 @@ func runBranch(args []string) int {
 	}
 	showTip(*o, "Branches are independent lines of work, letting you experiment or build something without touching main.\nThis command lists existing branches so you can pick a base, prompts for a new branch name, then creates and switches you onto it.")
 	if *fetch {
-		say("DarkGray", "Fetching updates: git fetch --all -q")
-		if !runGit(root, "fetch", "--all", "-q") {
+		if !runFetch(root, "Fetching updates", fetchRequest{all: true, quiet: true}) {
 			errBlock("Error: Failed to fetch remote updates. Aborting.")
 			return 1
 		}
 	}
 
-	raw, statusOK := git(root, "status", "--porcelain=v1", "-z")
+	// Decide what to do with dirty files before changing the branch.
+	dirty, statusOK := readStatus(root)
 	if !statusOK {
 		errBlock("Error: failed to read git status. Aborting.")
 		return 1
 	}
 	changesStashed := false
-	if dirty := parseStatus(raw); len(dirty) > 0 {
+	if len(dirty) > 0 {
 		fmt.Printf("\nWarning: You have uncommitted changes in %d file(s):\n", len(dirty))
 		for _, e := range dirty {
 			fmt.Println(" - " + e.path)
@@ -223,12 +195,11 @@ func runBranch(args []string) int {
 		errBlock("Error: No branches found. Aborting.")
 		return 1
 	}
-
 	trunk := resolveTrunk(root)
 	if trunk.ok {
 		found := false
 		for _, b := range choices {
-			if b.display == trunk.name {
+			if b.name == trunk.name {
 				found = true
 				break
 			}
@@ -236,7 +207,7 @@ func runBranch(args []string) int {
 		if !found {
 			if all, ok := branchChoices(root); ok {
 				for _, b := range all {
-					if b.display == trunk.name {
+					if b.name == trunk.name {
 						choices = append(choices, b)
 						break
 					}
@@ -244,14 +215,14 @@ func runBranch(args []string) int {
 			}
 		}
 	}
-
 	total := len(choices)
 	if total > maxBranches {
+		// Keep the current and trunk branches visible even when the date limit excludes them.
 		all := choices
-		choices = append([]branchChoice(nil), all[:maxBranches]...)
+		choices = append([]branchItem(nil), all[:maxBranches]...)
 		// Current and trunk are protected from the display cap.
 		for _, b := range all {
-			required := b.current || (trunk.ok && b.display == trunk.name)
+			required := b.current || (trunk.ok && b.name == trunk.name)
 			if !required {
 				continue
 			}
@@ -266,9 +237,8 @@ func runBranch(args []string) int {
 				choices = append(choices, b)
 			}
 		}
-		sort.SliceStable(choices, func(i, j int) bool { return choices[i].date.After(choices[j].date) })
+		sortBranchItems(choices)
 	}
-
 	if total > len(choices) {
 		extra := ", plus your current branch"
 		if trunk.ok {
@@ -276,14 +246,8 @@ func runBranch(args []string) int {
 		}
 		say("DarkGray", fmt.Sprintf("Showing %d most recently committed branches of %d total%s.", len(choices), total, extra))
 	}
-
-	detached := true
-	currentOut, _ := git(root, "symbolic-ref", "--quiet", "--short", "HEAD")
-	current := strings.TrimSpace(currentOut)
-	if current != "" {
-		detached = false
-	}
-
+	current := checkedOutBranch(root)
+	detached := current == ""
 	defaultDescription := "HEAD"
 	if !detached {
 		for i, choice := range choices {
@@ -293,7 +257,6 @@ func runBranch(args []string) int {
 			}
 		}
 	}
-
 	base, selected := selectBranch(choices, "Branches available as a base:", defaultDescription, detached, true, true)
 	if !selected {
 		fmt.Println("Quit.")
@@ -328,5 +291,351 @@ func runBranch(args []string) int {
 	fmt.Println("\nWhen you're ready to push, run:")
 	say("Magenta", "git push -u "+remote+" HEAD")
 	fmt.Println("This will upload your branch to GitHub and link it to a remote branch of the same name.")
+	return 0
+}
+
+func worktreeBranches(root string) (map[string]bool, bool) {
+	// Branches checked out in another worktree cannot be safely deleted.
+	out, ok := git(root, "worktree", "list", "--porcelain")
+	result := map[string]bool{}
+	if !ok {
+		return result, false
+	}
+	for _, line := range nonEmptyLines(out) {
+		if strings.HasPrefix(line, "branch refs/heads/") {
+			result[strings.TrimPrefix(line, "branch refs/heads/")] = true
+		}
+	}
+	return result, true
+}
+
+// ---------- deleting a branch ----------
+
+// onlyOnBranchArgs builds the rev-list/log arguments for "commits on this branch that no other
+// branch, remote-tracking branch or tag can reach". Those are the commits that disappear from
+// view if the branch label is deleted. --exclude skips the branch itself when --branches lists
+// every local branch; it takes the bare name because --branches already means refs/heads/.
+func onlyOnBranchArgs(name string) []string {
+	return []string{"refs/heads/" + name, "--not", "--exclude=" + name, "--branches", "--remotes", "--tags"}
+}
+
+// deleteBranch removes a local branch label. Deleting a branch never deletes commits that some
+// other branch or tag still points at, so the only risk is commits that exist *only* on this
+// branch. Those are listed and the person must type the branch name (or use -D) to go ahead.
+func deleteBranch(o *options, root, name string, force bool) int {
+	showTip(*o, "A branch is just a label pointing at a commit. Deleting it removes the label; commits that are also on other branches stay safe.\nThis command lists any commits that would only have lived on the deleted branch, and tells you how to bring the branch back.")
+	head := readHead(root)
+	inWorktree, _ := worktreeBranches(root)
+	if name == "" {
+		say("DarkGray", "Listing local branches: git for-each-ref refs/heads/")
+		all, ok := localBranches(root)
+		if !ok {
+			errBlock("Error: failed to list local branches. Aborting.")
+			return 1
+		}
+		// The branch you're on (or one open in another worktree) can't be deleted, so don't offer it.
+		var choices []branchItem
+		for _, b := range all {
+			if !b.current && !inWorktree[b.name] {
+				choices = append(choices, b)
+			}
+		}
+		if len(choices) == 0 {
+			fmt.Println("There are no other local branches to delete.")
+			return 0
+		}
+		// blank quits here, rather than picking a default, because deleting is not something to do by accident
+		rows := make([][]cell, len(choices))
+		for i, b := range choices {
+			rows[i] = []cell{{b.date.Format(logDateLayout), "Gray"}, {b.name, ""}}
+		}
+		table("Local branches you can delete:", []string{"Latest Commit", "Branch Name"}, rows, true)
+		answer, _ := prompt("Input the ID of the branch to delete, or 'q' (or blank) to quit, and press enter")
+		fmt.Println()
+		if strings.TrimSpace(answer) == "" || strings.EqualFold(strings.TrimSpace(answer), "q") {
+			fmt.Println("Quit.")
+			return 0
+		}
+		id, reason, ok := parsePickerIndex(answer, 0, len(choices))
+		if !ok {
+			errBlock("Error: " + reason + ". Aborting.")
+			return 1
+		}
+		name = choices[id].name
+	}
+	// rev-parse checks the branch exists; rev-list below needs a real ref.
+	hash, ok := git(root, "rev-parse", "--verify", "--quiet", "refs/heads/"+name)
+	if !ok {
+		errBlock(fmt.Sprintf("Error: there is no local branch called '%s'. Aborting.", name))
+		fmt.Println("Run 'ezgit branch -d' without a name to pick from a list.")
+		return 1
+	}
+	hash = strings.TrimSpace(hash)
+	if !head.detached && head.branch == name {
+		errBlock(fmt.Sprintf("Error: you're on '%s', and Git can't delete the branch you're on. Aborting.", name))
+		fmt.Println("Switch to another branch first (ezgit switch), then run this again.")
+		return 1
+	}
+	if inWorktree[name] {
+		errBlock(fmt.Sprintf("Error: '%s' is checked out in another worktree, so Git won't delete it. Aborting.", name))
+		return 1
+	}
+
+	say("DarkGray", "Checking for commits only on this branch: "+displayCommand(append([]string{"rev-list", "--count"}, onlyOnBranchArgs(name)...)))
+	countOut, ok := git(root, append([]string{"rev-list", "--count"}, onlyOnBranchArgs(name)...)...)
+	lost, err := strconv.Atoi(strings.TrimSpace(countOut))
+	if !ok || err != nil {
+		errBlock("Error: could not work out which commits are only on '" + name + "'. Aborting.")
+		return 1
+	}
+	upstream := upstreamOf(root, name)
+	if lost == 0 {
+		fmt.Printf("Every commit on '%s' is also on another branch or tag, so no work is lost by deleting it.\n", name)
+		if !confirmYes(fmt.Sprintf("Delete the branch '%s'?", name)) {
+			fmt.Println("Quit.")
+			return 0
+		}
+	} else {
+		say("Yellow", fmt.Sprintf("Warning: %d commit(s) exist only on '%s'. Once it's deleted, no branch will show them:", lost, name))
+		// -n 10 keeps the list readable; the count above says how many there are in total.
+		logArgs := append([]string{"log", "-n", "10", "--format=%h  %ad  %s", "--date=short"}, onlyOnBranchArgs(name)...)
+		if out, ok := git(root, logArgs...); ok {
+			for _, line := range nonEmptyLines(out) {
+				fmt.Println("  " + line)
+			}
+			if lost > 10 {
+				fmt.Printf("  ...and %d more\n", lost-10)
+			}
+		}
+		if upstream != "" {
+			fmt.Printf("Its upstream '%s' may still have some of them; this only deletes your local copy.\n", upstream)
+		}
+		if force {
+			if !confirmYes(fmt.Sprintf("Delete '%s' anyway?", name)) {
+				fmt.Println("Quit.")
+				return 0
+			}
+		} else {
+			answer, _ := prompt(fmt.Sprintf("To delete it anyway, type the branch name '%s' and press enter; anything else quits", name))
+			fmt.Println()
+			if strings.TrimSpace(answer) != name {
+				fmt.Println("Quit. The branch was not deleted.")
+				return 0
+			}
+		}
+	}
+
+	// -D is used because the check above already did the safety work: plain -d only compares
+	// with the current branch/upstream, so it would refuse branches that are safely on main.
+	say("DarkGray", "Deleting the branch: "+displayCommand([]string{"branch", "-D", "--", name}))
+	if !runGitQuiet(root, "branch", "-D", "--", name) {
+		errBlock(fmt.Sprintf("Error: Git could not delete '%s'. Aborting.", name))
+		return 1
+	}
+	say("Green", fmt.Sprintf("Deleted the branch '%s' (it pointed at %s).", name, shortHash(hash)))
+	fmt.Println("Changed your mind? Bring it back with:")
+	say("Magenta", fmt.Sprintf("git branch %s %s", name, hash))
+	if remote, remoteBranch, found := strings.Cut(upstream, "/"); found {
+		// "origin/feature" -> remote "origin", branch "feature" (the remote name may differ from yours)
+		fmt.Printf("The copy on '%s' is still there. To delete that too, run:\n", remote)
+		say("Magenta", fmt.Sprintf("git push %s --delete %s", remote, remoteBranch))
+	}
+	return 0
+}
+
+func runPrune(args []string) int {
+	// Prune is deliberately conservative: only branches Git reports as merged are offered.
+	fs, o := flagsFor("prune")
+	noFetch := fs.Bool("no-fetch", false, "skip `git fetch --all --prune`")
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
+	}
+	root := preflight()
+	showTip(*o, "Pruning removes remote-tracking names that no longer exist on the server; deleting merged local branches removes labels, not commits still reachable from trunk.\nThis function protects your current, trunk, unmerged, and worktree branches.")
+	if !*noFetch && !runFetch(root, "Updating and pruning remote references", fetchRequest{all: true, prune: true}) {
+		errBlock("Error: failed to fetch and prune remote references. Aborting.")
+		fmt.Println("Run ezgit prune --no-fetch to inspect merged branches without fetching.")
+		return 1
+	}
+	trunk := resolveTrunk(root)
+	if !trunk.ok {
+		errBlock("Error: could not determine the trunk branch. " + trunk.err + " Aborting.")
+		return 1
+	}
+	say("DarkGray", fmt.Sprintf("Finding local branches merged into %s: git for-each-ref --merged=%s refs/heads/", trunk.remoteName, trunk.remoteName))
+	out, ok := git(root, "for-each-ref", "--merged="+trunk.remoteName, "--sort=-committerdate",
+		"--format=%(refname:short)%00%(committerdate:format:%Y-%m-%d %H:%M:%S)%00%(upstream:short)%00%(upstream:track)", "refs/heads")
+	if !ok {
+		errBlock("Error: failed to find branches merged into '" + trunk.remoteName + "'. Aborting.")
+		return 1
+	}
+	current := checkedOutBranch(root)
+	inWorktree, ok := worktreeBranches(root)
+	if !ok {
+		errBlock("Error: failed to inspect Git worktrees. Aborting.")
+		return 1
+	}
+	var names, dates, upstreams, statuses []string
+	for _, line := range nonEmptyLines(out) {
+		p := strings.SplitN(line, "\x00", 4)
+		if len(p) < 4 {
+			continue
+		}
+		name := strings.TrimSpace(p[0])
+		// Protect trunk, the current branch, and branches active in another worktree.
+		if name == trunk.name || name == current || inWorktree[name] {
+			continue
+		}
+		upstream := strings.TrimSpace(p[2])
+		if upstream == "" {
+			upstream = "-"
+		}
+		status := "Local only"
+		if _, _, gone := parseUpstreamTrack(p[3]); gone {
+			status = "Gone"
+		} else if strings.TrimSpace(p[2]) != "" {
+			status = "Tracked"
+		}
+		names = append(names, name)
+		dates = append(dates, strings.TrimSpace(p[1]))
+		upstreams = append(upstreams, upstream)
+		statuses = append(statuses, status)
+	}
+	if len(names) == 0 {
+		fmt.Println("No merged local branches are available to clean up.")
+		return 0
+	}
+	rows := make([][]cell, len(names))
+	for i := range names {
+		color := ""
+		if statuses[i] == "Gone" {
+			color = "Yellow"
+		}
+		rows[i] = []cell{{dates[i], "Gray"}, {names[i], ""}, {upstreams[i], ""}, {statuses[i], color}}
+	}
+	table("Local branches already merged into "+trunk.remoteName+":", []string{"Latest Commit", "Branch Name", "Upstream", "Status"}, rows, true)
+	say("DarkGray", "Syntax: separate by spaces for the listed IDs, hyphenate for the IDs in a range, prefix IDs with ^ to exclude them e.g. 1-3 5 ^2")
+	answer, got := prompt("Input ID(s) of branches to delete, 'a' for all, or 'q' to quit, and press enter")
+	fmt.Println()
+	answer = strings.TrimSpace(answer)
+	if !got || strings.EqualFold(answer, "q") || answer == "" {
+		fmt.Println("Quit.")
+		return 0
+	}
+	ids, reason := resolveSelection(expandAllSelection(answer, len(names)), len(names))
+	if reason != "" {
+		errBlock("Error: " + reason + " Aborting.")
+		return 1
+	}
+	if len(ids) == 0 {
+		fmt.Println("No branches remain after exclusions. Aborting.")
+		return 0
+	}
+	fmt.Println("Branches selected for safe deletion:")
+	selected := make([]string, 0, len(ids))
+	for _, id := range ids {
+		selected = append(selected, names[id-1])
+		fmt.Println(" - " + names[id-1])
+	}
+	confirm, _ := prompt(fmt.Sprintf("Delete these %d local branch(es) with git branch -d? Input 'y' to confirm, or anything else to quit", len(selected)))
+	fmt.Println()
+	if !strings.EqualFold(strings.TrimSpace(confirm), "y") && !strings.EqualFold(strings.TrimSpace(confirm), "delete") {
+		fmt.Println("Quit.")
+		return 0
+	}
+	deleteArgs := append([]string{"branch", "-d", "--"}, selected...)
+	say("DarkGray", "Deleting merged local branches: "+displayCommand(append([]string{"-C", root}, deleteArgs...)))
+	if !runGit(root, deleteArgs...) {
+		errBlock("Error: Git refused to delete one or more selected branches. Aborting.")
+		fmt.Println("The branches Git did delete are already gone; review the messages above before trying again.")
+		return 1
+	}
+	say("Green", fmt.Sprintf("Deleted %d merged local branch(es).", len(selected)))
+	return 0
+}
+
+func localBranches(root string) ([]branchItem, bool) {
+	// Rename only considers local refs, unlike the base-branch picker.
+	refs, ok := listRefs(root, "refs/heads")
+	if !ok {
+		return nil, false
+	}
+	branches := make([]branchItem, 0, len(refs))
+	for _, r := range refs {
+		branches = append(branches, r.toBranchItem())
+	}
+	return branches, true
+}
+
+func runRename(args []string) int {
+	// Renaming changes the local ref name; it does not update a remote automatically.
+	fs, o := flagsFor("rename", "[new-name]")
+	pos, code, ok := parseFlagsPos(fs, args, 1)
+	if !ok {
+		return code
+	}
+	root := preflight()
+	showTip(*o, "Renaming a branch changes its label, not the commits on it.\nThis function updates the local name only; published branches need a separate push if the new name should reach the remote.")
+	say("DarkGray", "Listing local branches: git for-each-ref refs/heads/")
+	branches, ok := localBranches(root)
+	if !ok {
+		errBlock("Error: failed to list local branches. Aborting.")
+		return 1
+	}
+	if len(branches) == 0 {
+		errBlock("Error: no local branches found. Aborting.")
+		return 1
+	}
+	current := checkedOutBranch(root)
+	detached := current == ""
+	for i := range branches {
+		branches[i].current = branches[i].name == current
+	}
+	defaultDescription := "1"
+	for i, branch := range branches {
+		if branch.current {
+			defaultDescription = strconv.Itoa(i + 1)
+			break
+		}
+	}
+	old, selected := selectBranch(branches, "Local branches available to rename:", defaultDescription, detached, false, false)
+	if !selected {
+		fmt.Println("Quit.")
+		return 0
+	}
+	newName := ""
+	if len(pos) > 0 {
+		newName = pos[0]
+	} else {
+		newName, _ = prompt(fmt.Sprintf("Input the new branch name for '%s', or leave blank to quit", old.name))
+	}
+	newName = normalizedBranchName(newName)
+	if newName == "" {
+		fmt.Println("Quit.")
+		return 0
+	}
+	if _, c := gitCode(root, "check-ref-format", "--branch", newName); c != 0 {
+		errBlock(fmt.Sprintf("Error: Invalid Git branch name '%s'. Aborting.", newName))
+		return 1
+	}
+	if newName == old.name {
+		errBlock("Error: the new branch name is the same as the current name. Aborting.")
+		return 1
+	}
+	renameArgs := []string{"branch", "-m", old.name, newName}
+	renameCommand := displayCommand(append([]string{"-C", root}, renameArgs...))
+	say("Yellow", fmt.Sprintf("Ready to rename '%s' to '%s'.", old.name, newName))
+	confirm, _ := prompt(fmt.Sprintf("Input 'y' to run %s, or anything else to quit", renameCommand))
+	fmt.Println()
+	if !strings.EqualFold(strings.TrimSpace(confirm), "y") && !strings.EqualFold(strings.TrimSpace(confirm), "rename") {
+		fmt.Println("Quit.")
+		return 0
+	}
+	say("DarkGray", "Renaming branch: "+renameCommand)
+	if !runGit(root, renameArgs...) {
+		errBlock(fmt.Sprintf("Error: failed to rename '%s' to '%s'. Aborting.", old.name, newName))
+		return 1
+	}
+	say("Green", fmt.Sprintf("Renamed branch '%s' to '%s'.", old.name, newName))
 	return 0
 }

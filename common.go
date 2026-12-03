@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -157,8 +156,6 @@ func preflight() string {
 }
 
 // ---------- git status parsing ----------
-
-type entry struct{ code, path string }
 
 // parseStatus reads `git status --porcelain=v1 -z` output: NUL-separated "XY path" records. A
 // rename or copy is followed by an extra field holding the original path, which we skip.
@@ -555,21 +552,6 @@ func showTip(o options, text string) {
 	if !o.noTip {
 		say("Blue", text)
 	}
-}
-
-// chooseFetchRemote picks the remote for a fetch with no remote named: the remote your branch
-// tracks, otherwise the default remote (origin, or the only remote). It returns "" when neither
-// exists, meaning the caller should fetch every remote.
-func chooseFetchRemote(remotes []remoteInfo, upstreamRemote string) string {
-	names := remoteNames(remotes)
-	if upstreamRemote != "" && slices.Contains(names, upstreamRemote) {
-		return upstreamRemote
-	}
-	// pickDefaultRemote guesses "origin" even when it doesn't exist, so double-check it.
-	if guess := pickDefaultRemote(remotes); slices.Contains(names, guess) {
-		return guess
-	}
-	return ""
 }
 
 // quoteArgs joins arguments with spaces the way they are shown to the person: arguments containing
