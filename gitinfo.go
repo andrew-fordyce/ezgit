@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"path/filepath"
+	"os"
 )
 
 // ---------- remotes ----------
@@ -476,4 +478,280 @@ func upstreamOf(root, branch string) string {
 		return ""
 	}
 	return strings.TrimSpace(out)
+}
+
+// repoState says whether a multi-step Git operation is part-way through. Git records these as
+// marker files inside the .git directory, so reading them needs no extra git commands.
+type repoState struct {
+	gitDir        string // absolute path of the .git directory (per worktree)
+	merging       bool
+	cherryPicking bool // CHERRY_PICK_HEAD exists: a cherry-pick stopped on a conflict
+	reverting     bool // REVERT_HEAD exists: a revert stopped on a conflict
+	bisecting     bool
+	rebase        *rebaseProgress   // nil when no rebase is in progress
+	sequence      *sequenceProgress // nil unless several commits are being cherry-picked or reverted
+}
+
+// rebaseProgress is where an in-progress rebase has got to.
+type rebaseProgress struct {
+	// interactive means the rebase-merge/interactive marker exists. Modern Git writes it for every
+	// rebase it runs this way, not only `git rebase -i`, so don't rely on it to mean "-i was used".
+	interactive bool
+	onto        string // the commit being rebased onto
+	headName    string // the branch being rebased, e.g. "feature/x"
+	step, total int    // e.g. step 3 of 7
+	current     string // full hash of the commit the rebase stopped on (REBASE_HEAD); "" if unknown
+}
+
+// sequenceProgress is a cherry-pick or revert of several commits that is part-way through. It
+// can outlast CHERRY_PICK_HEAD/REVERT_HEAD: if you commit a resolved conflict yourself, Git still
+// waits for `--continue` to carry on with the remaining commits.
+type sequenceProgress struct {
+	op        gitOperation     // opCherryPick or opRevert
+	remaining []rebaseTodoItem // commits still to do, starting with the one it stopped on
+}
+
+// operation names the in-progress operation, or opNone when there is none. When more than one
+// marker exists, the outermost operation wins: a rebase is reported before anything it is doing.
+func (s repoState) operation() gitOperation {
+	switch {
+	case s.rebase != nil:
+		return opRebase
+	case s.merging:
+		return opMerge
+	case s.cherryPicking:
+		return opCherryPick
+	case s.reverting:
+		return opRevert
+	case s.sequence != nil:
+		return s.sequence.op
+	case s.bisecting:
+		return opBisect
+	}
+	return opNone
+}
+
+// readRepoState inspects the .git directory. ok is false only if git could not locate it.
+func readRepoState(root string) (state repoState, ok bool) {
+	out, ok := git(root, "rev-parse", "--absolute-git-dir")
+	if !ok {
+		return repoState{}, false
+	}
+	state.gitDir = strings.TrimSpace(out)
+	state.merging = pathExists(filepath.Join(state.gitDir, "MERGE_HEAD"))
+	state.cherryPicking = pathExists(filepath.Join(state.gitDir, "CHERRY_PICK_HEAD"))
+	state.reverting = pathExists(filepath.Join(state.gitDir, "REVERT_HEAD"))
+	state.bisecting = pathExists(filepath.Join(state.gitDir, "BISECT_LOG"))
+	state.rebase = readRebaseProgress(state.gitDir)
+	state.sequence = readSequenceProgress(state.gitDir)
+	return state, true
+}
+
+// readRebaseProgress reads Git's rebase bookkeeping. The default ("merge") backend keeps it in
+// rebase-merge/; the older "apply" backend uses rebase-apply/, which `git am` also uses.
+func readRebaseProgress(gitDir string) *rebaseProgress {
+	// REBASE_HEAD sits beside the rebase folder and names the commit that stopped (either backend).
+	current := readGitStateFile(gitDir, "REBASE_HEAD")
+	if dir := filepath.Join(gitDir, "rebase-merge"); pathExists(dir) {
+		p := &rebaseProgress{
+			interactive: pathExists(filepath.Join(dir, "interactive")),
+			onto:        readGitStateFile(dir, "onto"),
+			headName:    strings.TrimPrefix(readGitStateFile(dir, "head-name"), "refs/heads/"),
+			current:     current,
+		}
+		p.step, _ = strconv.Atoi(readGitStateFile(dir, "msgnum"))
+		p.total, _ = strconv.Atoi(readGitStateFile(dir, "end"))
+		return p
+	}
+	dir := filepath.Join(gitDir, "rebase-apply")
+	// "applying" marks a `git am` session, which is not a rebase.
+	if !pathExists(dir) || pathExists(filepath.Join(dir, "applying")) {
+		return nil
+	}
+	p := &rebaseProgress{
+		onto:     readGitStateFile(dir, "onto"),
+		headName: strings.TrimPrefix(readGitStateFile(dir, "head-name"), "refs/heads/"),
+		current:  current,
+	}
+	p.step, _ = strconv.Atoi(readGitStateFile(dir, "next"))
+	p.total, _ = strconv.Atoi(readGitStateFile(dir, "last"))
+	return p
+}
+
+// readRebaseSteps reads the steps a rebase has already done (including the one it stopped on)
+// and the steps still to come. Only the default backend keeps these lists; for the older apply
+// backend, or when no rebase is running, both are empty.
+func readRebaseSteps(gitDir string) (done, remaining []rebaseTodoItem) {
+	dir := filepath.Join(gitDir, "rebase-merge")
+	return parseRebaseTodo(readGitStateFile(dir, "done")), parseRebaseTodo(readGitStateFile(dir, "git-rebase-todo"))
+}
+
+// readSequenceProgress reads .git/sequencer/todo, which Git keeps while it cherry-picks or reverts
+// several commits. A single cherry-pick or revert doesn't create it, so nil is returned then.
+func readSequenceProgress(gitDir string) *sequenceProgress {
+	dir := filepath.Join(gitDir, "sequencer")
+	if !pathExists(dir) {
+		return nil
+	}
+	s := &sequenceProgress{op: opCherryPick, remaining: parseRebaseTodo(readGitStateFile(dir, "todo"))}
+	// the list uses the same format as a rebase todo, with "pick" or "revert" on every line
+	if len(s.remaining) > 0 && s.remaining[0].action == "revert" {
+		s.op = opRevert
+	}
+	return s
+}
+
+// readGitStateFile returns a small bookkeeping file's trimmed text, or "" if it is missing.
+func readGitStateFile(dir, name string) string {
+	data, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}
+
+func pathExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// stoppedCommitLabel describes the commit an operation stopped on the way Git labels it at the
+// end of a conflict (">>>>>>> 1a2b3c4 (Fix typo)"), or "" when there isn't one to describe.
+func stoppedCommitLabel(root string, op gitOperation) string {
+	ref := map[gitOperation]string{opRebase: "REBASE_HEAD", opCherryPick: "CHERRY_PICK_HEAD", opRevert: "REVERT_HEAD"}[op]
+	if ref == "" {
+		return ""
+	}
+	out, ok := git(root, "log", "-1", "--format=%h (%s)", ref)
+	if label := strings.TrimSpace(out); ok && label != "" {
+		if op == opRevert {
+			// a revert compares against the commit before the one being undone
+			return "parent of " + label
+		}
+		return label
+	}
+	return ""
+}
+
+// showConflicts explains how to resolve the conflicts an operation stopped on, then how to finish,
+// skip or cancel it. op is opNone for a squash merge, which has nothing to continue or abort.
+// incoming is what Git wrote after ">>>>>>>"; pass "" to work it out from the stopped commit.
+// It returns false, printing nothing, when there are no unresolved files to talk about.
+func showConflicts(root string, op gitOperation, incoming string) bool {
+	unresolved, _ := unmergedPaths(root)
+	if len(unresolved) == 0 {
+		return false
+	}
+	if incoming == "" {
+		incoming = stoppedCommitLabel(root, op)
+	}
+	if incoming == "" {
+		incoming = "<the incoming side>"
+	}
+
+	// what stopped, and what each side of a conflict is
+	headline := "Error: Merge conflicts detected. Aborting."
+	ours, theirs := "Your local changes start at:", "The incoming changes end at:"
+	switch op {
+	case opRebase:
+		headline = "The rebase stopped because one of your commits conflicts with the commits it is being replayed onto."
+		ours, theirs = "The branch you're rebasing onto starts at:", "Your commit being replayed ends at:"
+	case opCherryPick:
+		headline = "The cherry-pick stopped because the commit being copied conflicts with your branch."
+		ours, theirs = "Your branch's version starts at:", "The copied commit's version ends at:"
+	case opRevert:
+		headline = "The revert stopped because undoing that commit conflicts with later changes on your branch."
+		ours, theirs = "Your branch's version starts at:", "The version before that commit ends at:"
+	}
+
+	fmt.Println()
+	say("Red", headline)
+	if state, _ := readRepoState(root); op == opRebase && state.rebase != nil && state.rebase.total > 0 {
+		fmt.Printf("It stopped on commit %d of %d.\n", state.rebase.step, state.rebase.total)
+	}
+	fmt.Println("The following file(s) have conflicts that need to be resolved:")
+	for _, f := range unresolved {
+		fmt.Println(" - " + filepath.FromSlash(f))
+	}
+
+	fmt.Println()
+	fmt.Println("To resolve these conflicts manually, you need to:")
+	fmt.Println("  1. Open the file(s) with conflicts listed above.")
+	fmt.Println("  2. Look for the conflict markers")
+	marker := func(label, text string) {
+		sayInline("Gray", "     "+pad(label, 45)+" ")
+		say("Cyan", text)
+	}
+	marker(ours, "<<<<<<< HEAD")
+	marker("Divider between the two versions:", "=======")
+	marker(theirs, ">>>>>>> "+incoming)
+	fmt.Println("     (If Git is set to the diff3 or zdiff3 conflict style, a ||||||| line also starts a section showing the original version, before =======.)")
+	fmt.Println("  3. Choose what to keep, delete what you don't want, then delete every conflict marker line.")
+	fmt.Println("     Git only requires you to stage a file to mark its conflicts as resolved, but leaving markers behind will cause syntax errors in many file types.")
+	fmt.Println("     If you open a file with conflicts in VS Code, use the 'Accept' buttons above conflict sections.")
+	fmt.Println("  4. Save the file(s).")
+
+	steps := op.steps()
+	switch {
+	case op == opNone:
+		// a squash never records MERGE_HEAD, so there is nothing to continue or abort
+		fmt.Println("  5. Stage the resolved files (for example with ezgit add), then commit them by running:")
+		say("Magenta", "     ezgit commit")
+		fmt.Println()
+		fmt.Println("Alternatively, to throw away the squashed changes and return to a clean slate, run:")
+		say("Magenta", "git reset --merge")
+	case op == opMerge:
+		fmt.Println("  5. Stage the resolved files (for example with ezgit add), then finish the merge by running:")
+		say("Magenta", "     "+steps.continueHint())
+		fmt.Println()
+		fmt.Println("Alternatively, to undo this merge entirely and return to a clean slate, run:")
+		say("Magenta", steps.abortHint())
+	default:
+		fmt.Printf("  5. Stage the resolved files (for example with ezgit add), then let the %s carry on by running:\n", op)
+		say("Magenta", "     "+steps.continueHint())
+		fmt.Println("     (it may stop again if a later commit conflicts too; repeat these steps each time.)")
+		if skip := steps.skipHint(); skip != "" {
+			fmt.Println()
+			fmt.Println("To leave this commit out completely and carry on with the rest, run:")
+			say("Magenta", skip)
+		}
+		fmt.Println()
+		fmt.Printf("Alternatively, to cancel the %s and put everything back exactly as it was, run:\n", op)
+		say("Magenta", steps.abortHint())
+	}
+	fmt.Println()
+	return true
+}
+
+// refuseDuringOperation prints why something can't start while another operation is half-finished,
+// and reports whether it is safe to carry on. starting describes what was about to happen, e.g.
+// "starting a merge" or "pulling".
+func refuseDuringOperation(root, starting string) bool {
+	state, ok := readRepoState(root)
+	if !ok {
+		errBlock("Error: could not read the repository state. Aborting.")
+		return false
+	}
+	op := state.operation()
+	if op == opNone {
+		return true
+	}
+	fmt.Println()
+	say("Red", fmt.Sprintf("Error: a %s is in progress. Finish or cancel it before %s.", op, starting))
+	steps := op.steps()
+	finish := steps.continueHint()
+	if finish != "" {
+		fmt.Println("Finish it (once any conflicts are resolved and staged) with:")
+		say("Magenta", finish)
+	}
+	if cancel := steps.abortHint(); cancel != "" {
+		if finish != "" {
+			fmt.Println("Or cancel it with:")
+		} else {
+			fmt.Println("Cancel it with:")
+		}
+		say("Magenta", cancel)
+	}
+	fmt.Println()
+	return false
 }
