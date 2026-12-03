@@ -107,8 +107,8 @@ func createTag(root string, req tagRequest, messageGiven bool) int {
 	return 0
 }
 
-// runTagCommand is `ezgit tag [name [commit]] [-m message]`. Returns the exit code.
-func runTagCommand(args []string) int {
+// runTag is `ezgit tag [name [commit]] [-m message]`. Returns the exit code.
+func runTag(args []string) int {
 	fs, o := flagsFor("tag", "[name [commit]]")
 	message := fs.String("m", "", "the tag's message (makes an annotated tag)")
 	pos, code, ok := logParseArgs(fs, args, 2)
