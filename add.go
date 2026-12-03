@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,24 +21,80 @@ import (
 
 const timeLayout = "2006-01-02 15:04" // Go's way of writing yyyy-MM-dd HH:mm
 
-// changedFile is one row of the staging table. The shared fileChange holds
-// Git's path, status, timestamp, and numstat data; these fields are specific
-// to how the add workflow presents that data.
+// numstat is how many lines were added and removed in one file.
+type numstat struct {
+	insertions, deletions int
+	binary                bool
+}
+
+// changedFile is one row of the table.
 type changedFile struct {
-	fileChange
+	modified time.Time // zero value (0001-01-01) for deleted or unreadable files
+	state    string    // human label, e.g. "Modified"
+	raw      string    // two-letter porcelain code, e.g. " M"
 	fileName string
 	dir      string // folder part of the path, "." for the repo root
+	stat     numstat
+	full     string // path relative to the repo root, as git reports it
+}
+
+var numstatRename = regexp.MustCompile(`\{.*? => (.*?)\}`)
+
+// parseNumstat reads `git diff --numstat` output ("added<TAB>removed<TAB>path" per line) into a
+// path -> numstat lookup. Binary files report "-" for both counts.
+func parseNumstat(out string) map[string]numstat {
+	lookup := map[string]numstat{}
+	for _, line := range strings.Split(out, "\n") {
+		parts := strings.SplitN(strings.TrimRight(line, "\r"), "\t", 3)
+		if len(parts) < 3 {
+			continue
+		}
+		// renames show as "old => new" or "dir/{old => new}/file"; use the final (new) path
+		p := parts[2]
+		if numstatRename.MatchString(p) {
+			p = numstatRename.ReplaceAllString(p, "${1}")
+		} else if i := strings.LastIndex(p, " => "); i >= 0 {
+			p = p[i+len(" => "):]
+		}
+		lookup[p] = toNumstat(parts[0], parts[1])
+	}
+	return lookup
+}
+
+func toNumstat(added, removed string) numstat {
+	if added == "-" || removed == "-" {
+		return numstat{binary: true}
+	}
+	a, _ := strconv.Atoi(added)
+	r, _ := strconv.Atoi(removed)
+	return numstat{insertions: a, deletions: r}
+}
+
+// untrackedStat measures a new file against an empty file, because untracked files aren't part of
+// a normal `git diff`.
+func untrackedStat(root, fullPath string) (numstat, bool) {
+	out, _ := git(root, "diff", "--no-index", "--numstat", "--", "/dev/null", fullPath)
+	first := strings.TrimRight(strings.SplitN(out, "\n", 2)[0], "\r")
+	parts := strings.SplitN(first, "\t", 3)
+	if len(parts) < 3 {
+		return numstat{}, false
+	}
+	return toNumstat(parts[0], parts[1]), true
 }
 
 // stashPush runs `git stash push` (the 's' switch). Returns false if git failed. With quiet, git's
 // own "Saved working directory..." line is not shown (that is how `merge` uses it).
 func stashPush(root string, includeUntracked, quiet bool, message string) bool {
-	// Build the command first so the same arguments can be shown to the user.
-	args := stashPushArgs(includeUntracked, false, message, nil)
+	args := []string{"stash", "push"}
+	if includeUntracked {
+		args = append(args, "-u")
+	}
+	if message != "" {
+		args = append(args, "-m", message)
+	}
 	say("DarkGray", "Stashing changes: "+displayCommand(args))
 	run := runGit
 	if quiet {
-		// Some callers use a stash as an implementation detail and do not need Git's summary.
 		run = runGitQuiet
 	}
 	if !run(root, args...) {
@@ -52,27 +109,13 @@ func stashPush(root string, includeUntracked, quiet bool, message string) bool {
 
 // formatSeconds rounds to 2 decimal places and drops trailing zeros (1.5, 0.05, 0).
 func formatSeconds(d time.Duration) string {
-	// Round before formatting so short operations do not produce noisy precision.
 	return strconv.FormatFloat(math.Round(d.Seconds()*100)/100, 'f', -1, 64)
 }
 
-// runAdd is `ezgit add`: the interactive staging table. Returns the exit code.
 func runAdd(args []string) int {
-	code, _ := addChanges(args)
-	return code
-}
-
-// addChanges does the work of `ezgit add`. carryOn tells a command that runs add first (such as
-// `ezgit commit -a`) whether to keep going: true once files were staged, or when nothing needed
-// staging; false if the person quit, stashed, switched to unstage, or something failed.
-func addChanges(args []string) (code int, carryOn bool) {
-	// Parse options before preflight so invalid input never touches the repository.
 	fs, o := flagsFor("add")
-	var patchMode bool
-	fs.BoolVar(&patchMode, "p", false, "pick hunks (parts of files) to stage, after picking the files")
-	fs.BoolVar(&patchMode, "patch", false, "the same as -p")
 	if code, ok := parseFlags(fs, args); !ok {
-		return code, false
+		return code
 	}
 
 	// 1. preflight and tip
@@ -80,20 +123,19 @@ func addChanges(args []string) (code int, carryOn bool) {
 
 	showTip(*o, "Staging tells Git which changes you want included in your next commit.\n"+
 		"This function shows your unstaged changes and lets you choose which ones to stage.\n"+
-		"With -p you then see each file's changes in hunks (blocks of nearby lines) and stage only the hunks you pick.\n"+
-		"To take staged files back out instead (your edits stay on disk), use ezgit unstage.")
+		"To take staged files back out instead (your edits stay on disk), use gitunstage.")
 
 	// 2. changed files
 	say("DarkGray", "Checking working tree status: git status")
-	entries, ok := readStatus(root)
+	raw, ok := git(root, "status", "--porcelain=v1", "-z")
 	if !ok {
 		fmt.Println()
 		say("Red", "Error: could not retrieve Git status. Aborting.")
 		fmt.Println()
-		return 1, false
+		return 1
 	}
+	entries := parseStatus(raw)
 
-	// Offer the unstage hand-off only when at least one entry has an index change.
 	// anything staged makes the 'u' hand-off to unstage worth offering
 	stagedExists := false
 	for _, e := range entries {
@@ -104,7 +146,7 @@ func addChanges(args []string) (code int, carryOn bool) {
 
 	say("DarkGray", "Retrieving line-change volume: git diff --numstat")
 	numOut, _ := git(root, "-c", "core.quotepath=off", "diff", "--numstat")
-	stats := parseGitNumstat(numOut)
+	stats := parseNumstat(numOut)
 
 	var files []changedFile
 	for _, e := range entries {
@@ -117,7 +159,6 @@ func addChanges(args []string) (code int, carryOn bool) {
 		fullPath := filepath.Join(root, filepath.FromSlash(e.path))
 		state, _ := describe(e.code)
 
-		// An untracked path may disappear between status and the filesystem check.
 		if e.code == "??" {
 			if _, err := os.Lstat(fullPath); err != nil {
 				continue
@@ -133,21 +174,18 @@ func addChanges(args []string) (code int, carryOn bool) {
 
 		stat, haveStat := stats[e.path]
 		if e.code == "??" && !haveStat {
-			d, _ := untrackedNumstat(root, fullPath)
-			stat = d.stats()
+			stat, _ = untrackedStat(root, fullPath)
 		}
 
 		trimmed := strings.TrimRight(e.path, "/") // untracked folders are reported as "dir/"
 		files = append(files, changedFile{
-			fileChange: fileChange{
-				gitPath:   gitPath{path: e.path},
-				code:      e.code,
-				state:     state,
-				modified:  modified,
-				stats:     stat,
-			},
+			modified: modified,
+			state:    state,
+			raw:      e.code,
 			fileName: path.Base(trimmed),
 			dir:      path.Dir(trimmed),
+			stat:     stat,
+			full:     e.path,
 		})
 	}
 
@@ -156,10 +194,10 @@ func addChanges(args []string) (code int, carryOn bool) {
 		fmt.Println("No unstaged changes found. Any remaining changes are already staged.")
 		if stagedExists {
 			fmt.Print("To take files back out of the index, run: ")
-			say("Magenta", "ezgit unstage")
+			say("Magenta", "gitunstage")
 		}
 		fmt.Println()
-		return 0, true
+		return 0
 	}
 
 	sort.SliceStable(files, func(i, j int) bool {
@@ -188,11 +226,11 @@ func addChanges(args []string) (code int, carryOn bool) {
 			stampColor = "Cyan"
 			defaultIDs = append(defaultIDs, strconv.Itoa(i+1))
 		}
-		plus, minus := strconv.Itoa(f.stats.insertions), strconv.Itoa(f.stats.deletions)
-		if f.stats.binary {
+		plus, minus := strconv.Itoa(f.stat.insertions), strconv.Itoa(f.stat.deletions)
+		if f.stat.binary {
 			plus, minus = "-", "-"
 		}
-		_, stateColor := describe(f.code)
+		_, stateColor := describe(f.raw)
 		rows[i] = []cell{
 			{f.state, stateColor},
 			{stamp, stampColor},
@@ -207,7 +245,7 @@ func addChanges(args []string) (code int, carryOn bool) {
 
 	// explain the "staged and then edited again" case without complicating the table
 	for _, f := range files {
-		if f.code[0] != ' ' && f.code[0] != '?' && f.code[1] != ' ' {
+		if f.raw[0] != ' ' && f.raw[0] != '?' && f.raw[1] != ' ' {
 			say("DarkGray", "Note: files with both staged and unstaged changes are shown because they still have changes available to stage.")
 			break
 		}
@@ -219,7 +257,7 @@ func addChanges(args []string) (code int, carryOn bool) {
 	say("DarkGray", "Syntax: separate by spaces for the listed IDs, hyphenate for the IDs in a range, prefix IDs with ^ to exclude them e.g. 1-3 5 ^2")
 	switchText := "Switches: you can input 's' to stash your changes instead"
 	if stagedExists {
-		switchText += ", 'u' to unstage files instead (hands over to ezgit unstage)"
+		switchText += ", 'u' to unstage files instead (hands over to gitunstage)"
 	}
 	say("DarkGray", switchText)
 
@@ -237,21 +275,17 @@ func addChanges(args []string) (code int, carryOn bool) {
 		fmt.Println()
 		fmt.Println("Quit.")
 		fmt.Println()
-		return 0, false
+		return 0
 	}
 
 	// one-way hand-off to unstage: it reads status fresh, and this list would be stale afterwards.
 	if is("u") && stagedExists {
 		fmt.Println()
-		say("DarkGray", "Handing over to: ezgit unstage")
-		var unstageArgs []string
-		if o.noTip {
-			unstageArgs = []string{"--no-tip"} // tips were switched off for add, so keep them off
-		}
-		if patchMode {
-			unstageArgs = append(unstageArgs, "-p") // and hunk picking stays on too
-		}
-		return runUnstage(unstageArgs), false
+		say("DarkGray", "Handing over to: gitunstage")
+		// TODO: `ezgit unstage` hasn't been ported yet; call it here once it exists.
+		say("Yellow", "ezgit unstage isn't available yet. For now run: gitunstage (PowerShell), or: git restore --staged -- <path>")
+		fmt.Println()
+		return 1
 	}
 
 	if is("s") {
@@ -259,22 +293,21 @@ func addChanges(args []string) (code int, carryOn bool) {
 			fmt.Println()
 			say("Red", "Error: Failed to stash local changes. Aborting.")
 			fmt.Println()
-			return 1, false
+			return 1
 		}
 		fmt.Println()
 		fmt.Println("Local changes stashed, if you want these changes back, run:")
 		say("Magenta", "git stash pop")
-		return 0, false
+		return 0
 	}
 
 	if is("n") {
 		fmt.Println()
 		fmt.Println("No files selected for staging. Any files already staged will remain staged.")
 		fmt.Println()
-		return 0, true
+		return 0
 	}
 
-	// Resolve the user's one-based IDs only after handling the simple switches.
 	var valid []changedFile
 	if is("a") {
 		valid = files
@@ -284,22 +317,17 @@ func addChanges(args []string) (code int, carryOn bool) {
 			fmt.Println()
 			say("Red", "Error: "+reason+" Aborting.")
 			fmt.Println()
-			return 1, false
+			return 1
 		}
 		if len(ids) == 0 {
 			fmt.Println()
 			say("Yellow", "No files remain after exclusions. Aborting.")
 			fmt.Println()
-			return 1, false
+			return 1
 		}
 		for _, id := range ids {
 			valid = append(valid, files[id-1])
 		}
-	}
-
-	// with -p the picked files are staged hunk by hunk instead of whole
-	if patchMode {
-		return addHunks(root, valid)
 	}
 
 	// 5. staging
@@ -314,10 +342,9 @@ func addChanges(args []string) (code int, carryOn bool) {
 				return -1
 			}
 			return r
-		}, item.path)
+		}, item.full)
 		onDisk := filepath.Join(root, filepath.FromSlash(clean))
 
-		// Deleted files need git rm; existing files can be staged with git add.
 		if item.state == "Deleted" {
 			say("DarkGray", fmt.Sprintf("Staging file %d of %d: git rm --quiet --ignore-unmatch -- \"%s\"", i+1, len(valid), clean))
 			// PowerShell also adds each command to up-arrow history. A standalone program can't touch
@@ -326,7 +353,7 @@ func addChanges(args []string) (code int, carryOn bool) {
 				fmt.Println()
 				say("Red", fmt.Sprintf("Error: Git rm failed while staging '%s'. Aborting.", clean))
 				fmt.Println()
-				return 1, false
+				return 1
 			}
 		} else if _, err := os.Lstat(onDisk); err == nil {
 			say("DarkGray", fmt.Sprintf("Staging file %d of %d: git add -- \"%s\"", i+1, len(valid), clean))
@@ -334,7 +361,7 @@ func addChanges(args []string) (code int, carryOn bool) {
 				fmt.Println()
 				say("Red", fmt.Sprintf("Error: Git add failed while staging '%s'. Check for locked files. Aborting.", clean))
 				fmt.Println()
-				return 1, false
+				return 1
 			}
 		} else {
 			fmt.Printf("Skipping missing/unreachable file: %s\n", clean)
@@ -346,11 +373,12 @@ func addChanges(args []string) (code int, carryOn bool) {
 	fmt.Println()
 	say("DarkGray", "Checking staging result: git status")
 	notDone := 0
-	after, afterOK := readStatus(root)
+	afterRaw, afterOK := git(root, "status", "--porcelain=v1", "-z")
 	if afterOK {
+		after := parseStatus(afterRaw)
 		for _, item := range valid {
 			for _, e := range after {
-				if e.path == item.path {
+				if e.path == item.full {
 					if e.code[1] != ' ' {
 						notDone++
 					}
@@ -368,107 +396,5 @@ func addChanges(args []string) (code int, carryOn bool) {
 		say("Yellow", fmt.Sprintf("Staging complete. Warning: %d of %d selected file(s) were not fully staged.", notDone, len(valid)))
 	}
 	fmt.Println()
-	return 0, true
-}
-
-// addHunks is the -p half of `ezgit add`: the picked files' changes are shown hunk by hunk, and only
-// the hunks chosen are staged. Returns the same as addChanges.
-func addHunks(root string, picked []changedFile) (code int, carryOn bool) {
-	var paths, untracked []string
-	for _, f := range picked {
-		paths = append(paths, f.path)
-		if f.code == "??" {
-			untracked = append(untracked, f.path)
-		}
-	}
-
-	// Git has nothing to compare a brand-new file against, so it can't show its hunks yet. Marking
-	// it "going to be added" (git add -N) fixes that without staging its contents; any new file that
-	// doesn't end up staged is taken back out again at the end, so it's untracked as before.
-	staged := map[string]bool{}
-	var prepared []string
-	if len(untracked) > 0 {
-		args := intentToAddArgs(untracked)
-		fmt.Println()
-		say("DarkGray", "Preparing new files so their hunks can be shown: "+displayCommand(args))
-		if out, ok := git(root, args...); !ok {
-			errBlock("Error: Git couldn't prepare the new files. Aborting.")
-			say("DarkGray", strings.TrimSpace(out))
-			return 1, false
-		}
-		defer func() {
-			var undo []string
-			for _, p := range prepared {
-				if !staged[p] {
-					undo = append(undo, p)
-				}
-			}
-			if len(undo) == 0 {
-				return
-			}
-			args := append([]string{"rm", "--cached", "--quiet", "--"}, undo...)
-			say("DarkGray", "Putting back the new files you didn't stage: "+displayCommand(args))
-			if out, ok := git(root, args...); !ok {
-				say("Yellow", "Warning: couldn't put them back. They show as added in git status; ezgit unstage takes them out.")
-				say("DarkGray", strings.TrimSpace(out))
-			}
-		}()
-	}
-
-	say("DarkGray", "Reading the changes hunk by hunk: "+displayCommand(hunkDiffArgs(paths, false)))
-	files, ok := fileHunks(root, paths, false)
-	if !ok {
-		errBlock("Error: could not read the changes of the chosen files. Aborting.")
-		return 1, false
-	}
-	// remember which of the files were only just prepared above (an untracked folder covers every
-	// new file in it), so they can be put back if they aren't staged
-	for _, f := range files {
-		for _, u := range untracked {
-			if f.isNew && (f.path == u || (strings.HasSuffix(u, "/") && strings.HasPrefix(f.path, u))) {
-				prepared = append(prepared, f.path)
-				break
-			}
-		}
-	}
-	if len(files) == 0 {
-		fmt.Println()
-		fmt.Println("The chosen files have no changes left to stage.")
-		fmt.Println()
-		return 0, true
-	}
-
-	choices, code, quit := pickHunks(files, "stage")
-	if code != 0 || quit {
-		return code, false
-	}
-	if len(choices) == 0 {
-		fmt.Println()
-		fmt.Println("No hunks selected for staging. Any changes already staged will remain staged.")
-		fmt.Println()
-		return 0, true
-	}
-
-	fmt.Println()
-	start := time.Now()
-	done, ok := applyHunkChoices(root, choices, false, func(f filePatch) []string {
-		// git add stages a whole file as it is now, including a deletion
-		return []string{"add", "--", f.path}
-	})
-	for _, c := range choices[:done] {
-		staged[c.file.path] = true
-	}
-	if !ok {
-		return 1, false
-	}
-
-	hunks, wholeFiles := countHunkChoices(choices)
-	say("Green", fmt.Sprintf("Staging complete: %d hunk(s) and %d whole file(s) staged in %s second(s).",
-		hunks, wholeFiles, formatSeconds(time.Since(start))))
-	// `git diff --quiet` exits with 1 when there are still differences
-	if _, left := gitCode(root, append([]string{"diff", "--quiet", "--"}, paths...)...); left == 1 {
-		say("DarkGray", "The hunks you didn't pick are still unstaged, and your files are unchanged. To pick more, run: ezgit add -p")
-	}
-	fmt.Println()
-	return 0, true
+	return 0
 }
