@@ -13,51 +13,117 @@ import (
 	"strings"
 )
 
-// runRemoteList is `ezgit remote`. Returns the exit code.
-func runRemoteList() int {
-	requireGit()
-	out, err := git("", "remote", "-v")
-	if err != nil {
-		errBlock("Error: could not list remotes. Aborting.")
-		return 1
+// showRemotes prints a table of the configured remotes. The push URL column only appears when some
+// remote pushes somewhere different from where it fetches, which is unusual.
+func showRemotes(remotes []remoteInfo) {
+	splitPush := false
+	for _, r := range remotes {
+		if r.pushURL != "" && r.pushURL != r.fetchURL {
+			splitPush = true
+		}
 	}
-	if strings.TrimSpace(out) == "" {
-		say("Yellow", "No remotes are set up for this repository.")
-		fmt.Println("To add one, run:")
-		say("Magenta", "ezgit remote add <name> <url>")
-		return 0
+	headers := []string{"Name", "URL"}
+	if splitPush {
+		headers = []string{"Name", "Fetch URL", "Push URL"}
 	}
-	fmt.Println(out)
-	return 0
+	rows := make([][]cell, len(remotes))
+	for i, r := range remotes {
+		rows[i] = []cell{{r.name, "Cyan"}, {r.fetchURL, ""}}
+		if splitPush {
+			rows[i] = append(rows[i], cell{r.pushURL, ""})
+		}
+	}
+	table("Remotes:", headers, rows, false)
 }
 
-func runRemoteAdd(args []string) int {
-	requireGit()
-	name := ""
-	url := ""
-	if len(args) > 0 {
-		name = args[0]
+// remoteAddRequest is one `git remote add <name> <url>`.
+type remoteAddRequest struct {
+	name, url string
+}
+
+// args turns the request into git arguments. "--" stops a URL or name that starts with "-" being
+// read as an option.
+func (r remoteAddRequest) args() []string {
+	return []string{"remote", "add", "--", r.name, r.url}
+}
+
+// checkRemoteName explains what's wrong with a remote name, or returns "" when it's fine. Git
+// stores remotes under refs/remotes/<name>/, so the name must be usable in a ref.
+func checkRemoteName(root, name string, existing []remoteInfo) string {
+	for _, r := range existing {
+		if r.name == name {
+			return fmt.Sprintf("there is already a remote called '%s' (%s)", name, r.fetchURL)
+		}
 	}
-	if len(args) > 1 {
-		url = args[1]
+	if strings.HasPrefix(name, "-") || strings.ContainsAny(name, " \t/") {
+		return fmt.Sprintf("'%s' isn't a usable remote name: use letters, numbers, '-' or '_', e.g. origin or upstream", name)
 	}
+	if _, code := gitCode(root, "check-ref-format", "refs/remotes/"+name+"/x"); code != 0 {
+		return fmt.Sprintf("'%s' isn't a usable remote name: use letters, numbers, '-' or '_', e.g. origin or upstream", name)
+	}
+	return ""
+}
+
+// addRemote asks for anything missing, adds the remote, and offers to fetch from it.
+func addRemote(root, name, url string, remotes []remoteInfo) int {
 	if name == "" {
-		name = prompt("Enter the name for the new remote (e.g. origin): ")
+		// the first remote is almost always called origin, so make that the default
+		suggestion := "origin"
+		if len(remotes) > 0 {
+			suggestion = "upstream"
+		}
+		answer, got := prompt(fmt.Sprintf("Input a name for the remote, [blank] = %s, or 'q' to quit, and press enter", suggestion))
+		fmt.Println()
+		answer = strings.TrimSpace(answer)
+		if !got || strings.EqualFold(answer, "q") {
+			fmt.Println("Quit.")
+			return 0
+		}
+		name = answer
+		if name == "" {
+			name = suggestion
+		}
 	}
-	if url == "" {
-		url = prompt("Enter the URL for the new remote (e.g. https://github.com/you/proj.git): ")
-	}
-	_, err := git("", "remote", "add", name, url)
-	if err != nil {
-		errBlock("Error: could not add remote. Aborting.")
+	if problem := checkRemoteName(root, name, remotes); problem != "" {
+		errBlock("Error: " + problem + ". Aborting.")
 		return 1
 	}
-	say("Green", "Remote added successfully.")
+	if url == "" {
+		fmt.Println("The URL is the address you'd clone from, e.g. https://github.com/you/project.git or git@github.com:you/project.git")
+		answer, got := prompt(fmt.Sprintf("Input the URL for '%s', or 'q' (or blank) to quit, and press enter", name))
+		fmt.Println()
+		url = strings.TrimSpace(answer)
+		if !got || url == "" || strings.EqualFold(url, "q") {
+			fmt.Println("Quit.")
+			return 0
+		}
+	}
+
+	req := remoteAddRequest{name: name, url: url}
+	say("DarkGray", "Adding the remote: "+displayCommand(req.args()))
+	if !runGit(root, req.args()...) {
+		errBlock(fmt.Sprintf("Error: Git could not add the remote '%s'. Aborting.", name))
+		return 1
+	}
+	say("Green", fmt.Sprintf("Added the remote '%s' -> %s", name, url))
+
+	// fetching straight away checks the URL works and shows which branches the remote has
+	if confirmYes(fmt.Sprintf("Fetch from '%s' now, to check it works and see its branches?", name)) {
+		if !runFetch(root, "Fetching", fetchRequest{remote: name}) {
+			errBlock(fmt.Sprintf("Error: the fetch from '%s' failed. Check the URL and that you have access.", name))
+			fmt.Println("To fix a wrong URL, run:")
+			say("Magenta", fmt.Sprintf("git remote set-url %s <the right URL>", name))
+			return 1
+		}
+		say("Green", fmt.Sprintf("Fetched from '%s'.", name))
+	}
+	fmt.Println("To upload your current branch there, run:")
+	say("Magenta", "ezgit push "+name)
 	return 0
 }
 
 // runRemoteCommand is `ezgit remote [add [name] [url]]`. Returns the exit code.
-func runRemote(args []string) int {
+func runRemoteCommand(args []string) int {
 	fs, o := flagsFor("remote", "[add [name] [url]]")
 	pos, code, ok := logParseArgs(fs, args, 3)
 	if !ok {
