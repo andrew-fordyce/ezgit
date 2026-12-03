@@ -38,6 +38,8 @@ var commands = []command{
 	{"mv", "rename or move a file or folder", runMv},
 	{"rm", "delete tracked files (or just stop tracking them)", runRm},
 	{"undo", "take back changes safely", runUndo},
+	{"init", "create a new repository in a folder", runInit},
+	{"clone", "clone a repository from a URL", runClone},
 }
 
 func usage(w io.Writer) {
