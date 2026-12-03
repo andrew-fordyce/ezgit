@@ -296,78 +296,403 @@ func rebaseOntoBranch(o options, root, name string) int {
 
 // ---------- tidying up commits (rebase -i) ----------
 
+// planRow is one commit in an `ezgit rebase -i` plan, and what will happen to it.
 type planRow struct {
 	hash, short, subject string
-	action               string
-	message              string
+	action               string // "pick" (keep), "fixup" (fold into the kept commit above), "drop", or "reword"
+	message              string // the new message, for reword
 }
 
+// planCommand is one instruction typed at the plan prompt, e.g. "f 3" or "m 4 1".
 type planCommand struct {
-	verb string
-	ids  []int
-	to   int
+	verb string // "f", "d", "p", "r", "m", "g" or "q"
+	ids  []int  // the rows it applies to (1-based)
+	to   int    // for "m": the position to move to
 }
 
+// parsePlanCommand reads one plan instruction for a plan with count rows. problem is "" when the
+// instruction is valid; otherwise it says what is wrong with it.
 func parsePlanCommand(input string, count int) (cmd planCommand, problem string) {
-	// parse f/d/p/r/m/g/q and validate ranges against count.
+	fields := strings.Fields(input)
+	if len(fields) == 0 {
+		return cmd, "type an instruction, such as 'f 2', or 'g' to go."
+	}
+	cmd.verb = strings.ToLower(fields[0])
+	rest := strings.Join(fields[1:], " ")
+	switch cmd.verb {
+	case "g", "q":
+		if rest != "" {
+			return cmd, fmt.Sprintf("'%s' doesn't take anything after it.", cmd.verb)
+		}
+	case "f", "d", "p":
+		if rest == "" {
+			return cmd, fmt.Sprintf("say which commit(s), e.g. '%s 2' or '%s 2-4'.", cmd.verb, cmd.verb)
+		}
+		ids, reason := resolveSelection(rest, count)
+		if reason != "" {
+			return cmd, reason
+		}
+		cmd.ids = ids
+	case "r":
+		id, err := strconv.Atoi(rest)
+		if err != nil || id < 1 || id > count {
+			return cmd, fmt.Sprintf("reword one commit at a time, e.g. 'r 2' (IDs go from 1 to %d).", count)
+		}
+		cmd.ids = []int{id}
+	case "m":
+		if len(fields) != 3 {
+			return cmd, "move one commit at a time, e.g. 'm 4 1' moves commit 4 to position 1."
+		}
+		id, err1 := strconv.Atoi(fields[1])
+		to, err2 := strconv.Atoi(fields[2])
+		if err1 != nil || err2 != nil || id < 1 || id > count || to < 1 || to > count {
+			return cmd, fmt.Sprintf("'m' needs a commit ID and a position, both from 1 to %d.", count)
+		}
+		cmd.ids, cmd.to = []int{id}, to
+	default:
+		return cmd, fmt.Sprintf("'%s' isn't an instruction. Use f, d, p, r, m, g or q.", fields[0])
+	}
 	return cmd, ""
 }
 
+// applyPlanCommand returns rows with an f/d/p/m instruction applied. (r needs a message, so the
+// caller sets that itself.) The original slice is not changed.
 func applyPlanCommand(rows []planRow, cmd planCommand) []planRow {
-	// copy slice and apply f/d/p/m without mutating original rows.
-	return rows
+	out := append([]planRow(nil), rows...)
+	switch cmd.verb {
+	case "f", "d", "p":
+		action := map[string]string{"f": "fixup", "d": "drop", "p": "pick"}[cmd.verb]
+		for _, id := range cmd.ids {
+			out[id-1].action, out[id-1].message = action, ""
+		}
+	case "m":
+		from, to := cmd.ids[0]-1, cmd.to-1
+		row := out[from]
+		out = append(out[:from], out[from+1:]...)
+		out = append(out[:to], append([]planRow{row}, out[to:]...)...)
+	}
+	return out
 }
 
+// foldTarget is the index of the commit a fixup row at i folds into: the nearest row above it
+// that isn't dropped or folded itself. -1 means there is none.
 func foldTarget(rows []planRow, i int) int {
-	// walk backwards past drops and chained fixups to find target index.
+	for j := i - 1; j >= 0; j-- {
+		switch rows[j].action {
+		case "drop":
+			continue
+		case "fixup":
+			// a fold folds into the same commit as the fold above it
+			return foldTarget(rows, j)
+		}
+		return j
+	}
 	return -1
 }
 
+// rebasePlanProblem says why a plan can't run, or returns "" when it can.
 func rebasePlanProblem(rows []planRow) string {
-	// check orphan fixups and ensure at least one commit is kept.
+	kept := 0
+	for i, r := range rows {
+		switch r.action {
+		case "drop":
+		case "fixup":
+			if foldTarget(rows, i) < 0 {
+				return fmt.Sprintf("commit %d (%s) is set to fold into the commit above it, but there's no kept commit above it. Move it down, or keep it ('p %d').", i+1, r.short, i+1)
+			}
+		default:
+			kept++
+		}
+	}
+	if kept == 0 {
+		return "every commit would be dropped. Keep at least one, or use ezgit undo to remove commits."
+	}
 	return ""
 }
 
+// rebasePlanChanged reports whether the plan differs from leaving every commit as it is.
 func rebasePlanChanged(original, rows []planRow) bool {
-	// return true if any action != "pick" or hash order changed.
+	for i, r := range rows {
+		if r.action != "pick" || r.hash != original[i].hash {
+			return true
+		}
+	}
 	return false
 }
 
+// shellQuote wraps s in single quotes for the sh shell Git runs commands with, so spaces and
+// other special characters in it are kept as they are. A ' inside becomes '\”.
 func shellQuote(s string) string {
-	// single-quote s for POSIX sh with '\'' escaping.
-	return s
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
+// buildRebaseTodo turns a plan into the todo list Git's interactive rebase follows. A reword is a
+// pick followed by an exec line that amends the message from a file: messageFile(i) names the file
+// holding row i's new message.
 func buildRebaseTodo(rows []planRow, messageFile func(i int) string) []rebaseTodoItem {
-	// map pick/fixup/drop/reword (+ exec amend) into rebase todo entries.
-	return nil
+	var items []rebaseTodoItem
+	for i, r := range rows {
+		action := r.action
+		if action == "reword" {
+			action = "pick"
+		}
+		items = append(items, rebaseTodoItem{action: action, hash: r.hash, subject: r.subject})
+		if r.action == "reword" {
+			// --no-verify skips commit hooks; --allow-empty keeps a commit that has no changes left
+			items = append(items, rebaseTodoItem{action: "exec",
+				arg: "git commit --amend --allow-empty --no-verify --quiet -F " + shellQuote(filepath.ToSlash(messageFile(i)))})
+		}
+	}
+	return items
 }
 
+// showRebasePlan prints the plan table, oldest commit first (the order Git replays them in).
 func showRebasePlan(rows []planRow) {
-	// render commit table oldest-first with action notes and colors.
+	cells := make([][]cell, len(rows))
+	for i, r := range rows {
+		color, note, subject := "", "", r.subject
+		switch r.action {
+		case "pick":
+			note = "keep"
+		case "fixup":
+			color = "Cyan"
+			if t := foldTarget(rows, i); t >= 0 {
+				note = fmt.Sprintf("fold into %d (%s)", t+1, rows[t].short)
+			} else {
+				note = "fold into ... (nothing above to fold into!)"
+			}
+		case "drop":
+			color, note = "DarkGray", "drop"
+		case "reword":
+			color, note, subject = "Yellow", "reword", r.message
+		}
+		cells[i] = []cell{{r.short, color}, {truncate(subject, 70), color}, {note, color}}
+	}
+	table("Your commits, oldest first (the order they'll be replayed in):", []string{"Hash", "Message", "Plan"}, cells, true)
 }
 
+// tidyCommits lists the commits to tidy (oldest first) and how to rebase them. base is the commit
+// to start after ("" to decide); count is how many recent commits to take (0 to decide).
 func tidyCommits(root, base string, count int) (rows []planRow, req rebaseRequest, code int, ok bool) {
-	// resolve commit range, load planRow slice, verify linear rewrite safety.
-	return nil, req, 1, false
+	logArgs := []string{"log", "--reverse", "--no-color", "--format=%H%x00%h%x00%s"}
+	switch {
+	case base != "":
+		if !isCommit(root, base) {
+			errBlock(fmt.Sprintf("Error: could not find a commit called '%s'. Aborting.", base))
+			return nil, req, 1, false
+		}
+		if _, code := gitCode(root, "merge-base", "--is-ancestor", base, "HEAD"); code != 0 {
+			errBlock(fmt.Sprintf("Error: '%s' isn't an earlier commit on this branch. To move your commits onto another branch, run: ezgit rebase %s", base, base))
+			return nil, req, 1, false
+		}
+		logArgs = append(logArgs, base+"..HEAD")
+	case count > 0:
+		logArgs = append(logArgs, "-n", strconv.Itoa(count), "HEAD")
+	default:
+		// this branch's own commits, when it has any; otherwise the last few
+		if trunk := resolveTrunk(root); trunk.ok {
+			if n, good := countCommits(root, trunk.remoteName+"..HEAD"); good && n > 0 {
+				logArgs = append(logArgs, trunk.remoteName+"..HEAD")
+				break
+			}
+		}
+		logArgs = append(logArgs, "-n", strconv.Itoa(rebaseTidyDefault), "HEAD")
+	}
+	say("DarkGray", "Listing the commits to tidy: "+displayCommand(logArgs))
+	out, good := git(root, logArgs...)
+	if !good {
+		errBlock("Error: could not list your commits. Aborting.")
+		return nil, req, 1, false
+	}
+	for _, line := range nonEmptyLines(out) {
+		p := strings.SplitN(line, "\x00", 3)
+		if len(p) == 3 {
+			rows = append(rows, planRow{hash: p[0], short: p[1], subject: p[2], action: "pick"})
+		}
+	}
+	if len(rows) == 0 {
+		fmt.Println()
+		say("Green", "Nothing to tidy: there are no commits after that point.")
+		fmt.Println()
+		return nil, req, 0, false
+	}
+
+	req, blockReason, good := rewriteCheck(root, rows[0].short)
+	if !good {
+		errBlock("Error: could not inspect your commits. Aborting.")
+		return nil, req, 1, false
+	}
+	if blockReason != "" {
+		errBlock(fmt.Sprintf("Error: these commits can't be tidied because %s, and a rebase would flatten it.\n"+
+			"Choose a later starting point (ezgit rebase -i <commit>, or -n with a smaller number). Aborting.", blockReason))
+		return nil, req, 1, false
+	}
+	// the rebase must cover exactly the listed commits: e.g. after HEAD~3, but not further back
+	if n, good := countCommits(root, rewriteRange(req)...); !good || n != len(rows) {
+		errBlock("Error: these commits aren't a single straight line of history, so they can't be tidied safely. Aborting.")
+		return nil, req, 1, false
+	}
+	return rows, req, 0, true
 }
 
+// rewriteRange is what a rebase request covers, for rev-list: "<upstream>..HEAD", or all of HEAD.
 func rewriteRange(req rebaseRequest) []string {
-	// return []string{"HEAD"} for root rebase or []string{req.upstream + "..HEAD"}.
-	return nil
+	if req.root {
+		return []string{"HEAD"}
+	}
+	return []string{req.upstream + "..HEAD"}
 }
 
+// rebasePlanFolder is where `ezgit rebase -i` keeps its files for this repository.
 func rebasePlanFolder(root string) (string, bool) {
-	// join state.gitDir with rebasePlanDir.
-	return "", false
+	state, ok := readRepoState(root)
+	if !ok {
+		return "", false
+	}
+	return filepath.Join(state.gitDir, rebasePlanDir), true
 }
 
+// removeRebasePlan deletes the plan folder once a rebase has finished or been cancelled.
 func removeRebasePlan(root string) {
-	// remove rebasePlanFolder if it exists.
+	if dir, ok := rebasePlanFolder(root); ok {
+		os.RemoveAll(dir)
+	}
 }
 
+// tidyBranch is `ezgit rebase -i`: it lists the commits, lets the person plan what happens to each
+// (fold, drop, reword, move), then runs an interactive rebase that follows that plan without
+// opening an editor.
 func tidyBranch(o options, root, base string, count int) int {
-	// interactive edit loop, write todo/messages, run with GIT_SEQUENCE_EDITOR.
+	showTip(o, "Tidying rewrites your recent commits before you share them: fold small fixes into the commit they\n"+
+		"belong to, drop commits you don't want, reword messages, or change the order. Every commit from the first\n"+
+		"one changed onwards gets a new hash, so only tidy commits nobody else has built on.")
+
+	branch, ok := rebaseReady(root)
+	if !ok {
+		return 1
+	}
+	original, req, code, ok := tidyCommits(root, base, count)
+	if !ok {
+		return code
+	}
+	checked, pushed, upstream := commitPushed(root, original[0].hash)
+	if !checked {
+		errBlock("Error: could not check whether your commits have been pushed. Aborting.")
+		return 1
+	}
+
+	// plan
+	rows := append([]planRow(nil), original...)
+	for {
+		fmt.Println()
+		showRebasePlan(rows)
+		if pushed {
+			say("Yellow", fmt.Sprintf("Warning: some of these commits are already on %s; changing them means you'll need to force push.", upstream))
+		}
+		fmt.Println("  f <IDs>    fold into the kept commit above (keeps that commit's message)   d <IDs>  drop")
+		fmt.Println("  r <ID>     reword the message                                              p <IDs>  keep as is")
+		fmt.Println("  m <ID> <position>  move a commit, e.g. 'm 4 1'")
+		line, got := prompt("Input an instruction, 'g' to go ahead with the plan, or 'q' to quit, and press enter")
+		if !got {
+			line = "q"
+		}
+		cmd, problem := parsePlanCommand(line, len(rows))
+		if problem != "" {
+			say("Red", "Error: "+problem)
+			continue
+		}
+		switch cmd.verb {
+		case "q":
+			fmt.Println("Quit. Your commits were not changed.")
+			fmt.Println()
+			return 0
+		case "r":
+			i := cmd.ids[0] - 1
+			say("Gray", "Current message: "+rows[i].subject)
+			msg, got := prompt("Input the new message (leave blank to keep the current one), and press enter")
+			if msg = strings.TrimSpace(msg); got && msg != "" && msg != rows[i].subject {
+				rows[i].action, rows[i].message = "reword", msg
+			}
+			continue
+		case "g":
+		default:
+			rows = applyPlanCommand(rows, cmd)
+			continue
+		}
+		// "g": check the plan before running it
+		if problem := rebasePlanProblem(rows); problem != "" {
+			say("Red", "Error: "+problem)
+			continue
+		}
+		if !rebasePlanChanged(original, rows) {
+			fmt.Println()
+			say("Green", "Nothing to do: the plan leaves every commit as it is.")
+			fmt.Println()
+			return 0
+		}
+		break
+	}
+
+	// write the todo list (and any new messages) where Git can copy it from
+	dir, ok := rebasePlanFolder(root)
+	if !ok {
+		errBlock("Error: could not find the .git folder. Aborting.")
+		return 1
+	}
+	os.RemoveAll(dir)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		errBlock("Error: could not create " + dir + ": " + err.Error())
+		return 1
+	}
+	messageFile := func(i int) string { return filepath.Join(dir, fmt.Sprintf("message-%d.txt", i+1)) }
+	for i, r := range rows {
+		if r.action == "reword" {
+			if err := os.WriteFile(messageFile(i), []byte(r.message+"\n"), 0o644); err != nil {
+				errBlock("Error: could not save the new message: " + err.Error())
+				return 1
+			}
+		}
+	}
+	todoPath := filepath.Join(dir, "todo")
+	if err := os.WriteFile(todoPath, []byte(formatRebaseTodo(buildRebaseTodo(rows, messageFile))), 0o644); err != nil {
+		errBlock("Error: could not save the plan: " + err.Error())
+		return 1
+	}
+
+	dirty, ok := trackedChanges(root)
+	if !ok {
+		errBlock("Error: failed to read git status. Aborting.")
+		return 1
+	}
+	req.interactive, req.autostash = true, dirty > 0
+	args := req.args()
+	// Git asks a "sequence editor" to edit its todo list; copying our plan over it does the editing.
+	// GIT_EDITOR=true keeps messages as they are instead of opening an editor for them.
+	env := []string{"GIT_SEQUENCE_EDITOR=cp " + shellQuote(filepath.ToSlash(todoPath)), "GIT_EDITOR=true"}
+	fmt.Println()
+	say("DarkGray", "Tidying your commits: "+displayCommand(args))
+	if !runGitEnv(root, env, args...) {
+		return explainRebaseStop(root)
+	}
+	removeRebasePlan(root)
+
+	kept := 0
+	for _, r := range rows {
+		if r.action != "drop" && r.action != "fixup" {
+			kept++
+		}
+	}
+	fmt.Println()
+	say("Green", fmt.Sprintf("Tidied the commits on '%s'.", branch))
+	fmt.Println()
+	if _, ok := recentCommits(root, min(kept, rebasePreviewLimit), "Your commits now:", "", nil); !ok {
+		return 1
+	}
+	if pushed {
+		fmt.Println()
+		adviseForcePush()
+	}
+	fmt.Println()
 	return 0
 }
 
