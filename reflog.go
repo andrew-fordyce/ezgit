@@ -50,16 +50,89 @@ func commitsOffBranches(root string, hashes []string) (off map[string]bool, ok b
 
 // ---------- acting on an entry ----------
 
+// reflogNewBranch puts a new branch at the entry's commit, so it is safe again (and easy to find).
+// Nothing about the current branch changes.
 func reflogNewBranch(root string, e reflogEntry) int {
-	// prompt for branch name (default "recovered-" + shortHash(e.hash)), validate ref format,
-	// ensure branch doesn't already exist, and run `git branch <name> <e.hash>`.
-	return 1
+	suggested := "recovered-" + shortHash(e.hash)
+	name, got := prompt(fmt.Sprintf("Input a name for the new branch, [blank] = default: %s, or 'q' to quit, and press enter", suggested))
+	name = normalizedBranchName(name)
+	switch {
+	case !got || strings.EqualFold(name, "q"):
+		fmt.Println("Quit. Nothing was changed.")
+		fmt.Println()
+		return 0
+	case name == "":
+		name = suggested
+	}
+	if _, c := gitCode(root, "check-ref-format", "--branch", name); c != 0 {
+		errBlock(fmt.Sprintf("Error: '%s' isn't a valid branch name. Aborting.", name))
+		return 1
+	}
+	if refExists(root, "refs/heads/"+name) {
+		errBlock(fmt.Sprintf("Error: a branch called '%s' already exists. Choose another name. Aborting.", name))
+		return 1
+	}
+	args := []string{"branch", name, e.hash}
+	say("DarkGray", "Creating the branch: "+displayCommand(args))
+	if !runGit(root, args...) {
+		errBlock(fmt.Sprintf("Error: git could not create the branch '%s'. Aborting.", name))
+		return 1
+	}
+	fmt.Println()
+	say("Green", fmt.Sprintf("Created the branch '%s' at %s (%s).", name, shortHash(e.hash), e.subject))
+	fmt.Println("Your current branch hasn't changed. To start working on the new one, run:")
+	say("Magenta", "git switch "+name)
+	fmt.Println()
+	return 0
 }
 
+// reflogMoveBranch moves the current branch (or a detached HEAD) to the entry's commit with
+// `git reset --keep`, after making a backup branch of where it is now. --keep leaves uncommitted
+// changes alone, and refuses (changing nothing) if one of them would be overwritten.
 func reflogMoveBranch(root, current string, e reflogEntry, gained, lost int) int {
-	// check refuseDuringOperation, warn about lost/gained commits and upstream divergence,
-	// confirm with user, create backup branch via createBackupBranch(root, "HEAD"), and run `git reset --keep <e.hash>`.
-	return 1
+	if !refuseDuringOperation(root, "moving the branch") {
+		return 1
+	}
+	fmt.Println()
+	if lost > 0 {
+		say("Yellow", fmt.Sprintf("%d commit(s) now on %s won't be on it any more. A backup branch keeps them, and they stay in this list too.", lost, current))
+	}
+	if gained > 0 {
+		say("Gray", fmt.Sprintf("%d commit(s) will come back onto %s.", gained, current))
+	}
+	if upstream := upstreamOf(root, ""); upstream != "" {
+		countRaw, countCode := gitCode(root, "rev-list", "--count", e.hash+".."+upstream)
+		if count, _ := strconv.Atoi(strings.TrimSpace(countRaw)); countCode == 0 && count > 0 {
+			say("Red", fmt.Sprintf("Warning: %d of the commits leaving %s are already on '%s'. Afterwards your branch and the remote will disagree, and pushing will need --force.", count, current, upstream))
+		}
+	}
+	fmt.Println("Your uncommitted changes are kept. If one of them would be overwritten, Git stops without changing anything.")
+	fmt.Println()
+	if !confirmYes(fmt.Sprintf("Move %s to %s (%s)?", current, shortHash(e.hash), truncate(e.subject, 50))) {
+		fmt.Println("Quit. Nothing was changed.")
+		fmt.Println()
+		return 0
+	}
+
+	backup, ok := createBackupBranch(root, "HEAD")
+	if !ok {
+		errBlock("Error: could not create a backup branch, so nothing was moved. Aborting.")
+		return 1
+	}
+	args := []string{"reset", "--keep", e.hash}
+	say("DarkGray", "Moving "+current+": "+displayCommand(args))
+	if !runGit(root, args...) {
+		errBlock(fmt.Sprintf("Error: Git refused to move %s (its message above says why), so nothing was changed.", current))
+		fmt.Println("This usually means an uncommitted change would be overwritten. Commit it (ezgit commit) or put it aside (ezgit stash), then try again.")
+		fmt.Printf("The backup branch '%s' isn't needed; delete it with: git branch -D %s\n", backup, backup)
+		fmt.Println()
+		return 1
+	}
+	fmt.Println()
+	say("Green", fmt.Sprintf("%s is now at %s (%s).", current, shortHash(e.hash), e.subject))
+	fmt.Printf("Where it was before is saved as the branch '%s' (and in this list), so you can always go back.\n", backup)
+	fmt.Println()
+	return 0
 }
 
 // ---------- the command ----------
