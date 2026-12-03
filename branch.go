@@ -18,9 +18,9 @@ import (
 const branchDateLayout = "2006-01-02 15:04:05"
 
 type branchChoice struct {
-	ref, display, kind string
-	date               time.Time
-	current            bool
+	ref, display, kind, name string
+	date                     time.Time
+	current                  bool
 }
 
 func parseBranchDate(s string) time.Time {
