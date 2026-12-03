@@ -1,7 +1,7 @@
 // remote.go - `ezgit remote`: see which remotes (copies of this repository on a server, such as
 // GitHub) are set up, and add a new one.
 //
-//	ezgit remote                          list the remotes and their URLs
+//	ezgit remote    					  list the remotes, then add, remove, rename, re-point, prune, show or fix one from a prompt
 //	ezgit remote add                      add a remote, asking for its name and URL
 //	ezgit remote add origin https://...   add the remote 'origin' with that URL
 //	ezgit remote prune [name]             delete your copies of branches that were deleted on the server
@@ -19,7 +19,7 @@ import (
 
 // showRemotes prints a table of the configured remotes. The push URL column only appears when some
 // remote pushes somewhere different from where it fetches, which is unusual.
-func showRemotes(remotes []remoteInfo) {
+func showRemotes(remotes []remoteInfo, ids bool) {
 	splitPush := false
 	for _, r := range remotes {
 		if r.pushURL != "" && r.pushURL != r.fetchURL {
@@ -37,7 +37,92 @@ func showRemotes(remotes []remoteInfo) {
 			rows[i] = append(rows[i], cell{r.pushURL, ""})
 		}
 	}
-	table("Remotes:", headers, rows, false)
+	table("Remotes:", headers, rows, ids)
+}
+
+// remoteMenu is what plain `ezgit remote` does: show the remotes, then take one letter (optionally
+// followed by a remote ID, e.g. "d 2") to add, remove, rename, re-point, prune, show or fix the
+// default branch of one.
+func remoteMenu(root string, remotes []remoteInfo) int {
+	if len(remotes) == 0 {
+		fmt.Println("This repository has no remotes yet, so it only exists on your computer.")
+	} else {
+		showRemotes(remotes, true)
+	}
+
+	fmt.Println()
+	if len(remotes) == 0 {
+		say("DarkGray", "Switches: you can input 'a' to add a remote (e.g. an empty GitHub repository)")
+	} else {
+		say("DarkGray", "Switches: 'a' add a remote, 'd' remove, 'r' rename, 'u' change its URL, 'p' prune deleted branches, 's' show what the server has, 'h' fix its default branch")
+		say("DarkGray", "Add a remote ID to skip the question, e.g. 'd 2'. To change only the push URL, run: ezgit remote set-url --push")
+	}
+	line, got := prompt("Input a switch, or 'q' to quit, and press enter")
+	fmt.Println()
+	fields := strings.Fields(strings.ToLower(line))
+	if !got || len(fields) == 0 || fields[0] == "q" {
+		fmt.Println("Quit.")
+		return 0
+	}
+	if len(fields) > 2 {
+		errBlock("Error: too many values. Use a letter, then optionally a remote ID, e.g. 'd 2'. Aborting.")
+		return 1
+	}
+	letter := fields[0]
+
+	if letter == "a" {
+		if len(fields) > 1 {
+			errBlock("Error: 'a' adds a new remote, so it doesn't take a remote ID. Aborting.")
+			return 1
+		}
+		return addRemote(root, "", "", remotes)
+	}
+
+	if !strings.Contains("drupsh", letter) || len(letter) != 1 {
+		errBlock(fmt.Sprintf("Error: Invalid input '%s'. Aborting.", letter))
+		return 1
+	}
+	if len(remotes) == 0 {
+		errBlock("Error: there are no remotes yet, so the only switch is 'a'. Aborting.")
+		return 1
+	}
+
+	// which remote? an ID typed after the letter, otherwise ask (the table is already on screen)
+	answer := ""
+	if len(fields) > 1 {
+		answer = fields[1]
+	} else if len(remotes) == 1 {
+		answer = "1" // nothing to choose between
+	} else {
+		a, got := prompt("Input the ID of the remote, or 'q' to quit, and press enter")
+		fmt.Println()
+		answer = strings.TrimSpace(a)
+		if !got || answer == "" || strings.EqualFold(answer, "q") {
+			fmt.Println("Quit.")
+			return 0
+		}
+	}
+	id, err := strconv.Atoi(answer)
+	if err != nil || id < 1 || id > len(remotes) {
+		errBlock(fmt.Sprintf("Error: Invalid remote ID '%s' (1-%d). Aborting.", answer, len(remotes)))
+		return 1
+	}
+	name := remotes[id-1].name
+
+	switch letter {
+	case "d":
+		return removeRemote(root, name, remotes)
+	case "r":
+		return renameRemote(root, name, "", remotes)
+	case "u":
+		return setRemoteURL(root, name, "", false, remotes)
+	case "p":
+		return pruneRemote(root, name, remotes)
+	case "s":
+		return showRemote(root, name, remotes)
+	default: // "h"
+		return setRemoteHead(root, name, "", remotes)
+	}
 }
 
 // remoteAddRequest is one `git remote add <name> <url>`.
@@ -514,7 +599,7 @@ func runRemote(args []string) int {
 		}
 		limit, known := remoteActionArgs[action]
 		if !known {
-			return usageError(fmt.Sprintf("unknown remote action '%s'; use add, remove, rename or set-url, or no action to list", pos[0]))
+			return usageError(fmt.Sprintf("unknown remote action '%s'; use add, remove, rename, set-url, prune, show or set-head, or no action for the menu", pos[0]))
 		}
 		if len(pos)-1 > limit {
 			return usageError(fmt.Sprintf("'ezgit remote %s' takes at most %d argument(s)", action, limit))
@@ -557,12 +642,5 @@ func runRemote(args []string) int {
 		return setRemoteHead(root, arg(1), arg(2), remotes)
 	}
 
-	if len(remotes) == 0 {
-		fmt.Println("This repository has no remotes yet, so it only exists on your computer.")
-		fmt.Println("To connect it to a server (e.g. an empty GitHub repository), run:")
-		say("Magenta", "ezgit remote add origin <URL>")
-		return 0
-	}
-	showRemotes(remotes)
-	return 0
+	return remoteMenu(root, remotes)
 }
