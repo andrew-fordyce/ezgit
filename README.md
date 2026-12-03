@@ -70,7 +70,7 @@ git grew the same way: each command came first, and shared helpers were pulled o
 
 -->
 
-6. Commands that change files: <!-- commit, unstage, stash, clean, rm, mv, --> undo.
+6. Commands that change files: <!-- commit, unstage, stash, clean, rm, mv, undo. -->
 7. Remotes: init, clone, remote, tag, <!-- fetch, pull, push. --> 
 8. Operations that can stop halfway
 
@@ -79,6 +79,9 @@ git grew the same way: each command came first, and shared helpers were pulled o
     Then build <!--merge,--> cherry-pick, rebase and reflog.
 
 9. Last and hardest: hunks and patches for add -p and unstage -p (gitpatch.go and hunkpick.go).
+10. sort out the undo structure, back when i wrote the powershell, i rolled together all the undo
+  options into one lump, but i think splitting out revert and reset would be better, i could still 
+  wrap them in a helpful undo function that still controls the flow and picks files
 
 Suggested order
 
