@@ -38,19 +38,60 @@ type rebaseRequest struct {
 }
 
 func (r rebaseRequest) args() []string {
-	// assemble ["rebase", ...] from flags, --onto, and --root or upstream.
-	return []string{"rebase"}
+	args := []string{"rebase"}
+	if r.interactive {
+		args = append(args, "--interactive")
+	}
+	if r.autosquash {
+		args = append(args, "--autosquash")
+	}
+	if r.autostash {
+		args = append(args, "--autostash")
+	}
+	if r.onto != "" {
+		args = append(args, "--onto", r.onto)
+	}
+	if r.root {
+		return append(args, "--root")
+	}
+	if r.upstream != "" {
+		args = append(args, r.upstream)
+	}
+	return args
 }
 
 // ---------- shared with commit --fixup and pull ----------
 
 func rewriteCheck(root, oldest string) (base rebaseRequest, blockReason string, ok bool) {
-	// inspect parent count of oldest and merges in oldest..HEAD.
-	return base, "", false
+	parentLine, good := git(root, "rev-list", "--parents", "-n", "1", oldest)
+	if !good || strings.TrimSpace(parentLine) == "" {
+		return base, "", false
+	}
+	parentCount := len(strings.Fields(parentLine)) - 1
+	if parentCount == 0 {
+		base.root = true
+	} else {
+		base.upstream = oldest + "~1"
+	}
+
+	mergesOut, good := git(root, "rev-list", "--merges", oldest+"..HEAD")
+	if !good {
+		return base, "", false
+	}
+	switch {
+	case parentCount > 1:
+		blockReason = fmt.Sprintf("commit %s is a merge commit", oldest)
+	case len(nonEmptyLines(mergesOut)) > 0:
+		blockReason = fmt.Sprintf("there is a merge commit between %s and your latest commit", oldest)
+	}
+	return base, blockReason, true
 }
 
 func adviseForcePush() {
-	// explain why rewritten pushed commits need ezgit push --force.
+	fmt.Println("Some of the rewritten commits were already on the remote, so a normal push will be rejected. To update it, run:")
+	say("Magenta", "ezgit push --force")
+	fmt.Println("It uses git push --force-with-lease, which (unlike a plain --force) refuses to overwrite the remote")
+	fmt.Println("if someone else has pushed to the branch since you last fetched.")
 }
 
 func explainRebaseStop(root string) int {
@@ -181,7 +222,7 @@ func abortRebase(root string) int {
 
 // ---------- the command ----------
 
-func runRebaseCommand(args []string) int {
+func runRebase(args []string) int {
 	fs, o := flagsFor("rebase", "[branch | -i [commit]]")
 	var interactive bool
 	fs.BoolVar(&interactive, "i", false, "tidy up this branch's commits: fold, drop, reword or reorder them")
@@ -198,6 +239,38 @@ func runRebaseCommand(args []string) int {
 	if len(pos) == 1 {
 		name = strings.TrimSpace(pos[0])
 	}
+
+	steps := 0
+	for _, picked := range []bool{*cont, *skip, *abort} {
+		if picked {
+			steps++
+		}
+	}
+	switch {
+	case steps > 1:
+		return usageError("use only one of --continue, --skip and --abort")
+	case steps == 1 && (name != "" || interactive || *count != 0):
+		return usageError("--continue, --skip and --abort don't take a branch or other options")
+	case *count < 0:
+		return usageError("-n must be at least 1")
+	case *count > 0 && !interactive:
+		return usageError("-n only applies with -i")
+	case *count > 0 && name != "":
+		return usageError("with -i, give a starting commit or -n, not both")
+	}
+
+	root := preflight()
+	switch {
+	case *cont:
+		return continueRebase(root)
+	case *skip:
+		return skipRebase(root)
+	case *abort:
+		return abortRebase(root)
+	case interactive:
+		return tidyBranch(*o, root, name, *count)
+	}
+	return rebaseOntoBranch(*o, root, name)
 
 	// validate conflicting flags (-n with non-interactive or base, multiple step flags).
 	_ = o
