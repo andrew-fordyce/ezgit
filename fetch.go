@@ -1,4 +1,8 @@
-// fetch.go - `ezgit fetch`: download new commits, branches and tags without touching your branches.
+// fetch.go - `ezgit fetch`: downloads new commits, branches and tags from a remote without changing
+// any of your own branches, then shows what arrived and how your branch now compares.
+//
+// It also holds the fetch primitives every other command uses (fetchRequest, runFetch), so that
+// "fetch before doing X" is built and displayed the same way everywhere.
 package main
 
 import (
@@ -8,38 +12,21 @@ import (
 	"strings"
 )
 
-// fetchRequest describes one `git fetch`. The zero value is a plain `git fetch`, which fetches
-// the current branch's upstream remote (or origin).
+// ---------- building and running a fetch ----------
+
+// fetchRequest describes one `git fetch`. The zero value is a plain `git fetch`, which fetches the
+// current branch's upstream remote (or origin).
 type fetchRequest struct {
 	remote   string   // which remote to fetch; ignored when all is true
 	refspecs []string // optional branches to fetch from remote, e.g. "main"
 	all      bool     // --all: fetch every remote
 	prune    bool     // --prune: delete remote-tracking branches that no longer exist on the remote
-	tags     bool     // --tags: fetch every tag, not only those pointing into fetched history
+	tags     bool     // --tags: fetch every tag, not only tags pointing into fetched history
 	quiet    bool     // --quiet: hide Git's progress output
 }
 
-// refChangeKind says what a fetch did to one remote branch or tag.
-type refChangeKind string
-
-const (
-	refAdded   refChangeKind = "New"
-	refUpdated refChangeKind = "Updated"
-	refForced  refChangeKind = "Rewritten"
-	refDeleted refChangeKind = "Deleted"
-)
-
-// refChange is one ref that differs between two snapshots.
-type refChange struct {
-	kind    refChangeKind
-	ref     gitRef // the ref after the fetch (before it, for deletions)
-	oldHash string // empty for new refs
-	added   int
-	removed int
-}
-
-// args turns the request into git arguments. Options come before the remote name, because
-// anything after the remote is treated as a refspec.
+// args turns the request into git arguments. Options come before the remote name, which Git
+// requires (anything after the remote is treated as a refspec).
 func (f fetchRequest) args() []string {
 	args := []string{"fetch"}
 	if f.all {
@@ -54,12 +41,56 @@ func (f fetchRequest) args() []string {
 	if f.quiet {
 		args = append(args, "--quiet")
 	}
-	// --all and a remote name can't be combined, so --all wins
+	// --all and a remote name can't be combined, so --all wins.
 	if !f.all && f.remote != "" {
 		args = append(args, f.remote)
 		args = append(args, f.refspecs...)
 	}
 	return args
+}
+
+// runFetch prints what is about to run (prefixed with why), then runs it with Git's own messages
+// visible. It returns whether the fetch succeeded; each caller decides whether a failure is fatal.
+func runFetch(root, purpose string, f fetchRequest) bool {
+	args := f.args()
+	say("DarkGray", purpose+": "+displayCommand(args))
+	return runGit(root, args...)
+}
+
+// chooseFetchRemote picks the remote for a fetch with no remote named: the remote your branch
+// tracks, otherwise the default remote (origin, or the only remote). It returns "" when neither
+// exists, meaning the caller should fetch every remote.
+func chooseFetchRemote(remotes []remoteInfo, upstreamRemote string) string {
+	names := remoteNames(remotes)
+	if upstreamRemote != "" && slices.Contains(names, upstreamRemote) {
+		return upstreamRemote
+	}
+	// pickDefaultRemote guesses "origin" even when it doesn't exist, so double-check it.
+	if guess := pickDefaultRemote(remotes); slices.Contains(names, guess) {
+		return guess
+	}
+	return ""
+}
+
+// ---------- what changed ----------
+
+// refChangeKind says what a fetch did to one remote branch or tag.
+type refChangeKind string
+
+const (
+	refAdded   refChangeKind = "New"
+	refUpdated refChangeKind = "Updated"
+	refForced  refChangeKind = "Rewritten" // force-pushed: some old commits are no longer on it
+	refDeleted refChangeKind = "Deleted"
+)
+
+// refChange is one ref that differs between two snapshots.
+type refChange struct {
+	kind    refChangeKind
+	ref     gitRef // the ref after the fetch (before it, for deletions)
+	oldHash string // empty for new refs
+	added   int    // commits now on the ref that weren't before
+	removed int    // commits that were on the ref but no longer are (forced updates only)
 }
 
 // snapshotRefs records the remote-tracking branches and tags, keyed by full name. Symbolic refs
@@ -78,7 +109,8 @@ func snapshotRefs(root string) (map[string]gitRef, bool) {
 	return snap, true
 }
 
-// diffRefSnapshots lists refs that were added, moved or deleted between two snapshots, sorted.
+// diffRefSnapshots lists refs that were added, moved, or deleted between two snapshots, sorted by
+// name. Moved refs are reported as refUpdated; countRefChange later decides whether they were forced.
 func diffRefSnapshots(before, after map[string]gitRef) []refChange {
 	var changes []refChange
 	for name, now := range after {
@@ -95,7 +127,7 @@ func diffRefSnapshots(before, after map[string]gitRef) []refChange {
 			changes = append(changes, refChange{kind: refDeleted, ref: old, oldHash: old.hash})
 		}
 	}
-	// map iteration order is random in Go, so sort for a stable table
+	// Map iteration order is random in Go, so sort for a stable, readable table.
 	sort.Slice(changes, func(i, j int) bool {
 		a, b := changes[i].ref, changes[j].ref
 		if a.kind != b.kind {
@@ -166,6 +198,8 @@ func refChangeRows(changes []refChange) [][]cell {
 	return rows
 }
 
+// ---------- after the fetch ----------
+
 // currentBranchTracking reads the checked-out branch's upstream comparison from for-each-ref,
 // which (unlike readTracking) can also say the upstream branch was deleted ("gone").
 func currentBranchTracking(root string) (branch string, t trackingInfo) {
@@ -214,20 +248,16 @@ func reportTrackingAfterFetch(root string) {
 	}
 }
 
-// runFetch prints what is about to run (prefixed with why), then runs it with git's own output
-// visible. It returns whether the fetch succeeded; each caller decides if a failure is fatal.
-func runFetch(root, purpose string, f fetchRequest) bool {
-	args := f.args()
-	say("DarkGray", purpose+": "+displayCommand(args))
-	return runGit(root, args...)
-}
+// ---------- the command ----------
 
+// runFetchCommand fetches one remote (or all of them), then reports what changed and how the
+// current branch compares with its upstream. It never changes local branches or files.
 func runFetchCommand(args []string) int {
 	fs, o := flagsFor("fetch", "[remote] [branch...]")
 	all := fs.Bool("all", false, "fetch from every remote")
 	prune := fs.Bool("prune", false, "also delete remote-tracking branches that were deleted on the remote")
 	tags := fs.Bool("tags", false, "fetch every tag from the remote")
-	// -1 allows any number of positional arguments (a remote, then branches)
+	// -1 allows any number of positional arguments (a remote, then branches).
 	pos, code, ok := parseFlagsPos(fs, args, -1)
 	if !ok {
 		return code
@@ -308,6 +338,7 @@ func runFetchCommand(args []string) int {
 			say("DarkGray", "Tip: add --prune to also remove branches that were deleted on the remote.")
 		}
 	}
+
 	reportTrackingAfterFetch(root)
 	fmt.Println()
 	return 0

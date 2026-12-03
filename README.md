@@ -75,7 +75,7 @@ git grew the same way: each command came first, and shared helpers were pulled o
 
 8. Operations that can stop halfway
 
-    Detect <!--a merge,--> rebase, cherry-pick or revert in progress (gitstate.go).
+    Detect <!--a merge,rebase, --> cherry-pick or revert in progress (gitstate.go).
     Add the conflict advice (conflicts.go).
     Then build <!--merge,--> cherry-pick, rebase and reflog.
 
