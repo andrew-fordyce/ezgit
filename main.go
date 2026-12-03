@@ -42,6 +42,7 @@ var commands = []command{
 	{"clone", "clone a repository from a URL", runClone},
 	{"remote", "manage remotes", runRemote},
 	{"tag", "create or list tags", runTag},
+	{"rebase", "interactively rebase your branch onto another", runRebase},
 }
 
 func usage(w io.Writer) {

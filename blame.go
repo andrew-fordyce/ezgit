@@ -1,13 +1,12 @@
-// blame.go - `ezgit blame`: find who last changed each line of a file. Port of a Git blame workflow.
+// blame.go - `ezgit blame`: shows who last changed each line of a file, in which commit, and when.
 //
-//	ezgit blame                choose a tracked file, then blame the working-tree version
-//	ezgit blame README.md       blame a file matching README.md
-//	ezgit blame -L 10,40        only blame lines 10 through 40
-//	ezgit blame -w              ignore whitespace-only changes
-//	ezgit blame --moves         credit moved or copied lines to their original commit
-//	ezgit blame --rev main      blame the file as it existed at main
+//	ezgit blame README.md            every line, grouped under the commit that last changed it
+//	ezgit blame main.go -L 10,40     only lines 10 to 40 ("10," means line 10 to the end)
+//	ezgit blame readme               not an exact path? choose from the tracked files containing "readme"
+//	ezgit blame main.go --rev v1.0   the file as it was at v1.0 (any commit, branch or tag)
+//	ezgit blame main.go -w --moves   ignore re-indenting, and follow lines moved or copied from elsewhere
 //
-// The file and commit are then used to display blame blocks, with an option to inspect each commit.
+// After the lines it lists the commits involved, newest first; pick one to see what it changed.
 package main
 
 import (
@@ -17,255 +16,12 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 )
 
+// blameFilePickLimit is how many matching files the file picker lists.
 const blameFilePickLimit = 40
 
-// blameRequest describes one `git blame`.
-type blameRequest struct {
-	revision string // blame the file as it was in this commit; "" means the working tree version
-	path     string
-	// only blame lines lineStart to lineEnd (1-based, inclusive). 0 means "from the top" and
-	// "to the end" respectively, so leaving both at 0 blames the whole file.
-	lineStart, lineEnd int
-	ignoreWhitespace   bool // -w: a change that only re-indented a line doesn't count
-	detectMoves        bool // -M -C: credit lines moved or copied (within or between files) to where they came from
-}
-
-// args builds the git command for the request. --porcelain gives output parseBlamePorcelain can read
-func (r blameRequest) args() []string {
-	args := []string{"blame", "--line-porcelain"}
-
-	if r.ignoreWhitespace {
-		args = append(args, "-w")
-	}
-	if r.detectMoves {
-		args = append(args, "-M", "-C")
-	}
-	if r.lineStart > 0 || r.lineEnd > 0 {
-		start := ""
-		end := ""
-
-		if r.lineStart > 0 {
-			start = strconv.Itoa(r.lineStart)
-		}
-		if r.lineEnd > 0 {
-			end = strconv.Itoa(r.lineEnd)
-		}
-		if start == "" {
-			start = "1"
-		}
-		args = append(args, "-L", start+","+end)
-	}
-	if r.revision != "" {
-		args = append(args, r.revision)
-	}
-	return append(args, "--", r.path)
-}
-
-// blameCommit is a commit that last changed one or more lines of a blamed file. It is shared
-// by all of that commit's lines.
-type blameCommit struct {
-	hash              string
-	author, committer person
-	summary           string // the commit subject
-	boundary          bool   // the oldest commit blame looked at; lines may be older still
-}
-
-// blameLine is one line of the file and the commit it came from.
-type blameLine struct {
-	commit    *blameCommit
-	origLine  int    // line number in that commit
-	finalLine int    // line number in the blamed version of the file
-	filename  string // the file's name in that commit, which differs after a rename
-	text      string
-}
-
-// parseBlamePorcelain reads `git blame --porcelain` (or --line-porcelain) output. Git describes
-// each commit in full only the first time it appears, so later lines reuse the same blameCommit.
-func parseBlamePorcelain(raw string) []blameLine {
-	var lines []blameLine
-	commits := map[string]*blameCommit{}
-	var current *blameCommit
-	var pending blameLine
-	filenames := map[string]string{} // latest filename seen for each commit
-	expectHeader := true
-
-	for _, line := range strings.Split(raw, "\n") {
-		if strings.HasPrefix(line, "\t") {
-			pending.text = line[1:]
-			pending.commit = current
-			if current != nil {
-				pending.filename = filenames[current.hash]
-			}
-			lines = append(lines, pending)
-			expectHeader = true
-			continue
-		}
-		if line == "" {
-			continue
-		}
-		if expectHeader {
-			// "<hash> <original line> <final line> [<lines in group>]"
-			fields := strings.Fields(line)
-			if len(fields) < 3 {
-				continue
-			}
-			current = commits[fields[0]]
-			if current == nil {
-				current = &blameCommit{hash: fields[0]}
-				commits[fields[0]] = current
-			}
-			pending = blameLine{}
-			pending.origLine, _ = strconv.Atoi(fields[1])
-			pending.finalLine, _ = strconv.Atoi(fields[2])
-			expectHeader = false
-			continue
-		}
-		if current == nil {
-			continue
-		}
-		key, value, _ := strings.Cut(line, " ")
-		switch key {
-		case "author":
-			current.author.name = value
-		case "author-mail":
-			current.author.email = strings.Trim(value, "<>")
-		case "author-time":
-			current.author.when = unixTime(value)
-		case "author-tz":
-			current.author.when = current.author.when.In(parseGitZone(value))
-		case "committer":
-			current.committer.name = value
-		case "committer-mail":
-			current.committer.email = strings.Trim(value, "<>")
-		case "committer-time":
-			current.committer.when = unixTime(value)
-		case "committer-tz":
-			current.committer.when = current.committer.when.In(parseGitZone(value))
-		case "summary":
-			current.summary = value
-		case "boundary":
-			current.boundary = true
-		case "filename":
-			filenames[current.hash] = value
-		}
-	}
-	return lines
-}
-
-// unixTime reads seconds since 1970, as blame reports times.
-func unixTime(seconds string) time.Time {
-	n, err := strconv.ParseInt(seconds, 10, 64)
-	if err != nil {
-		return time.Time{}
-	}
-	return time.Unix(n, 0)
-}
-
-// isUncommitted reports whether these lines aren't in any commit yet. When the working tree
-// version is blamed, Git gives such lines the all-zero hash "0000000000000000000000000000000000000000".
-func (c *blameCommit) isUncommitted() bool {
-	if c == nil || c.hash == "" {
-		return true
-	}
-	return strings.Trim(c.hash, "0") == ""
-}
-
-// blameBlock is a run of neighbouring lines that came from the same commit, which is how blame
-// is usually shown: the commit once, then its lines.
-type blameBlock struct {
-	commit             *blameCommit
-	startLine, endLine int // first and last line numbers in the blamed file (inclusive)
-	lines              []blameLine
-}
-
-// groupBlame joins neighbouring lines from the same commit into blocks, in file order.
-func groupBlame(lines []blameLine) []blameBlock {
-	var blocks []blameBlock
-	for _, l := range lines {
-		// carry on the last block only if it's the same commit and this line follows straight on
-		if n := len(blocks); n > 0 && blocks[n-1].commit == l.commit && blocks[n-1].endLine+1 == l.finalLine {
-			blocks[n-1].endLine = l.finalLine
-			blocks[n-1].lines = append(blocks[n-1].lines, l)
-			continue
-		}
-		blocks = append(blocks, blameBlock{commit: l.commit, startLine: l.finalLine, endLine: l.finalLine, lines: []blameLine{l}})
-	}
-	return blocks
-}
-
-// printBlame prints each block of lines under the commit that last changed them, e.g.
-//
-//	1a2b3c4  2026-12-01  andrew-fordyce  add a hello print line
-//	  12 | fmt.Println("hello")
-func printBlame(blocks []blameBlock) {
-	width := 1
-	for _, b := range blocks {
-		width = max(width, len(strconv.Itoa(b.endLine)))
-	}
-	for _, b := range blocks {
-		printBlameHeader(b.commit)
-		for _, l := range b.lines {
-			// %*d pads the number to width, so the "|" lines up
-			sayInline("DarkGray", fmt.Sprintf("  %*d | ", width, l.finalLine))
-			fmt.Println(l.text)
-		}
-	}
-}
-
-// printBlameHeader prints the line that introduces a block: the commit, its date, author and message.
-func printBlameHeader(c *blameCommit) {
-	if c == nil || c.isUncommitted() {
-		say("Yellow", "Not committed yet (your own changes)")
-		return
-	}
-	sayInline("Yellow", shortHash(c.hash)+"  ")
-	sayInline("DarkGray", c.author.when.Format("2006-01-02")+"  ")
-	sayInline("Cyan", truncate(c.author.name, 25)+"  ")
-	say("Gray", truncate(c.summary, 70))
-}
-
-// blameShare is one commit's part in a blamed file.
-type blameShare struct {
-	commit   *blameCommit
-	lines    int    // how many of the blamed lines it last changed
-	filename string // the file's name in that commit, which differs if it was renamed since
-}
-
-// blameShares counts the lines each commit last changed, newest commit first. Lines that aren't
-// committed yet are counted separately in uncommitted.
-func blameShares(lines []blameLine) (shares []blameShare, uncommitted int) {
-	index := map[*blameCommit]int{}
-	for _, l := range lines {
-		if l.commit == nil || l.commit.isUncommitted() {
-			uncommitted++
-			continue
-		}
-		i, seen := index[l.commit]
-		if !seen {
-			i = len(shares)
-			index[l.commit] = i
-			shares = append(shares, blameShare{commit: l.commit, filename: l.filename})
-		}
-		shares[i].lines++
-	}
-	// SliceStable keeps commits with the same time in file order
-	sort.SliceStable(shares, func(a, b int) bool {
-		return shares[a].commit.author.when.After(shares[b].commit.author.when)
-	})
-	return shares, uncommitted
-}
-
-// blameFile runs the blame described by req and parses the result.
-func blameFile(root string, req blameRequest) ([]blameLine, bool) {
-	out, ok := git(root, req.args()...)
-	if !ok {
-		return nil, false
-	}
-	return parseBlamePorcelain(out), true
-}
+// ---------- choosing the file and lines ----------
 
 // parseLineRange reads the -L option: "10,40" (lines 10 to 40), "10," (line 10 to the end), ",40"
 // (the top to line 40), "10-40", or "10" (just line 10). A 0 means "not limited" on that side, so
@@ -404,6 +160,72 @@ func chooseBlameFile(root, revision, query string) (file string, code int, ok bo
 	}
 	return shown[index], 0, true
 }
+
+// ---------- showing the result ----------
+
+// printBlameHeader prints the line that introduces a block: the commit, its date, author and message.
+func printBlameHeader(c *blameCommit) {
+	if c == nil || c.isUncommitted() {
+		say("Yellow", "Not committed yet (your own changes)")
+		return
+	}
+	sayInline("Yellow", shortHash(c.hash)+"  ")
+	sayInline("DarkGray", c.author.when.Format("2006-01-02")+"  ")
+	sayInline("Cyan", truncate(c.author.name, 25)+"  ")
+	say("Gray", truncate(c.summary, 70))
+}
+
+// printBlame prints each block of lines under the commit that last changed them, e.g.
+//
+//	1a2b3c4  2024-05-01  Jane Doe  Fix the greeting
+//	  12 | fmt.Println("hello")
+func printBlame(blocks []blameBlock) {
+	width := 1
+	for _, b := range blocks {
+		width = max(width, len(strconv.Itoa(b.endLine)))
+	}
+	for _, b := range blocks {
+		printBlameHeader(b.commit)
+		for _, l := range b.lines {
+			// %*d pads the number to width, so the "|" lines up
+			sayInline("DarkGray", fmt.Sprintf("  %*d | ", width, l.finalLine))
+			fmt.Println(l.text)
+		}
+	}
+}
+
+// blameShare is one commit's part in a blamed file.
+type blameShare struct {
+	commit   *blameCommit
+	lines    int    // how many of the blamed lines it last changed
+	filename string // the file's name in that commit, which differs if it was renamed since
+}
+
+// blameShares counts the lines each commit last changed, newest commit first. Lines that aren't
+// committed yet are counted separately in uncommitted.
+func blameShares(lines []blameLine) (shares []blameShare, uncommitted int) {
+	index := map[*blameCommit]int{}
+	for _, l := range lines {
+		if l.commit == nil || l.commit.isUncommitted() {
+			uncommitted++
+			continue
+		}
+		i, seen := index[l.commit]
+		if !seen {
+			i = len(shares)
+			index[l.commit] = i
+			shares = append(shares, blameShare{commit: l.commit, filename: l.filename})
+		}
+		shares[i].lines++
+	}
+	// SliceStable keeps commits with the same time in file order
+	sort.SliceStable(shares, func(a, b int) bool {
+		return shares[a].commit.author.when.After(shares[b].commit.author.when)
+	})
+	return shares, uncommitted
+}
+
+// ---------- the command ----------
 
 // runBlame shows who last changed each line of a file, then lets the person look at the commits
 // involved. Returns the exit code.
