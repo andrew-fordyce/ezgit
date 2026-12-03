@@ -10,6 +10,9 @@ import (
 // cherryPickPreviewLimit is how many of the chosen commits the preview lists before summarising.
 const cherryPickPreviewLimit = 20
 
+// cherryPickListLimit is how many of a branch's newest commits the picker lists by default.
+const cherryPickListLimit = 30
+
 // cherryPickRequest describes one `git cherry-pick`.
 type cherryPickRequest struct {
 	commits      []string // the commits (or ranges like "a..b") to copy, oldest first
@@ -161,6 +164,8 @@ func runCherryPickCommand(args []string) int {
 	cont := fs.Bool("continue", false, "carry on once every conflict is resolved and staged")
 	skip := fs.Bool("skip", false, "leave out the commit the cherry-pick stopped on and carry on with the rest")
 	abort := fs.Bool("abort", false, "cancel the cherry-pick and put everything back as it was before it")
+	from := fs.String("from", "", "choose from the commits on this branch that yours doesn't have")
+	limit := fs.Int("n", cherryPickListLimit, "how many of the branch's newest commits to list")
 	pos, code, ok := logParseArgs(fs, args, -1)
 	if !ok {
 		return code
@@ -192,6 +197,126 @@ func runCherryPickCommand(args []string) int {
 	return cherryPick(*o, root, req)
 }
 
+// cherryCommit is one line of `git cherry -v`: a commit on another branch, and whether an
+// equivalent change is already on yours (compared by content, so a copy with a new hash counts).
+type cherryCommit struct {
+	hash, subject string
+	applied       bool // "-" in git's output: the same change is already on your branch
+}
+
+// parseGitCherry reads `git cherry -v` output, one "+ <hash> <subject>" or "- <hash> <subject>"
+// per line. Lines in any other shape are skipped.
+func parseGitCherry(raw string) []cherryCommit {
+	var out []cherryCommit
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		sign, rest, ok := strings.Cut(line, " ")
+		if !ok || (sign != "+" && sign != "-") {
+			continue
+		}
+		hash, subject, _ := strings.Cut(strings.TrimSpace(rest), " ")
+		out = append(out, cherryCommit{hash: hash, subject: strings.TrimSpace(subject), applied: sign == "-"})
+	}
+	return out
+}
+
+// listCherries lists the commits on head that aren't on upstream, oldest first, marking the
+// ones whose change upstream already has.
+func listCherries(root, upstream, head string) (commits []cherryCommit, ok bool) {
+	out, ok := git(root, "cherry", "-v", upstream, head)
+	if !ok {
+		return nil, false
+	}
+	return parseGitCherry(out), true
+}
+
+// chooseCherries lists the commits on a branch (from, or one chosen from a list when from is
+// empty) that the current branch doesn't have, and lets the person choose which to copy. It
+// returns their full hashes, oldest first, or ok=false with an exit code when there is nothing to do.
+func chooseCherries(root, into, from string, limit int) (hashes []string, code int, ok bool) {
+	if from == "" {
+		ref, code, picked := pickOtherBranch(root, "Branches you can copy commits from:", "There are no other branches to cherry-pick from.")
+		if !picked {
+			return nil, code, false
+		}
+		from = ref
+	} else {
+		remotes, _ := listRemotes(root)
+		resolved, found := resolveMergeTarget(root, from, remotes, false)
+		if !found {
+			errBlock(fmt.Sprintf("Error: could not find a branch called '%s'. Check the name (ezgit switch lists your branches). Aborting.", from))
+			return nil, 1, false
+		}
+		from = resolved
+	}
+
+	say("DarkGray", fmt.Sprintf("Finding the commits on %s that %s doesn't have: git cherry -v HEAD %s", from, into, from))
+	cherries, listed := listCherries(root, "HEAD", from)
+	if !listed {
+		errBlock(fmt.Sprintf("Error: could not compare %s with %s. Aborting.", into, from))
+		return nil, 1, false
+	}
+	available := 0
+	for _, c := range cherries {
+		if !c.applied {
+			available++
+		}
+	}
+	if available == 0 {
+		fmt.Println()
+		say("Green", fmt.Sprintf("Nothing to cherry-pick: every commit on %s is already on %s.", from, into))
+		fmt.Println()
+		return nil, 0, false
+	}
+
+	// list the newest `limit` of them, still oldest first, which is the order they'd be copied in
+	skipped := max(0, len(cherries)-limit)
+	shown := cherries[skipped:]
+	rows := make([][]cell, len(shown))
+	for i, c := range shown {
+		color, note := "", ""
+		if c.applied {
+			color, note = "DarkGray", "already on "+into
+		}
+		rows[i] = []cell{{shortHash(c.hash), color}, {truncate(c.subject, 70), color}, {note, "DarkGray"}}
+	}
+	table(fmt.Sprintf("Commits on %s that %s doesn't have, oldest first:", from, into), []string{"Hash", "Message", "Note"}, rows, true)
+	if skipped > 0 {
+		say("DarkGray", fmt.Sprintf("(%d older commit(s) aren't listed; use -n to list more.)", skipped))
+	}
+
+	line, got := prompt("Input the IDs of the commits to copy (e.g. 2 or 1-3 5), 'a' for all of them, or 'q' to quit, and press enter")
+	answer := strings.TrimSpace(line)
+	if !got || strings.EqualFold(answer, "q") {
+		fmt.Println("Quit. Nothing was copied.")
+		fmt.Println()
+		return nil, 0, false
+	}
+	all := strings.EqualFold(answer, "a")
+	ids, reason := resolveSelection(expandAllSelection(answer, len(shown)), len(shown))
+	if reason != "" {
+		errBlock("Error: " + reason + " Aborting.")
+		return nil, 1, false
+	}
+	for _, id := range ids {
+		c := shown[id-1]
+		if c.applied {
+			if all {
+				continue // 'a' means every commit that isn't already there
+			}
+			errBlock(fmt.Sprintf("Error: ID %d (%s) is already on %s, so copying it would change nothing. Leave it out. Aborting.", id, shortHash(c.hash), into))
+			return nil, 1, false
+		}
+		hashes = append(hashes, c.hash)
+	}
+	if len(hashes) == 0 {
+		errBlock("Error: no commits were chosen. Aborting.")
+		return nil, 1, false
+	}
+	fmt.Println()
+	return hashes, 0, true
+}
+
 // cherryPick checks it is safe, previews the commits, asks for confirmation, then copies them.
 func cherryPick(o options, root string, req cherryPickRequest) int {
 	showTip(o, "Cherry-picking copies commits from another branch onto the one you're on.\n"+
@@ -211,7 +336,14 @@ func cherryPick(o options, root string, req cherryPickRequest) int {
 		into = "HEAD (detached)"
 	}
 
-	// 2. which commits?
+	// 2. which commits? the ones named, or chosen from a branch
+	if len(req.commits) == 0 {
+		hashes, code, ok := chooseCherries(root, into, from, limit)
+		if !ok {
+			return code
+		}
+		req.commits = hashes
+	}
 	if p := req.problem(); p != "" {
 		return usageError(p)
 	}
