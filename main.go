@@ -43,6 +43,7 @@ var commands = []command{
 	{"remote", "manage remotes", runRemote},
 	{"tag", "create or list tags", runTag},
 	{"rebase", "interactively rebase your branch onto another", runRebase},
+	{"cherry-pick", "copy commits from another branch", runCherryPick},
 }
 
 func usage(w io.Writer) {
