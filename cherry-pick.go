@@ -404,6 +404,15 @@ func cherryPick(o options, root string, req cherryPickRequest) int {
 
 	// 5. confirm, then copy
 	fmt.Println()
+	if req.noCommit {
+		say("Gray", fmt.Sprintf("--no-commit: the changes will be applied to %s and staged, but not committed, so you can edit or combine them first.", into))
+	} else {
+		say("Gray", fmt.Sprintf("Each commit will be copied onto %s as a new commit with the same changes and message.", into))
+	}
+	if req.recordOrigin {
+		say("Gray", "-x: each copy's message will end with \"(cherry picked from commit ...)\" naming the original.")
+	}
+	fmt.Println()
 	if !confirmYes(fmt.Sprintf("Copy %d commit(s) onto %s?", len(targets), into)) {
 		fmt.Println("Quit. Nothing was copied.")
 		fmt.Println()
@@ -415,7 +424,20 @@ func cherryPick(o options, root string, req cherryPickRequest) int {
 		return explainCherryPickStop(root)
 	}
 	fmt.Println()
+	if req.noCommit {
+		say("Green", fmt.Sprintf("Applied the changes from %d commit(s) to %s, without committing them.", len(targets), into))
+		fmt.Println("Review them (ezgit diff), then commit them by running:")
+		say("Magenta", "ezgit commit")
+		fmt.Println("Or throw them away by running:")
+		say("Magenta", "git reset --merge")
+		fmt.Println()
+		return 0
+	}
 	say("Green", fmt.Sprintf("Copied %d commit(s) onto %s.", len(targets), into))
+	fmt.Println()
+	if _, ok := recentCommits(root, min(len(targets), cherryPickPreviewLimit), "The newest commits on "+into+":", "", nil); !ok {
+		return 1
+	}
 	fmt.Println()
 	return 0
 }
