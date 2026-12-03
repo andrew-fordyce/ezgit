@@ -42,43 +42,30 @@ git grew the same way: each command came first, and shared helpers were pulled o
 
 <!--
 1. The minimum that runs
-
     Create go.mod and main.go: read the first word after ezgit and call the matching function.
     Write a git() helper that runs Git and returns its output and whether it worked, as in common.go.
     Add preflight() to check that you're inside a repository.
     You'll learn packages, functions that return two values, how Go handles errors, and os/exec for running programs.
-
 2. data structure: ezgit status 
-
     Create the entry struct, and parseStatus to read git status --porcelain=v1 -z.
     Add coloured output (called it say), then the table renderer.
     Write the first table-driven test. The parser is a pure function, so it's the easiest thing to test.
-
 3. Keyboard input: ezgit add
-
     Add prompt, then resolveSelection, which turns "1-3 5 ^2" into a list of IDs.
     That grammar is an ideal exercise: small, tricky and fully testable. Copy its tests from common_test.go first, then write code until they pass.
-
 4. Flags: flagsFor, parseFlags and --no-tip.
-
 5. Commands that only read
-
     diff: fileDelta and numstat.
     log: reading commits and dates. 
     branch and switch: gitRef and for-each-ref.
     show and blame.
-
 6. Commands that change files: commit, unstage, stash, clean, rm, mv, undo.
 7. Remotes: init, clone, remote, tag, fetch, pull, push.
-
--->
-
 8. Operations that can stop halfway
-
     Detect a merge,rebase, cherry-pick or revert in progress (gitstate.go).
     Add the conflict advice (conflicts.go).
     Then build merge,cherry-pick, rebase and reflog.
-
+-->
 9. Last and hardest: hunks and patches for add -p and unstage -p (gitpatch.go and hunkpick.go).
 10. sort out the undo structure, back when i wrote the powershell, i rolled together all the undo
   options into one lump, but i think splitting out revert and reset would be better, i could still 
