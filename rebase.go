@@ -22,12 +22,18 @@ import (
 	"strings"
 )
 
-const (
-	rebasePreviewLimit = 20
-	rebaseTidyDefault  = 10
-	rebasePlanDir      = "ezgit-rebase"
-)
+// rebasePreviewLimit is how many commits the previews list before summarising.
+const rebasePreviewLimit = 20
 
+// rebaseTidyDefault is how many recent commits `ezgit rebase -i` offers when the branch has no
+// commits of its own to start from (e.g. you're working directly on main).
+const rebaseTidyDefault = 10
+
+// rebasePlanDir is the folder inside .git where `ezgit rebase -i` keeps its todo list and new
+// commit messages while the rebase runs. Git ignores anything it doesn't know about in .git.
+const rebasePlanDir = "ezgit-rebase"
+
+// rebaseRequest describes one `git rebase`.
 type rebaseRequest struct {
 	upstream    string
 	onto        string
@@ -37,6 +43,7 @@ type rebaseRequest struct {
 	autostash   bool
 }
 
+// args builds the git command for the request, e.g. ["rebase", "--autostash", "main"].
 func (r rebaseRequest) args() []string {
 	args := []string{"rebase"}
 	if r.interactive {
@@ -62,6 +69,10 @@ func (r rebaseRequest) args() []string {
 
 // ---------- shared with commit --fixup and pull ----------
 
+// rewriteCheck works out how to rebase every commit from oldest up to HEAD: what to give
+// `git rebase` (oldest's parent, or --root when oldest is the very first commit), and whether
+// it's safe. blockReason is "" when it is; otherwise it says why not: a rebase flattens merge
+// commits, so a merge anywhere in that stretch would be lost. ok is false when git failed.
 func rewriteCheck(root, oldest string) (base rebaseRequest, blockReason string, ok bool) {
 	parentLine, good := git(root, "rev-list", "--parents", "-n", "1", oldest)
 	if !good || strings.TrimSpace(parentLine) == "" {
@@ -87,6 +98,8 @@ func rewriteCheck(root, oldest string) (base rebaseRequest, blockReason string, 
 	return base, blockReason, true
 }
 
+// adviseForcePush explains that commits which were already pushed, and have now been rewritten,
+// need a force push to update the remote.
 func adviseForcePush() {
 	fmt.Println("Some of the rewritten commits were already on the remote, so a normal push will be rejected. To update it, run:")
 	say("Magenta", "ezgit push --force")
@@ -99,20 +112,165 @@ func explainRebaseStop(root string) int {
 	return 1
 }
 
+// rebaseReady checks the things every rebase needs before it starts: a branch with commits, and
+// no other operation half-finished. It returns the branch name, or ok=false after explaining.
 func rebaseReady(root string) (branch string, ok bool) {
-	// check refuseDuringOperation, unborn HEAD, and detached HEAD.
-	return "", false
+	// checked first: a stopped rebase leaves HEAD detached, and that's the better thing to explain
+	if !refuseDuringOperation(root, "starting a rebase") {
+		return "", false
+	}
+	head := readHead(root)
+	switch {
+	case head.unborn:
+		errBlock("Error: this branch has no commits yet, so there is nothing to rebase. Make a first commit, then try again.")
+		return "", false
+	case head.detached:
+		errBlock("Error: you are not on a branch (detached HEAD). Switch to the branch you want to rebase (ezgit switch), then try again.")
+		return "", false
+	}
+	return head.branch, true
 }
 
+// trackedChanges counts uncommitted changes to tracked files (untracked files don't get in a
+// rebase's way). ok is false when git status failed.
 func trackedChanges(root string) (n int, ok bool) {
-	// count entries in readStatus where code != "??".
-	return 0, false
+	dirty, ok := readStatus(root)
+	if !ok {
+		return 0, false
+	}
+	for _, e := range dirty {
+		if e.code != "??" {
+			n++
+		}
+	}
+	return n, true
 }
 
 // ---------- replaying onto another branch ----------
 
+// rebaseOntoBranch is `ezgit rebase [branch]`: it replays the current branch's own commits on top
+// of another branch's latest commit, after previewing what moves and asking for confirmation.
 func rebaseOntoBranch(o options, root, name string) int {
-	// resolve target branch, check ahead/behind & merges, preview, confirm, run.
+	showTip(o, "Rebasing replays the commits on your branch, one by one, on top of another branch, as if you had\n"+
+		"started your work from its latest commit. The history stays a straight line, but every replayed commit\n"+
+		"gets a new hash, so only rebase commits nobody else has built on. (ezgit merge joins branches without rewriting.)")
+
+	branch, ok := rebaseReady(root)
+	if !ok {
+		return 1
+	}
+
+	// 1. which branch to rebase onto?
+	target := name
+	if target == "" {
+		ref, code, picked := pickOtherBranch(root, "Branches you can rebase "+branch+" onto:", "There are no other branches to rebase onto.")
+		if !picked {
+			return code
+		}
+		target = ref
+	} else {
+		remotes, _ := listRemotes(root)
+		resolved, found := resolveMergeTarget(root, name, remotes, false)
+		if !found {
+			errBlock(fmt.Sprintf("Error: could not find a branch called '%s'. Check the name (ezgit switch lists your branches). Aborting.", name))
+			return 1
+		}
+		target = resolved
+	}
+	if target == branch {
+		errBlock(fmt.Sprintf("Error: '%s' is the branch you're on, so there is nothing to rebase onto. Choose another branch. Aborting.", branch))
+		return 1
+	}
+
+	// 2. how far apart are they? ahead = your commits to replay; behind = new commits on target
+	ahead, behind, ok := aheadBehind(root, "HEAD", target)
+	if !ok {
+		errBlock(fmt.Sprintf("Error: could not compare %s with %s. Aborting.", branch, target))
+		return 1
+	}
+	if behind == 0 {
+		fmt.Println()
+		say("Green", fmt.Sprintf("Nothing to do: '%s' already contains every commit on '%s'.", branch, target))
+		fmt.Println()
+		return 0
+	}
+	if merges, _ := countCommits(root, "--merges", target+"..HEAD"); merges > 0 {
+		errBlock(fmt.Sprintf("Error: %d of your commits are merge commits, and a rebase would flatten them (losing how the branches were joined).\n"+
+			"Bring in '%s' with a merge instead by running: ezgit merge %s", merges, target, target))
+		return 1
+	}
+
+	// 3. preview: what is new on target, and which of your commits will be replayed on top of it
+	fmt.Println()
+	shown := min(behind, rebasePreviewLimit)
+	title := fmt.Sprintf("New commits on %s that %s will be moved on top of (%d):", target, branch, behind)
+	if behind > shown {
+		title = fmt.Sprintf("The newest %d of %d new commits on %s that %s will be moved on top of:", shown, behind, target, branch)
+	}
+	if _, ok := recentCommits(root, shown, title, "HEAD.."+target, nil); !ok {
+		return 1
+	}
+	pushed, upstream := false, ""
+	if ahead > 0 {
+		fmt.Println()
+		shown = min(ahead, rebasePreviewLimit)
+		title = fmt.Sprintf("Your commits on %s that will be replayed (%d):", branch, ahead)
+		if ahead > shown {
+			title = fmt.Sprintf("The newest %d of your %d commits on %s that will be replayed:", shown, ahead, branch)
+		}
+		if _, ok := recentCommits(root, shown, title, target+"..HEAD", nil); !ok {
+			return 1
+		}
+		// the oldest replayed commit is an ancestor of the rest, so if any were pushed, it was
+		oldest, _ := git(root, "rev-list", "--reverse", target+"..HEAD")
+		if first := nonEmptyLines(oldest); len(first) > 0 {
+			var checked bool
+			checked, pushed, upstream = commitPushed(root, first[0])
+			if !checked {
+				errBlock("Error: could not check whether your commits have been pushed. Aborting.")
+				return 1
+			}
+		}
+	}
+
+	// 4. uncommitted changes are put aside during the rebase and brought back afterwards
+	dirty, ok := trackedChanges(root)
+	if !ok {
+		errBlock("Error: failed to read git status. Aborting.")
+		return 1
+	}
+
+	// 5. explain, confirm, rebase
+	fmt.Println()
+	if ahead == 0 {
+		say("Gray", fmt.Sprintf("'%s' has no commits of its own, so it will simply move up to match '%s'.", branch, target))
+	} else {
+		say("Gray", fmt.Sprintf("Your %d commit(s) will be replayed, one by one, on top of '%s'. Each gets a new hash.", ahead, target))
+	}
+	if dirty > 0 {
+		say("Gray", fmt.Sprintf("Your uncommitted changes in %d file(s) will be put aside first and brought back afterwards (--autostash).", dirty))
+	}
+	if pushed {
+		say("Yellow", fmt.Sprintf("Warning: some of these commits are already on %s, so afterwards you'll need to force push.", upstream))
+	}
+	fmt.Println()
+	if !confirmYes(fmt.Sprintf("Rebase '%s' onto '%s'?", branch, target)) {
+		fmt.Println("Quit. Your branch was not changed.")
+		fmt.Println()
+		return 0
+	}
+	args := rebaseRequest{upstream: target, autostash: dirty > 0}.args()
+	say("DarkGray", fmt.Sprintf("Replaying your commits on top of %s: %s", target, displayCommand(args)))
+	if !runGit(root, args...) {
+		return explainRebaseStop(root)
+	}
+	fmt.Println()
+	say("Green", fmt.Sprintf("Rebased '%s' onto '%s'.", branch, target))
+	if pushed {
+		fmt.Println()
+		adviseForcePush()
+	}
+	fmt.Println()
 	return 0
 }
 
@@ -222,6 +380,8 @@ func abortRebase(root string) int {
 
 // ---------- the command ----------
 
+// runRebase parses the options and chooses between rebasing onto a branch, tidying commits,
+// and carrying on, skipping or cancelling a rebase in progress. Returns the exit code.
 func runRebase(args []string) int {
 	fs, o := flagsFor("rebase", "[branch | -i [commit]]")
 	var interactive bool
