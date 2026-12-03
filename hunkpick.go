@@ -23,18 +23,45 @@ type hunkChoice struct {
 // --- Part 1: rows & line ranges ---
 
 func hunkRows(files []filePatch) []hunkRow {
-	// emit {file: f, hunk: -1} when !file.canPickHunks(), else one row per hunk.
-	return nil
+	var rows []hunkRow
+	for f, file := range files {
+		if !file.canPickHunks() {
+			rows = append(rows, hunkRow{file: f, hunk: -1})
+			continue
+		}
+		for h := range file.hunks {
+			rows = append(rows, hunkRow{file: f, hunk: h})
+		}
+	}
+	return rows
 }
 
 func wholeFileReason(f filePatch) string {
-	// classify binary, deleted, renamed, modeChange, or fallback "no line changes".
-	return ""
+	switch {
+	case f.binary:
+		return "binary file"
+	case f.isDeleted:
+		return "deleted file"
+	case f.orig != "":
+		return "renamed file"
+	case f.modeChange:
+		return "permissions changed"
+	default:
+		return "no line changes" // for example a new, empty file
+	}
 }
 
 func hunkLines(h diffHunk) string {
-	// format newStart/newCount as "at the start", "after N", single line, or "start-end".
-	return ""
+	switch {
+	case h.newCount == 0 && h.newStart == 0:
+		return "at the start"
+	case h.newCount == 0:
+		return "after " + strconv.Itoa(h.newStart)
+	case h.newCount == 1:
+		return strconv.Itoa(h.newStart)
+	default:
+		return strconv.Itoa(h.newStart) + "-" + strconv.Itoa(h.newStart+h.newCount-1)
+	}
 }
 
 // --- Part 2: display & splitting ---
