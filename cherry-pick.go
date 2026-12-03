@@ -88,16 +88,106 @@ func (c cherryPickRequest) args() []string {
 	return append(args, c.commits...)
 }
 
+// cherryPickInProgress reports whether a cherry-pick is part-way through, printing why not if it
+// isn't. doing describes the step that needs one, e.g. "continue".
+func cherryPickInProgress(root, doing string) bool {
+	state, ok := readRepoState(root)
+	if !ok {
+		errBlock("Error: could not read the repository state. Aborting.")
+		return false
+	}
+	if state.operation() != opCherryPick {
+		fmt.Println()
+		say("Yellow", fmt.Sprintf("There is no cherry-pick in progress, so there is nothing to %s.", doing))
+		fmt.Println()
+		return false
+	}
+	return true
+}
+
+// runCherryPickStep runs a --continue or --skip step, then reports where things stand: done,
+// or stopped again on a later commit.
+func runCherryPickStep(root, purpose string, args []string) int {
+	fmt.Println()
+	say("DarkGray", purpose+": "+displayCommand(args))
+	if !runGit(root, args...) {
+		return explainCherryPickStop(root)
+	}
+	if state, _ := readRepoState(root); state.operation() == opCherryPick {
+		// Git can stop between commits without failing, e.g. when it needs a message checked
+		return explainCherryPickStop(root)
+	}
+	fmt.Println()
+	say("Green", "Cherry-pick complete.")
+	fmt.Println()
+	return 0
+}
+
+func continueCherryPick(root string) int {
+	if !cherryPickInProgress(root, "continue") || !readyToContinue(root, opCherryPick) {
+		return 1
+	}
+	return runCherryPickStep(root, "Carrying on with the cherry-pick", opCherryPick.steps().continueArgs)
+}
+
+func skipCherryPick(root string) int {
+	if !cherryPickInProgress(root, "skip") {
+		return 1
+	}
+	return runCherryPickStep(root, "Skipping the commit it stopped on", opCherryPick.steps().skipArgs)
+}
+
+func abortCherryPick(root string) int {
+	if !cherryPickInProgress(root, "abort") {
+		return 1
+	}
+	args := opCherryPick.steps().abortArgs
+	fmt.Println()
+	say("DarkGray", "Cancelling the cherry-pick: "+displayCommand(args))
+	if !runGit(root, args...) {
+		errBlock("Error: git could not abort the cherry-pick. Aborting.")
+		return 1
+	}
+	say("Green", "Cherry-pick cancelled. Your branch is back to how it was before it started.")
+	fmt.Println()
+	return 0
+}
+
 func runCherryPickCommand(args []string) int {
 	fs, o := flagsFor("cherry-pick", "[commit...]")
 	recordOrigin := fs.Bool("x", false, "end each copy's message with \"(cherry picked from commit ...)\"")
 	noCommit := fs.Bool("no-commit", false, "apply the changes but don't commit them")
 	mainline := fs.Int("mainline", 0, "to copy a merge commit, which of its parents counts as 'before' (usually 1)")
+	cont := fs.Bool("continue", false, "carry on once every conflict is resolved and staged")
+	skip := fs.Bool("skip", false, "leave out the commit the cherry-pick stopped on and carry on with the rest")
+	abort := fs.Bool("abort", false, "cancel the cherry-pick and put everything back as it was before it")
 	pos, code, ok := logParseArgs(fs, args, -1)
 	if !ok {
 		return code
 	}
+	steps := 0
+	for _, picked := range []bool{*cont, *skip, *abort} {
+		if picked {
+			steps++
+		}
+	}
+	switch {
+	case steps > 1:
+		return usageError("use only one of --continue, --skip and --abort")
+	case steps == 1 && (len(pos) > 0 || *recordOrigin || *noCommit || *mainline != 0):
+		return usageError("--continue, --skip and --abort don't take commits or other options")
+	case *mainline < 0:
+		return usageError("--mainline must be 1 or more")
+	}
 	root := preflight()
+	switch {
+	case *cont:
+		return continueCherryPick(root)
+	case *skip:
+		return skipCherryPick(root)
+	case *abort:
+		return abortCherryPick(root)
+	}
 	req := cherryPickRequest{commits: pos, noCommit: *noCommit, mainline: *mainline, recordOrigin: *recordOrigin}
 	return cherryPick(*o, root, req)
 }
@@ -190,12 +280,42 @@ func cherryPick(o options, root string, req cherryPickRequest) int {
 	cmd := req.args()
 	say("DarkGray", "Cherry-picking: "+displayCommand(cmd))
 	if !runGit(root, cmd...) {
-		// placeholder until Step 4
-		errBlock("Error: git stopped the cherry-pick (conflicts, or something in the way). Check 'git status'.")
-		return 1
+		return explainCherryPickStop(root)
 	}
 	fmt.Println()
 	say("Green", fmt.Sprintf("Copied %d commit(s) onto %s.", len(targets), into))
 	fmt.Println()
 	return 0
+}
+
+// explainCherryPickStop explains why a cherry-pick didn't finish, after Git has printed its own
+// message: conflicts to resolve, a copy that ended up empty, or one that couldn't start.
+// It always returns exit code 1.
+func explainCherryPickStop(root string) int {
+	state, _ := readRepoState(root)
+	op := state.operation()
+	if op != opCherryPick {
+		// --no-commit records no cherry-pick in progress, so its conflicts are explained like a
+		// squash merge's: fix them, then commit (or reset)
+		op = opNone
+	}
+	if showConflicts(root, op, "") {
+		return 1
+	}
+	if op == opNone {
+		errBlock("Error: Git could not carry out the cherry-pick (its message above says why).")
+		return 1
+	}
+	// stopped with nothing to resolve: usually a commit whose changes are already on this branch
+	steps := op.steps()
+	fmt.Println()
+	say("Yellow", "The cherry-pick stopped part-way (Git's message above says why).")
+	fmt.Println("If the commit it stopped on has nothing left to copy, leave it out and carry on with the rest by running:")
+	say("Magenta", steps.skipHint())
+	fmt.Println("Once you've sorted it out yourself, carry on by running:")
+	say("Magenta", steps.continueHint())
+	fmt.Println("Or cancel the whole cherry-pick, putting everything back as it was, by running:")
+	say("Magenta", steps.abortHint())
+	fmt.Println()
+	return 1
 }
