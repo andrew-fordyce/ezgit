@@ -68,10 +68,11 @@ git grew the same way: each command came first, and shared helpers were pulled o
     branch and switch: gitRef and for-each-ref.
     show and blame.
 
+6. Commands that change files: commit, unstage, stash, clean, rm, mv, undo.
+7. Remotes: init, clone, remote, tag, fetch, pull, push.
+
 -->
 
-6. Commands that change files: <!-- commit, unstage, stash, clean, rm, mv, undo. -->
-7. Remotes: <!-- init, --> clone, remote, tag, <!-- fetch, pull, push. --> 
 8. Operations that can stop halfway
 
     Detect <!--a merge,--> rebase, cherry-pick or revert in progress (gitstate.go).
@@ -82,22 +83,5 @@ git grew the same way: each command came first, and shared helpers were pulled o
 10. sort out the undo structure, back when i wrote the powershell, i rolled together all the undo
   options into one lump, but i think splitting out revert and reset would be better, i could still 
   wrap them in a helpful undo function that still controls the flow and picks files
-
-Suggested order
-
-<!--
-    The minimum that runs: main.go picks a command, a git() helper runs Git, and preflight() checks you're inside a repository.
-    First data structure, ezgit status: the entry struct and parseStatus, coloured output, then tables. Write your first table-driven test.
-    Keyboard input, ezgit add: prompt, then the "1-3 5 ^2" grammar. It's small, tricky and fully testable, so copy its tests first and write code until they pass.
-    Flags: flagsFor, parseFlags and --no-tip.
-    branching: branch/switch
--->
-    Commands that only read: diff
-    
-    then do show, blame.
-    Commands that change files: <!-- commit, --> unstage, stash, clean, rm, mv, undo.
-    Remotes: init, clone, remote, tag, fetch, pull, push.
-    Operations that can stop halfway: detecting a merge or rebase in progress and the conflict advice, then merge, cherry-pick, rebase, reflog.
-    Last and hardest: hunks and patches for add -p and unstage -p.
-    also log -G and log -g
+11. also log -G and log -g    
 
