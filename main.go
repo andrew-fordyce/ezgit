@@ -41,6 +41,7 @@ var commands = []command{
 	{"init", "create a new repository in a folder", runInit},
 	{"clone", "clone a repository from a URL", runClone},
 	{"remote", "manage remotes", runRemote},
+	{"tag", "create or list tags", runTag},
 }
 
 func usage(w io.Writer) {
