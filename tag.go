@@ -13,61 +13,48 @@ import (
 	"strings"
 )
 
+// runTag is `ezgit tag [name [commit]] [-m message]`. Returns the exit code.
 func runTag(args []string) int {
-	fs, o := flagsFor("tag", "[name] [commit]")
-	message := fs.String("m", "", "a message to attach to the tag (otherwise the tag is lightweight)")
+	fs, o := flagsFor("tag", "[name [commit]]")
+	message := fs.String("m", "", "the tag's message (makes an annotated tag)")
 	pos, code, ok := logParseArgs(fs, args, 2)
 	if !ok {
 		return code
 	}
-	requireGit()
-	showTip(*o, "Tags are permanent names for commits. Unlike a branch, a tag never moves: v1.0 keeps pointing at the same commit forever.\n"+
-		"Tags are often used to mark releases.")
-	if len(pos) == 0 {
-		say("DarkGray", "Listing tags:")
-		out, ok := git("", "tag", "--sort=-creatordate")
-		if !ok {
-			errBlock("Error: git tag failed. Aborting.")
-			return 1
+	// fs.Visit only visits flags that were actually typed, so `-m ""` still counts as given
+	messageGiven := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "m" {
+			messageGiven = true
 		}
-		lines := nonEmptyLines(out)
-		if len(lines) == 0 {
-			say("Yellow", "No tags exist yet.")
-			return 0
-		}
-		for _, line := range lines {
-			fmt.Println(line)
-		}
-		return 0
+	})
+	if len(pos) == 0 && messageGiven {
+		return usageError("-m needs a tag name, e.g. ezgit tag v1.0 -m \"First release\"")
 	}
 
-	name := strings.TrimSpace(pos[0])
-	commit := "HEAD"
-	if len(pos) > 1 {
-		commit = strings.TrimSpace(pos[1])
-	}
-	say("DarkGray", fmt.Sprintf("Tagging commit %s as '%s': git tag -a %s %s -m <message>", commit, name, name, commit))
-	if *message == "" {
-		fmt.Println("Enter a message for the tag (or leave blank for a lightweight tag):")
-		fmt.Print("> ")
-		var input string
-		if _, err := fmt.Scanln(&input); err != nil && err.Error() != "unexpected newline" {
-			errBlock(fmt.Sprintf("Error: could not read your input. Aborting: %v", err))
-			return 1
+	root := preflight()
+	showTip(*o, "A tag is a permanent name for one commit, such as v1.0. Unlike a branch it never moves,\n"+
+		"so it's the usual way to mark a release. Tags are only shared when you push them.")
+
+	if len(pos) > 0 {
+		req := tagRequest{name: strings.TrimSpace(pos[0]), message: strings.TrimSpace(*message)}
+		if len(pos) > 1 {
+			req.commit = strings.TrimSpace(pos[1])
 		}
-		*message = strings.TrimSpace(input)
+		return createTag(root, req, messageGiven)
 	}
-	args = []string{"tag"}
-	if *message != "" {
-		args = append(args, "-a", name, commit, "-m", *message)
-	} else {
-		args = append(args, name, commit)
-	}
-	out, ok := git("", args...)
+
+	say("DarkGray", "Listing tags: git for-each-ref refs/tags")
+	tags, ok := listTags(root)
 	if !ok {
-		errBlock(fmt.Sprintf("Error: git tag failed. Aborting.\n%s", out))
+		errBlock("Error: could not list the tags. Aborting.")
 		return 1
 	}
-	say("Green", fmt.Sprintf("Tagged commit %s as '%s'.", commit, name))
+	if len(tags) == 0 {
+		fmt.Println("There are no tags yet. To tag your current commit, run:")
+		say("Magenta", "ezgit tag v1.0")
+		return 0
+	}
+	showTags(tags)
 	return 0
 }
