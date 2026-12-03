@@ -1,6 +1,6 @@
 // tag.go - `ezgit tag`: list tags, or put a tag (a permanent name such as v1.0) on a commit.
 //
-//	ezgit tag                          list the tags, newest first
+//	ezgit tag                          list the tags, then create, delete, rename or push from a prompt
 //	ezgit tag v1.0                     tag your current commit as v1.0 (asks for an optional message)
 //	ezgit tag v1.0 1a2b3c4 -m "First release"   tag that commit, with a message
 //	ezgit tag delete [name]               delete a tag here (and offer to delete it on the server too)
@@ -45,7 +45,7 @@ func (t tagRequest) args() []string {
 }
 
 // showTags prints the tags table, newest first.
-func showTags(tags []gitRef) {
+func showTags(tags []gitRef, ids bool) {
 	rows := make([][]cell, len(tags))
 	for i, t := range tags {
 		kind := "Lightweight"
@@ -55,7 +55,109 @@ func showTags(tags []gitRef) {
 		rows[i] = []cell{{t.name, "Cyan"}, {t.date.Format("2006-01-02"), "Gray"}, {shortHash(t.target), "Yellow"},
 			{kind, "DarkGray"}, {truncate(t.subject, 60), ""}}
 	}
-	table("Tags (newest first):", []string{"Tag", "Date", "Commit", "Type", "Message"}, rows, false)
+	table("Tags (newest first):", []string{"Tag", "Date", "Commit", "Type", "Message"}, rows, ids)
+}
+
+// tagMenu is what plain `ezgit tag` does: show the tags, then take one letter (optionally followed
+// by a tag ID, e.g. "d 2") to create, delete, rename or push.
+func tagMenu(root string) int {
+	say("DarkGray", "Listing tags: git for-each-ref refs/tags")
+	tags, ok := listTags(root)
+	if !ok {
+		errBlock("Error: could not list the tags. Aborting.")
+		return 1
+	}
+	if len(tags) == 0 {
+		fmt.Println("There are no tags yet.")
+	} else {
+		showTags(tags, true)
+	}
+
+	fmt.Println()
+	if len(tags) == 0 {
+		say("DarkGray", "Switches: you can input 'c' to create a tag")
+	} else {
+		say("DarkGray", "Switches: 'c' create a tag, 'd' delete, 'r' rename, 'p' push one to the server. Add a tag ID to skip the question, e.g. 'd 2'")
+	}
+	line, got := prompt("Input a switch, or 'q' to quit, and press enter")
+	fmt.Println()
+	fields := strings.Fields(strings.ToLower(line))
+	if !got || len(fields) == 0 || fields[0] == "q" {
+		fmt.Println("Quit.")
+		return 0
+	}
+	if len(fields) > 2 {
+		errBlock("Error: too many values. Use a letter, then optionally a tag ID, e.g. 'd 2'. Aborting.")
+		return 1
+	}
+	letter := fields[0]
+
+	if letter == "c" {
+		if len(fields) > 1 {
+			errBlock("Error: 'c' creates a new tag, so it doesn't take a tag ID. Aborting.")
+			return 1
+		}
+		return createFromMenu(root)
+	}
+
+	verbs := map[string]string{"d": "delete", "r": "rename", "p": "push"}
+	verb, known := verbs[letter]
+	if !known {
+		errBlock(fmt.Sprintf("Error: Invalid input '%s'. Aborting.", letter))
+		return 1
+	}
+	if len(tags) == 0 {
+		errBlock("Error: there are no tags yet, so the only switch is 'c'. Aborting.")
+		return 1
+	}
+
+	answer := ""
+	if len(fields) > 1 {
+		answer = fields[1]
+	} else {
+		a, got := prompt(fmt.Sprintf("Input the ID of the tag to %s, or 'q' to quit, and press enter", verb))
+		fmt.Println()
+		answer = strings.TrimSpace(a)
+		if !got || answer == "" || strings.EqualFold(answer, "q") {
+			fmt.Println("Quit.")
+			return 0
+		}
+	}
+	id, err := strconv.Atoi(answer)
+	if err != nil || id < 1 || id > len(tags) {
+		errBlock(fmt.Sprintf("Error: Invalid tag ID '%s' (1-%d). Aborting.", answer, len(tags)))
+		return 1
+	}
+	name := tags[id-1].name
+
+	switch letter {
+	case "d":
+		return deleteTag(root, name, "")
+	case "r":
+		return renameTag(root, name, "", "")
+	default:
+		return pushTag(root, name, "")
+	}
+}
+
+// createFromMenu asks for a name (and optionally a commit), then hands over to createTag, which
+// checks them and asks for the message.
+func createFromMenu(root string) int {
+	a, got := prompt("Input a name for the new tag (e.g. v1.0), or 'q' (or blank) to quit, and press enter")
+	fmt.Println()
+	name := strings.TrimSpace(a)
+	if !got || name == "" || strings.EqualFold(name, "q") {
+		fmt.Println("Quit.")
+		return 0
+	}
+	c, got := prompt("Input the commit to tag, [blank] = your current commit, or 'q' to quit, and press enter")
+	fmt.Println()
+	commit := strings.TrimSpace(c)
+	if !got || strings.EqualFold(commit, "q") {
+		fmt.Println("Quit.")
+		return 0
+	}
+	return createTag(root, tagRequest{name: name, commit: commit}, false)
 }
 
 // chooseTag returns the tag named, or lists the tags and asks when no name was given.
@@ -79,7 +181,7 @@ func chooseTag(root, name, doing string) (t gitRef, code int, ok bool) {
 		errBlock(fmt.Sprintf("Error: there is no tag called '%s'. Run 'ezgit tag' to see the tags. Aborting.", name))
 		return gitRef{}, 1, false
 	}
-	showTags(tags)
+	showTags(tags, true)
 	answer, got := prompt(fmt.Sprintf("Input the ID of the tag to %s, or 'q' to quit, and press enter", doing))
 	fmt.Println()
 	answer = strings.TrimSpace(answer)
@@ -431,17 +533,5 @@ func runTag(args []string) int {
 		return createTag(root, req, messageGiven)
 	}
 
-	say("DarkGray", "Listing tags: git for-each-ref refs/tags")
-	tags, ok := listTags(root)
-	if !ok {
-		errBlock("Error: could not list the tags. Aborting.")
-		return 1
-	}
-	if len(tags) == 0 {
-		fmt.Println("There are no tags yet. To tag your current commit, run:")
-		say("Magenta", "ezgit tag v1.0")
-		return 0
-	}
-	showTags(tags)
-	return 0
+	return tagMenu(root)
 }
