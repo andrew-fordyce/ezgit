@@ -4,11 +4,11 @@ package git
 // gitCommand creates an exec.Cmd for Git, optionally rooted at a repository.
 // Keeping this setup in one place prevents captured and interactive commands
 // from gradually handling the -C argument differently.
-func gitCommand(root string, args ...string) *exec.Cmd {
+func gitCommand(root string, args ...string) *Cmd {
 	if root != "" {
 		args = append([]string{"-C", root}, args...)
 	}
-	return exec.Command("git", args...)
+	return Command("git", args...)
 }
 
 // gitCode runs a git command, inside repo `root` when given, and returns its captured output and
@@ -18,11 +18,11 @@ func gitCode(root string, args ...string) (string, int) {
 	if root != "" {
 		args = append([]string{"-C", root}, args...)
 	}
-	out, err := exec.Command("git", args...).Output()
+	out, err := Command("git", args...).Output()
 	if err == nil {
 		return string(out), 0
 	}
-	var exitErr *exec.ExitError
+	var exitErr *ExitError
 	if errors.As(err, &exitErr) {
 		return string(out), exitErr.ExitCode()
 	}
@@ -46,14 +46,14 @@ func runGit(root string, args ...string) bool {
 
 // runGitQuiet is runGit with git's normal output thrown away (error messages are still shown).
 func runGitQuiet(root string, args ...string) bool {
-	cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+	cmd := Command("git", append([]string{"-C", root}, args...)...)
 	cmd.Stdin, cmd.Stderr = os.Stdin, os.Stderr
 	return cmd.Run() == nil
 }
 
 // runGitEnv is runGit with extra environment variables (KEY=value) set for that one command.
 func runGitEnv(root string, extraEnv []string, args ...string) bool {
-	cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+	cmd := Command("git", append([]string{"-C", root}, args...)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if len(extraEnv) > 0 {
 		cmd.Env = append(os.Environ(), extraEnv...) // for duplicate names, the last one wins
@@ -76,7 +76,7 @@ func displayCommand(args []string) string {
 
 // preflight checks git is installed and we're inside a working tree, and returns the repo root.
 func preflight() string {
-	if _, err := exec.LookPath("git"); err != nil {
+	if _, err := LookPath("git"); err != nil {
 		fail("Error: 'git' command not found in this session PATH. Aborting.",
 			"Install Git and/or restart your terminal so 'git' is available, then try again.")
 	}
@@ -89,4 +89,14 @@ func preflight() string {
 		fail("Error: could not resolve the repository root. Aborting.")
 	}
 	return root
+}
+
+// gitInput runs a git command that reads from standard input, such as `git apply -` ("-" means
+// "read the patch from standard input"), and feeds it input. It returns everything git printed
+// (normal output and error messages together, so a failure can be explained) and whether it worked.
+func gitInput(root, input string, args ...string) (string, bool) {
+	cmd := gitCommand(root, args...)
+	cmd.Stdin = strings.NewReader(input)
+	out, err := cmd.CombinedOutput()
+	return string(out), err == nil
 }

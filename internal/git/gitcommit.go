@@ -145,18 +145,18 @@ func commitFiles(root, hash string, parents []string) ([]fileDelta, bool) {
 var patchFormatArgs = []string{"--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/"}
 
 // filePatch is one file's section of a patch: its path(s) and changed hunks.
-type filePatch struct {
+type FilePatch struct {
 	gitPath
 	header     []string // the lines before the first hunk, from "diff --git" on, kept to write back
 	isNew      bool     // "new file mode": the file didn't exist before
 	isDeleted  bool     // "deleted file mode": the file is gone afterwards
 	modeChange bool     // "old mode"/"new mode": its permissions changed (e.g. it became executable)
 	binary     bool     // Git shows no line changes for binary files
-	hunks      []diffHunk
+	hunks      []DiffHunk
 }
 
 // diffHunk is one "@@ -oldStart,oldCount +newStart,newCount @@ section" block.
-type diffHunk struct {
+type DiffHunk struct {
 	oldStart, oldCount int
 	newStart, newCount int
 	section            string // the function or heading Git shows after the @@, if any
@@ -183,10 +183,10 @@ var hunkHeader = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@
 
 // parseUnifiedDiff reads patch output from `git diff`/`git show` run with patchFormatArgs.
 // Combined merge diffs (@@@) are not supported; compare a merge with one parent instead.
-func parseUnifiedDiff(raw string) []filePatch {
-	var files []filePatch
-	var file *filePatch
-	var hunk *diffHunk
+func parseUnifiedDiff(raw string) []FilePatch {
+	var files []FilePatch
+	var file *FilePatch
+	var hunk *DiffHunk
 	oldLeft, newLeft := 0, 0 // lines still expected in the current hunk
 	oldNo, newNo := 0, 0
 	minusPath := ""
@@ -238,7 +238,7 @@ func parseUnifiedDiff(raw string) []filePatch {
 
 		switch {
 		case strings.HasPrefix(line, "diff --git "):
-			files = append(files, filePatch{header: []string{line}})
+			files = append(files, FilePatch{header: []string{line}})
 			file, hunk, minusPath = &files[len(files)-1], nil, ""
 			file.path = pathFromDiffGitLine(strings.TrimPrefix(line, "diff --git "))
 		case file == nil:
@@ -271,7 +271,7 @@ func parseUnifiedDiff(raw string) []filePatch {
 			if m == nil {
 				continue
 			}
-			h := diffHunk{oldCount: 1, newCount: 1, section: m[5]}
+			h := DiffHunk{oldCount: 1, newCount: 1, section: m[5]}
 			h.oldStart, _ = strconv.Atoi(m[1])
 			h.newStart, _ = strconv.Atoi(m[3])
 			// A missing count means 1, as in "@@ -3 +3 @@".

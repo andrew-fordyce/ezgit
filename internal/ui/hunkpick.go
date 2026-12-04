@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"ezgit/internal/git"
 )
 
 // maxHunkPreview is how many lines of a hunk are printed before the rest is cut short.
@@ -25,14 +26,14 @@ type hunkRow struct {
 
 // hunkChoice is what was picked from one file: some of its hunks, or the whole file.
 type hunkChoice struct {
-	file  filePatch
+	file  git.FilePatch
 	hunks []int // positions in file.hunks, when whole is false
 	whole bool
 }
 
 // hunkRows lists the table rows, file by file: one per hunk, or one for a file that has to be
 // handled whole.
-func hunkRows(files []filePatch) []hunkRow {
+func hunkRows(files []git.FilePatch) []hunkRow {
 	var rows []hunkRow
 	for f, file := range files {
 		if !file.canPickHunks() {
@@ -47,7 +48,7 @@ func hunkRows(files []filePatch) []hunkRow {
 }
 
 // wholeFileReason says in a few words why a file can't be picked from hunk by hunk.
-func wholeFileReason(f filePatch) string {
+func wholeFileReason(f git.FilePatch) string {
 	switch {
 	case f.binary:
 		return "binary file"
@@ -65,7 +66,7 @@ func wholeFileReason(f filePatch) string {
 // hunkLines describes where a hunk is in the newer version of the file (the one on disk when
 // staging, the staged one when unstaging), e.g. "10-14". A hunk that only removes lines has no
 // lines left there, so it says which line the removal comes after.
-func hunkLines(h diffHunk) string {
+func hunkLines(h git.DiffHunk) string {
 	switch {
 	case h.newCount == 0 && h.newStart == 0:
 		return "at the start"
@@ -80,7 +81,7 @@ func hunkLines(h diffHunk) string {
 
 // showHunkRow prints one row's preview: the hunk's lines in colour (green added, red removed), or
 // for a whole-file row just why it can't be split.
-func showHunkRow(id int, file filePatch, row hunkRow) {
+func showHunkRow(id int, file git.FilePatch, row hunkRow) {
 	fmt.Println()
 	if row.hunk < 0 {
 		say("Cyan", fmt.Sprintf("ID %d: %s - whole file only (%s)", id, file.path, wholeFileReason(file)))
@@ -110,7 +111,7 @@ func showHunkRow(id int, file filePatch, row hunkRow) {
 
 // hunkTableRows turns the rows into table cells: file, lines, and how many lines were added and
 // removed.
-func hunkTableRows(files []filePatch, rows []hunkRow) [][]cell {
+func hunkTableRows(files []git.FilePatch, rows []hunkRow) [][]cell {
 	cells := make([][]cell, len(rows))
 	for i, row := range rows {
 		file := files[row.file]
@@ -136,7 +137,7 @@ func hunkTableRows(files []filePatch, rows []hunkRow) [][]cell {
 
 // canSplitAny reports whether any hunk in the table has more than one group of changes, so 's'
 // would make a difference.
-func canSplitAny(files []filePatch, rows []hunkRow) bool {
+func canSplitAny(files []git.FilePatch, rows []hunkRow) bool {
 	for _, row := range rows {
 		if row.hunk >= 0 && len(splitHunk(files[row.file].hunks[row.hunk])) > 1 {
 			return true
@@ -146,8 +147,8 @@ func canSplitAny(files []filePatch, rows []hunkRow) bool {
 }
 
 // splitAllHunks returns a copy of files with every hunk that can be split replaced by its pieces.
-func splitAllHunks(files []filePatch) []filePatch {
-	out := make([]filePatch, len(files))
+func splitAllHunks(files []git.FilePatch) []git.FilePatch {
+	out := make([]git.FilePatch, len(files))
 	for i, file := range files {
 		out[i] = file
 		if !file.canPickHunks() {
@@ -163,7 +164,7 @@ func splitAllHunks(files []filePatch) []filePatch {
 }
 
 // groupHunkChoices gathers the picked IDs (1-based, sorted) file by file, in table order.
-func groupHunkChoices(files []filePatch, rows []hunkRow, ids []int) []hunkChoice {
+func groupHunkChoices(files []git.FilePatch, rows []hunkRow, ids []int) []hunkChoice {
 	var choices []hunkChoice
 	at := map[int]int{} // file position -> its place in choices
 	for _, id := range ids {
@@ -186,7 +187,7 @@ func groupHunkChoices(files []filePatch, rows []hunkRow, ids []int) []hunkChoice
 // pickHunks shows the hunks of files and asks which ones to act on (action is "stage" or
 // "unstage"). It returns what was picked, grouped by file. With nothing picked, quit tells
 // whether the person quit ('q') rather than choosing none ('n'); code is 1 after bad input.
-func pickHunks(files []filePatch, action string) (choices []hunkChoice, code int, quit bool) {
+func pickHunks(files []git.FilePatch, action string) (choices []hunkChoice, code int, quit bool) {
 	for {
 		rows := hunkRows(files)
 		for i, row := range rows {
@@ -253,7 +254,7 @@ func pickHunks(files []filePatch, action string) (choices []hunkChoice, code int
 // applyHunkChoices stages the picked hunks (or with reverse unstages them), one file at a time.
 // A whole-file choice runs the git command wholeFile gives for it instead. It stops at the first
 // failure; done is how many choices were completed.
-func applyHunkChoices(root string, choices []hunkChoice, reverse bool, wholeFile func(filePatch) []string) (done int, ok bool) {
+func applyHunkChoices(root string, choices []hunkChoice, reverse bool, wholeFile func(git.FilePatch) []string) (done int, ok bool) {
 	verb := "Staging"
 	if reverse {
 		verb = "Unstaging"
