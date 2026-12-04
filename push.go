@@ -1,7 +1,7 @@
 // push.go - `ezgit push`: uploads the commits on your current branch to a remote, so they are
 // backed up and your team can see them.
 //
-//	ezgit push               push to the branch's upstream (or publish a new branch to origin)
+//	ezgit push               choose a remote and push the current branch
 //	ezgit push upstream      push to a different remote
 //	ezgit push --force       replace the remote branch with yours (uses the safer --force-with-lease)
 //	ezgit push --tags        also push your tags
@@ -131,6 +131,37 @@ func runPushCommand(args []string) int {
 		if !slices.Contains(remoteNames(remotes), remote) {
 			errBlock(fmt.Sprintf("Error: there is no remote called '%s'. Configured remotes: %s.",
 				remote, strings.Join(remoteNames(remotes), ", ")))
+			return 1
+		}
+	} else if len(args) == 0 {
+		suggested := tracking.remote()
+		if suggested == "" {
+			suggested = chooseFetchRemote(remotes, "")
+		}
+		var quit bool
+		remote, _, quit, ok = chooseRemoteInteractively(remotes, suggested, "push to", false)
+		if !ok {
+			if quit {
+				fmt.Println("Quit.")
+				return 0
+			}
+			return 1
+		}
+		option, got := prompt("Input 'n' for a normal push, 't' to push tags too, 'f' to force with lease, 'b' for force with lease plus tags, or 'q' to quit, and press enter")
+		if !got || strings.EqualFold(strings.TrimSpace(option), "q") {
+			fmt.Println("Quit.")
+			return 0
+		}
+		switch strings.ToLower(strings.TrimSpace(option)) {
+		case "n", "":
+		case "t":
+			*tags = true
+		case "f":
+			*force = true
+		case "b":
+			*force, *tags = true, true
+		default:
+			errBlock(fmt.Sprintf("Error: Invalid push option '%s'. Aborting.", option))
 			return 1
 		}
 	} else if remote = chooseFetchRemote(remotes, tracking.remote()); remote == "" {
