@@ -11,7 +11,7 @@
 // Each copy is a new commit with the same changes and message but a new hash; the originals stay
 // where they were. Reading a cherry-pick that stopped part-way lives in gitstate.go (readRepoState,
 // sequenceProgress) and conflict advice in conflicts.go.
-package main
+package commands
 
 import (
 	"fmt"

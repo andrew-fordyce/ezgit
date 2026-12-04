@@ -7,7 +7,7 @@
 //
 // `git pull` is really `git fetch` followed by `git merge` (or `git rebase`). This command runs
 // those steps one at a time so it can show what is coming in before anything changes.
-package main
+package commands
 
 import (
 	"fmt"

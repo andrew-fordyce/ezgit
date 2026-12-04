@@ -1,6 +1,6 @@
 // gitinfo.go - questions about the repository that several commands ask: which remote to suggest,
 // what the trunk branch is, whether a commit is already pushed, and the "recent commits" table.
-package main
+package git
 
 import (
 	"fmt"

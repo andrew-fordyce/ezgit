@@ -4,7 +4,7 @@
 // Shows files that still have changes to stage, highlights the most recently edited ones, and lets
 // you pick files by ID ("1-3 5 ^2"). Files that are already fully staged are not shown; a file with
 // both staged and unstaged changes stays visible because there is still something left to stage.
-package main
+package commands
 
 import (
 	"fmt"

@@ -14,7 +14,7 @@
 //	ezgit diff --commits        pick the two commits from a list of recent ones (-n sets how many)
 //
 // At the file prompt, 'u' includes hidden untracked files and 'c' switches to another comparison point.
-package main
+package commands
 
 import (
 	"fmt"

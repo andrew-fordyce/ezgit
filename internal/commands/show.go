@@ -6,7 +6,7 @@
 //	ezgit show v1.0 -- app.go  only show the changes to app.go
 //
 // The display itself is showCommit in log.go, which `ezgit log` uses too.
-package main
+package commands
 
 import (
 	"fmt"

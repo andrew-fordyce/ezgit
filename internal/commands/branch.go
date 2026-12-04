@@ -1,5 +1,5 @@
 // branch.go - create, remove, and rename local branches.
-package main
+package commands
 
 import (
 	"fmt"

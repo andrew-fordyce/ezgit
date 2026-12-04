@@ -8,7 +8,7 @@
 // Git records each move in a private diary called the reflog and keeps it for about 90 days. So
 // commits that seem lost after a reset, rebase or amend are almost always still listed here. Pick one
 // to see it, put it on a new branch, or move your current branch back to it.
-package main
+package commands
 
 import (
 	"fmt"

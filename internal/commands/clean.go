@@ -4,7 +4,7 @@
 //	ezgit clean --include-ignored    also include ignored files, with stricter confirmation
 //
 // Cleaning is destructive: the exact scope is previewed twice and every removal is confirmed.
-package main
+package commands
 
 import (
 	"fmt"

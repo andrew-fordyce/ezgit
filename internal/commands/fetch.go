@@ -3,7 +3,7 @@
 //
 // It also holds the fetch primitives every other command uses (fetchRequest, runFetch), so that
 // "fetch before doing X" is built and displayed the same way everywhere.
-package main
+package commands
 
 import (
 	"fmt"

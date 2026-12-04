@@ -8,7 +8,7 @@
 //
 // Before pushing it fetches, previews the commits that will go up, and refuses (unless --force)
 // when the remote has commits you don't have yet, pointing you at `ezgit pull` instead.
-package main
+package commands
 
 import (
 	"fmt"

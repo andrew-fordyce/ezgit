@@ -9,7 +9,7 @@
 //
 // Unlike a branch, a tag never moves: v1.0 keeps pointing at the same commit forever, which is why
 // tags are used to mark releases.
-package main
+package commands
 
 import (
 	"flag"

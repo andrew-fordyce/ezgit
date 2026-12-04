@@ -1,5 +1,5 @@
 // undo.go - the safety-first implementation of `ezgit undo`.
-package main
+package commands
 
 import (
 	"fmt"

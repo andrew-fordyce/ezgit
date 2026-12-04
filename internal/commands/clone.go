@@ -7,7 +7,7 @@
 //
 // Cloning copies every commit and branch, checks out the default branch, and saves the URL as a
 // remote called 'origin', so pull and push know where to go afterwards.
-package main
+package commands
 
 import (
 	"fmt"

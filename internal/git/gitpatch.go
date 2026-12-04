@@ -15,7 +15,7 @@
 // (splitHunk), building a patch from just the chosen hunks with fixed-up line numbers
 // (filePatch.withHunks), and giving it to `git apply --cached`, which changes only the staging area
 // and never your files (applyPatch).
-package main
+package git
 
 import (
 	"fmt"

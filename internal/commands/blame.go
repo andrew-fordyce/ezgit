@@ -7,7 +7,7 @@
 //	ezgit blame main.go -w --moves   ignore re-indenting, and follow lines moved or copied from elsewhere
 //
 // After the lines it lists the commits involved, newest first; pick one to see what it changed.
-package main
+package commands
 
 import (
 	"fmt"

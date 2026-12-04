@@ -1,3 +1,11 @@
+package ui
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
 
 // ---------- table ----------
 
@@ -46,19 +54,20 @@ func table(title string, headers []string, rows [][]cell, withIndex bool) {
 
 	if title != "" {
 		fmt.Println()
-		say("Gray", title)
+		Say("Gray", title)
 	}
-	say("DarkGray", sep)
+	Say("DarkGray", sep)
 	for c, h := range headers {
-		sayInline("DarkGray", fit(h, c))
+		SayInline("DarkGray", fit(h, c))
 	}
 	fmt.Println()
-	say("DarkGray", sep)
+	Say("DarkGray", sep)
 	for _, r := range rows {
 		for c, ce := range r {
-			sayInline(ce.color, fit(ce.text, c))
+			SayInline(ce.color, fit(ce.text, c))
 		}
 		fmt.Println()
 	}
-	say("DarkGray", sep)
+	Say("DarkGray", sep)
 }
+

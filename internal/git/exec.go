@@ -1,4 +1,4 @@
-
+package git
 // ---------- running git ----------
 
 // gitCommand creates an exec.Cmd for Git, optionally rooted at a repository.

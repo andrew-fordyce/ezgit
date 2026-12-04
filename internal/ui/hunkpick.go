@@ -5,7 +5,7 @@
 // can't be taken apart (a binary file, a deleted file, a permissions change) gets one row of its
 // own and is staged or unstaged as a whole. 's' splits hunks into smaller pieces, like the 's'
 // answer in `git add -p`.
-package main
+package ui
 
 import (
 	"fmt"

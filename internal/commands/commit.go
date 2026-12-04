@@ -6,7 +6,7 @@
 //
 //	--amend   add the staged changes to your last commit (optionally rewording it)
 //	--fixup   make a fixup commit for an earlier commit you pick, then offer to squash it in
-package main
+package commands
 
 import (
 	"errors"
@@ -23,11 +23,6 @@ import (
 	"strings"
 	"time"
 )
-
-// errBlock prints a red error surrounded by blank lines. errLine is for when a blank line has just
-// been printed already (for example after a prompt).
-func errBlock(msg string) { fmt.Println(); say("Red", msg); fmt.Println() }
-func errLine(msg string)  { say("Red", msg); fmt.Println() }
 
 // ---------- editor ----------
 
