@@ -189,8 +189,13 @@ func runPullCommand(args []string) int {
 	// 5. combine
 	// rebase placeholder
 	if rebasing {
-		say("DarkGray", fmt.Sprintf("Replaying your commits on top of %s:, note that rebase hasn't yet been implemented, so nothing has been done", upstream))
-		return 1
+		args := rebaseRequest{upstream: upstream}.args()
+		say("DarkGray", "Replaying your commits on top of the upstream: "+displayCommand(args))
+		if runGit(root, args...) {
+			return explainRebaseStop(root)
+		}
+		fmt.Println()
+		say("Green", fmt.Sprintf("Rebased '%s' onto '%s'.", branch, upstream))
 	}
 
 	// 6. where does that leave us? (after a merge or rebase you have commits to push)
