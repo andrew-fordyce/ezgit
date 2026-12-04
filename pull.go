@@ -1,6 +1,6 @@
 // pull.go - `ezgit pull`: brings the new commits from your branch's upstream into your branch.
 //
-//	ezgit pull               fetch, preview, then fast-forward (or merge if both sides have new commits)
+//	ezgit pull               choose fast-forward, merge, or rebase, then pull
 //	ezgit pull --rebase      replay your commits on top of the upstream instead of merging
 //	ezgit pull --merge       merge even if `git config pull.rebase` says to rebase
 //	ezgit pull --ff-only     only update if your branch has no commits of its own
@@ -83,6 +83,32 @@ func runPullCommand(args []string) int {
 	}
 	upstream := tracking.upstream
 
+	if len(args) == 0 {
+		configured := "fast-forward, then merge"
+		if pullFFOnlyConfigured(root) {
+			configured = "fast-forward only"
+		} else if pullRebaseConfigured(root) {
+			configured = "rebase"
+		}
+		choice, got := prompt(fmt.Sprintf("Input 'f' for fast-forward only, 'm' to merge, 'r' to rebase, [blank] = %s, or 'q' to quit, and press enter", configured))
+		if !got || strings.EqualFold(strings.TrimSpace(choice), "q") {
+			fmt.Println("Quit.")
+			return 0
+		}
+		switch strings.ToLower(strings.TrimSpace(choice)) {
+		case "":
+		case "f":
+			*ffOnly = true
+		case "m":
+			*merge = true
+		case "r":
+			*rebase = true
+		default:
+			errBlock(fmt.Sprintf("Error: Invalid pull option '%s'. Aborting.", choice))
+			return 1
+		}
+	}
+
 	// 2. fetch, then compare
 	fmt.Println()
 	if !runFetch(root, "Fetching the latest commits", fetchRequest{remote: tracking.remote(), quiet: true}) {
@@ -163,8 +189,13 @@ func runPullCommand(args []string) int {
 	// 5. combine
 	// rebase placeholder
 	if rebasing {
-		say("DarkGray", fmt.Sprintf("Replaying your commits on top of %s:, note that rebase hasn't yet been implemented, so nothing has been done", upstream))
-		return 1
+		args := rebaseRequest{upstream: upstream}.args()
+		say("DarkGray", "Replaying your commits on top of the upstream: "+displayCommand(args))
+		if runGit(root, args...) {
+			return explainRebaseStop(root)
+		}
+		fmt.Println()
+		say("Green", fmt.Sprintf("Rebased '%s' onto '%s'.", branch, upstream))
 	}
 
 	// 6. where does that leave us? (after a merge or rebase you have commits to push)
