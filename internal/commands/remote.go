@@ -9,7 +9,7 @@
 //	ezgit remote set-head [name] [branch] fix which branch the remote counts as its default
 //
 // A remote is just a saved name for a URL, so you can type `origin` instead of the whole address.
-package main
+package commands
 
 import (
 	"fmt"

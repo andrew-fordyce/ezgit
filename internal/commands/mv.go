@@ -8,7 +8,7 @@
 // Git doesn't actually record renames: each commit is a snapshot, and Git spots a rename afterwards
 // when one file disappeared and a very similar one appeared. So renaming in Explorer and then
 // staging both sides gives the same result; `git mv` just does it in one step.
-package main
+package commands
 
 import (
 	"fmt"

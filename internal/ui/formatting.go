@@ -1,3 +1,17 @@
+package ui
+
+import (
+	"fmt"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+)
+
+// errBlock prints a red error surrounded by blank lines. errLine is for when a blank line has just
+// been printed already (for example after a prompt).
+func ErrBlock(msg string) { fmt.Println(); Say("Red", msg); fmt.Println() }
+func ErrLine(msg string)  { Say("Red", msg); fmt.Println() }
 
 // describe maps a two-character status code to a human label and a display colour.
 func describe(code string) (label, color string) {

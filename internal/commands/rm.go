@@ -8,7 +8,7 @@
 //
 // Deleting a file in Explorer and then staging that is exactly the same as `git rm`; this does both
 // in one go, shows what will be removed first, and explains what it means for everyone else.
-package main
+package commands
 
 import (
 	"fmt"

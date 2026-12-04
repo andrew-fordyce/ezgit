@@ -16,7 +16,7 @@
 // untracked files; picking one lists the commits that changed it (following renames), and you pick
 // one to see the file's diff at that commit. 'f' and 'c' switch between the modes in a flat loop. The
 // text filter never switches modes: it filters whichever file table you are looking at.
-package main
+package commands
 
 import (
 	"errors"

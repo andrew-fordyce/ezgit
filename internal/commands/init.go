@@ -8,7 +8,7 @@
 // folder (so Git starts tracking everything you own) or inside another repository (a repository in
 // a repository, which confuses both). ezgit checks for those first, picks a sensible first branch
 // name, and tells you what to do next.
-package main
+package commands
 
 import (
 	"fmt"

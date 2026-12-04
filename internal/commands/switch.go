@@ -7,7 +7,7 @@
 //
 // Remote branches you pick get a local tracking branch created for them. Uncommitted changes can be
 // carried over or stashed first, and after switching it reports the upstream status.
-package main
+package commands
 
 import (
 	"fmt"

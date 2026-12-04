@@ -12,7 +12,7 @@
 // Rebasing rewrites commits: each replayed commit gets a new hash. The pieces shared with
 // `ezgit commit --fixup` and `ezgit pull` (rewriteCheck, explainRebaseStop, adviseForcePush) live
 // here too. Reading a rebase that stopped part-way lives in gitstate.go (readRebaseProgress).
-package main
+package commands
 
 import (
 	"fmt"

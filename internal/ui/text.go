@@ -1,3 +1,8 @@
+package ui
+
+import (
+	"strings"
+)
 
 // ---------- small text helpers ----------
 

@@ -1,3 +1,4 @@
+package ui
 //go:build windows
 
 package main

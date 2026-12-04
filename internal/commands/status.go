@@ -1,6 +1,6 @@
 // status.go - `ezgit status`: a friendlier `git status`. Port of Show-GitStatus.ps1.
 // Read-only: it inspects the repo and prints suggestions; it never changes anything.
-package main
+package commands
 
 import (
 	"fmt"
