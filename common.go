@@ -29,7 +29,7 @@ var useColor bool
 // PowerShell's console colour names mapped to ANSI codes. As in PowerShell, plain names like
 // "Red" are the bright variants and "Gray"/"DarkGray" are the two greys.
 var ansi = map[string]string{
-	"Gray": "37", "DarkGray": "90", "Red": "91", "Green": "92",
+	"Gray": "38", "DarkGray": "39", "Red": "91", "Green": "92",
 	"Yellow": "93", "Blue": "94", "Magenta": "95", "Cyan": "96",
 }
 
