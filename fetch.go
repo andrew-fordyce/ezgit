@@ -291,6 +291,37 @@ func runFetchCommand(args []string) int {
 				req.remote, strings.Join(remoteNames(remotes), ", ")))
 			return 1
 		}
+	} else if len(args) == 0 {
+		_, tracking := currentBranchTracking(root)
+		suggested := chooseFetchRemote(remotes, tracking.remote())
+		var selectedAll bool
+		var quit bool
+		req.remote, selectedAll, quit, ok = chooseRemoteInteractively(remotes, suggested, "fetch from", true)
+		if !ok {
+			if quit {
+				fmt.Println("Quit.")
+				return 0
+			}
+			return 1
+		}
+		req.all = selectedAll
+		option, got := prompt("Input 'p' to prune deleted remote branches, 't' to fetch all tags, 'b' for both, blank for neither, or 'q' to quit, and press enter")
+		if !got || strings.EqualFold(strings.TrimSpace(option), "q") {
+			fmt.Println("Quit.")
+			return 0
+		}
+		switch strings.ToLower(strings.TrimSpace(option)) {
+		case "":
+		case "p":
+			req.prune = true
+		case "t":
+			req.tags = true
+		case "b":
+			req.prune, req.tags = true, true
+		default:
+			errBlock(fmt.Sprintf("Error: Invalid fetch option '%s'. Aborting.", option))
+			return 1
+		}
 	} else if !req.all {
 		_, tracking := currentBranchTracking(root)
 		req.remote = chooseFetchRemote(remotes, tracking.remote())
