@@ -33,7 +33,7 @@ const noNewlineMarker = `\ No newline at end of file`
 // settings could otherwise change, so parseUnifiedDiff can rely on them.
 var patchFormatArgs = []string{"--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/"}
 
-// filePatch is one file's section of a patch: its path(s) and changed hunks.
+// FilePatch is one file's section of a patch: its path(s) and changed hunks.
 type FilePatch struct {
 	GitPath
 	Header     []string // the lines before the first hunk, from "diff --git" on, kept to write back
