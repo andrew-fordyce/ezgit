@@ -1,6 +1,7 @@
 package commands
 
 import (
+	gitpkg "ezgit/internal/git"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -31,7 +32,7 @@ func TestRunStatus_BucketsStagedUnstagedAndUntracked(t *testing.T) {
 
 	// Staged file
 	writeRepoFile(t, dir, "staged.txt", "staged\n")
-	if _, ok := git(dir, "add", "staged.txt"); !ok {
+	if _, ok := gitpkg.Output(dir, "add", "staged.txt"); !ok {
 		t.Fatal("git add failed")
 	}
 
@@ -74,19 +75,19 @@ func TestRunStatus_AheadOfUpstream(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git init --bare failed: %v\n%s", err, string(out))
 	}
-	if _, ok := git(dir, "remote", "add", "origin", remoteDir); !ok {
+	if _, ok := gitpkg.Output(dir, "remote", "add", "origin", remoteDir); !ok {
 		t.Fatal("git remote add failed")
 	}
-	if _, ok := git(dir, "push", "-u", "origin", "main"); !ok {
+	if _, ok := gitpkg.Output(dir, "push", "-u", "origin", "main"); !ok {
 		t.Fatal("git push failed")
 	}
 
 	// Make one local commit ahead of origin/main
 	writeRepoFile(t, dir, "feature.txt", "ahead\n")
-	if _, ok := git(dir, "add", "feature.txt"); !ok {
+	if _, ok := gitpkg.Output(dir, "add", "feature.txt"); !ok {
 		t.Fatal("git add failed")
 	}
-	if _, ok := git(dir, "commit", "-m", "local commit"); !ok {
+	if _, ok := gitpkg.Output(dir, "commit", "-m", "local commit"); !ok {
 		t.Fatal("git commit failed")
 	}
 

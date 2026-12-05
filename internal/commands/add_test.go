@@ -1,6 +1,7 @@
 package commands
 
 import (
+	gitpkg "ezgit/internal/git"
 	"reflect"
 	"strings"
 	"testing"
@@ -80,7 +81,7 @@ func TestRunAdd_StagesSelectedIDsWithExclusions(t *testing.T) {
 		t.Fatalf("runAdd() = %d, want 0\nOutput:\n%s", code, out)
 	}
 
-	raw, ok := git(dir, "status", "--porcelain=v1", "-z")
+	raw, ok := gitpkg.Output(dir, "status", "--porcelain=v1", "-z")
 	if !ok {
 		t.Fatal("git status failed")
 	}
@@ -111,7 +112,7 @@ func TestRunAdd_StageAllWithA(t *testing.T) {
 		t.Fatalf("runAdd() = %d, want 0", code)
 	}
 
-	raw, _ := git(dir, "status", "--porcelain=v1", "-z")
+	raw, _ := gitpkg.Output(dir, "status", "--porcelain=v1", "-z")
 	for _, e := range parseStatus(raw) {
 		if e.code[1] != ' ' {
 			t.Fatalf("expected all changes staged, found unstaged entry %+v", e)
@@ -134,7 +135,7 @@ func TestRunAdd_QuitLeavesUnstaged(t *testing.T) {
 		t.Fatalf("runAdd() = %d, want 0", code)
 	}
 
-	raw, _ := git(dir, "status", "--porcelain=v1", "-z")
+	raw, _ := gitpkg.Output(dir, "status", "--porcelain=v1", "-z")
 	entries := parseStatus(raw)
 	if len(entries) != 1 || entries[0].code != "??" {
 		t.Fatalf("expected note.txt to remain untracked, got %+v", entries)
@@ -156,7 +157,7 @@ func TestRunAdd_StashSwitch(t *testing.T) {
 		t.Fatalf("runAdd() = %d, want 0", code)
 	}
 
-	raw, _ := git(dir, "status", "--porcelain=v1", "-z")
+	raw, _ := gitpkg.Output(dir, "status", "--porcelain=v1", "-z")
 	if len(parseStatus(raw)) != 0 {
 		t.Fatalf("expected working tree to be clean after stash, got %+v", parseStatus(raw))
 	}

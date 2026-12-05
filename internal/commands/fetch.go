@@ -6,6 +6,8 @@
 package commands
 
 import (
+	gitpkg "ezgit/internal/git"
+	"ezgit/internal/ui"
 	"fmt"
 	"slices"
 	"sort"
@@ -53,8 +55,8 @@ func (f fetchRequest) args() []string {
 // visible. It returns whether the fetch succeeded; each caller decides whether a failure is fatal.
 func runFetch(root, purpose string, f fetchRequest) bool {
 	args := f.args()
-	say("DarkGray", purpose+": "+displayCommand(args))
-	return runGit(root, args...)
+	ui.Say("DarkGray", purpose+": "+ui.DisplayCommand(args))
+	return gitpkg.Run(root, args...)
 }
 
 // chooseFetchRemote picks the remote for a fetch with no remote named: the remote your branch
@@ -147,7 +149,7 @@ func countRefChange(root string, c *refChange) {
 	}
 	// old...new with --left-right counts commits only on the old tip (removed) and only on the
 	// new tip (added). The old commits are still stored locally, so this works after the fetch.
-	out, ok := git(root, "rev-list", "--left-right", "--count", c.oldHash+"..."+c.ref.target)
+	out, ok := gitpkg.Output(root, "rev-list", "--left-right", "--count", c.oldHash+"..."+c.ref.target)
 	if !ok {
 		return
 	}
@@ -160,8 +162,8 @@ func countRefChange(root string, c *refChange) {
 }
 
 // refChangeRows turns changes into table rows: change, name, commits, latest subject.
-func refChangeRows(changes []refChange) [][]cell {
-	rows := make([][]cell, 0, len(changes))
+func refChangeRows(changes []refChange) [][]ui.Cell {
+	rows := make([][]ui.Cell, 0, len(changes))
 	for _, c := range changes {
 		label, color := string(c.kind), "Gray"
 		commits := ""
@@ -188,11 +190,11 @@ func refChangeRows(changes []refChange) [][]cell {
 		if c.kind == refDeleted {
 			subject = ""
 		}
-		rows = append(rows, []cell{
-			{text: label, color: color},
-			{text: c.ref.name},
-			{text: commits},
-			{text: truncate(subject, 60), color: "DarkGray"},
+		rows = append(rows, []ui.Cell{
+			{Text: label, Color: color},
+			{Text: c.ref.name},
+			{Text: commits},
+			{Text: ui.Truncate(subject, 60), Color: "DarkGray"},
 		})
 	}
 	return rows
@@ -224,27 +226,27 @@ func reportTrackingAfterFetch(root string) {
 	fmt.Println()
 	switch {
 	case branch == "":
-		say("DarkGray", "You are not on a branch (detached HEAD), so there is no upstream to compare with.")
+		ui.Say("DarkGray", "You are not on a branch (detached HEAD), so there is no upstream to compare with.")
 	case !t.hasUpstream():
-		say("Yellow", fmt.Sprintf("Branch '%s' is not tracking a remote branch, so there is nothing to compare.", branch))
+		ui.Say("Yellow", fmt.Sprintf("Branch '%s' is not tracking a remote branch, so there is nothing to compare.", branch))
 		fmt.Println("When you're ready to share it, publish it (this also sets its upstream) with:")
-		say("Magenta", "ezgit push")
+		ui.Say("Magenta", "ezgit push")
 	case t.gone:
-		say("Yellow", fmt.Sprintf("Branch '%s' tracks '%s', which no longer exists on the remote.", branch, t.upstream))
+		ui.Say("Yellow", fmt.Sprintf("Branch '%s' tracks '%s', which no longer exists on the remote.", branch, t.upstream))
 		fmt.Println("It was probably merged and deleted. To tidy up merged branches, run:")
-		say("Magenta", "ezgit prune")
+		ui.Say("Magenta", "ezgit prune")
 	case t.ahead == 0 && t.behind == 0:
-		say("Green", fmt.Sprintf("Branch '%s' is up to date with %s.", branch, t.upstream))
+		ui.Say("Green", fmt.Sprintf("Branch '%s' is up to date with %s.", branch, t.upstream))
 	case t.behind == 0:
 		fmt.Printf("Branch '%s' is %d commit(s) ahead of %s. When you're ready to share them, run:\n", branch, t.ahead, t.upstream)
-		say("Magenta", "ezgit push")
+		ui.Say("Magenta", "ezgit push")
 	case t.ahead == 0:
-		say("Yellow", fmt.Sprintf("Branch '%s' is %d commit(s) behind %s. To bring them into your branch, run:", branch, t.behind, t.upstream))
-		say("Magenta", "ezgit pull")
+		ui.Say("Yellow", fmt.Sprintf("Branch '%s' is %d commit(s) behind %s. To bring them into your branch, run:", branch, t.behind, t.upstream))
+		ui.Say("Magenta", "ezgit pull")
 	default:
-		say("Yellow", fmt.Sprintf("Branch '%s' has diverged from %s (%d ahead, %d behind).", branch, t.upstream, t.ahead, t.behind))
+		ui.Say("Yellow", fmt.Sprintf("Branch '%s' has diverged from %s (%d ahead, %d behind).", branch, t.upstream, t.ahead, t.behind))
 		fmt.Println("Both sides have new commits. To combine them, run:")
-		say("Magenta", "ezgit pull")
+		ui.Say("Magenta", "ezgit pull")
 	}
 }
 
@@ -272,13 +274,13 @@ func runFetchCommand(args []string) int {
 
 	remotes, ok := listRemotes(root)
 	if !ok {
-		errBlock("Error: could not list the configured remotes. Aborting.")
+		ui.ErrBlock("Error: could not list the configured remotes. Aborting.")
 		return 1
 	}
 	if len(remotes) == 0 {
-		errBlock("Error: this repository has no remotes, so there is nowhere to fetch from.")
+		ui.ErrBlock("Error: this repository has no remotes, so there is nowhere to fetch from.")
 		fmt.Println("To connect it to a repository on a server, run:")
-		say("Magenta", "git remote add origin <repository-url>")
+		ui.Say("Magenta", "git remote add origin <repository-url>")
 		fmt.Println()
 		return 1
 	}
@@ -287,7 +289,7 @@ func runFetchCommand(args []string) int {
 	if len(pos) > 0 {
 		req.remote, req.refspecs = pos[0], pos[1:]
 		if !slices.Contains(remoteNames(remotes), req.remote) {
-			errBlock(fmt.Sprintf("Error: there is no remote called '%s'. Configured remotes: %s.",
+			ui.ErrBlock(fmt.Sprintf("Error: there is no remote called '%s'. Configured remotes: %s.",
 				req.remote, strings.Join(remoteNames(remotes), ", ")))
 			return 1
 		}
@@ -305,7 +307,7 @@ func runFetchCommand(args []string) int {
 			return 1
 		}
 		req.all = selectedAll
-		option, got := prompt("Input 'p' to prune deleted remote branches, 't' to fetch all tags, 'b' for both, blank for neither, or 'q' to quit, and press enter")
+		option, got := ui.Prompt("Input 'p' to prune deleted remote branches, 't' to fetch all tags, 'b' for both, blank for neither, or 'q' to quit, and press enter")
 		if !got || strings.EqualFold(strings.TrimSpace(option), "q") {
 			fmt.Println("Quit.")
 			return 0
@@ -319,7 +321,7 @@ func runFetchCommand(args []string) int {
 		case "b":
 			req.prune, req.tags = true, true
 		default:
-			errBlock(fmt.Sprintf("Error: Invalid fetch option '%s'. Aborting.", option))
+			ui.ErrBlock(fmt.Sprintf("Error: Invalid fetch option '%s'. Aborting.", option))
 			return 1
 		}
 	} else if !req.all {
@@ -330,7 +332,7 @@ func runFetchCommand(args []string) int {
 
 	before, ok := snapshotRefs(root)
 	if !ok {
-		errBlock("Error: could not read the current remote branches. Aborting.")
+		ui.ErrBlock("Error: could not read the current remote branches. Aborting.")
 		return 1
 	}
 	target := "every remote"
@@ -339,34 +341,34 @@ func runFetchCommand(args []string) int {
 	}
 	fmt.Println()
 	if !runFetch(root, "Fetching from "+target, req) {
-		errBlock("Error: the fetch failed. Check your network connection and access to the remote, then try again.")
+		ui.ErrBlock("Error: the fetch failed. Check your network connection and access to the remote, then try again.")
 		return 1
 	}
 	after, ok := snapshotRefs(root)
 	if !ok {
-		errBlock("Error: the fetch worked, but the updated remote branches could not be read.")
+		ui.ErrBlock("Error: the fetch worked, but the updated remote branches could not be read.")
 		return 1
 	}
 
 	changes := diffRefSnapshots(before, after)
 	if len(changes) == 0 {
 		fmt.Println()
-		say("Green", "Nothing new: your copy of "+target+" was already up to date.")
+		ui.Say("Green", "Nothing new: your copy of "+target+" was already up to date.")
 	} else {
 		for i := range changes {
 			countRefChange(root, &changes[i])
 		}
-		table(fmt.Sprintf("What changed on %s (%d)", target, len(changes)),
+		ui.Table(fmt.Sprintf("What changed on %s (%d)", target, len(changes)),
 			[]string{"Change", "Name", "Commits", "Latest commit"}, refChangeRows(changes), false)
 		for _, c := range changes {
 			if c.kind == refForced {
 				fmt.Println()
-				say("Yellow", "Some branches were rewritten (force-pushed). If you have work based on them, check before merging.")
+				ui.Say("Yellow", "Some branches were rewritten (force-pushed). If you have work based on them, check before merging.")
 				break
 			}
 		}
 		if !req.prune {
-			say("DarkGray", "Tip: add --prune to also remove branches that were deleted on the remote.")
+			ui.Say("DarkGray", "Tip: add --prune to also remove branches that were deleted on the remote.")
 		}
 	}
 

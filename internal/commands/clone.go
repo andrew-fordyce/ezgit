@@ -10,6 +10,8 @@
 package commands
 
 import (
+	gitpkg "ezgit/internal/git"
+	"ezgit/internal/ui"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -59,9 +61,9 @@ func folderInTheWay(abs string) string {
 // clonedBranches lists the branches the new copy knows about on origin (without origin/HEAD,
 // which only points at the default branch).
 func clonedBranches(root string) []string {
-	out, _ := git(root, "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin")
+	out, _ := gitpkg.Output(root, "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin")
 	var names []string
-	for _, n := range nonEmptyLines(out) {
+	for _, n := range gitpkg.NonEmptyLines(out) {
 		n = strings.TrimSpace(n)
 		if strings.Contains(n, "/") && !strings.HasSuffix(n, "/HEAD") {
 			names = append(names, n)
@@ -74,7 +76,7 @@ func clonedBranches(root string) []string {
 func askCloneURL() (string, bool) {
 	fmt.Println("The URL is on the repository's page (GitHub: the green 'Code' button), e.g.")
 	fmt.Println("https://github.com/someone/project.git or git@github.com:someone/project.git")
-	line, got := prompt("Input the URL to clone, or 'q' (or blank) to quit, and press enter")
+	line, got := ui.Prompt("Input the URL to clone, or 'q' (or blank) to quit, and press enter")
 	fmt.Println()
 	url := strings.TrimSpace(line)
 	if !got || url == "" || strings.EqualFold(url, "q") {
@@ -89,7 +91,7 @@ func askCloneFolder(suggestion string) (string, bool) {
 	if suggestion != "" {
 		text += fmt.Sprintf(", [blank] = %s", suggestion)
 	}
-	line, got := prompt(text + ", or 'q' to quit, and press enter")
+	line, got := ui.Prompt(text + ", or 'q' to quit, and press enter")
 	fmt.Println()
 	folder := strings.TrimSpace(line)
 	if !got || strings.EqualFold(folder, "q") {
@@ -141,15 +143,15 @@ func runClone(args []string) int {
 	}
 	abs, err := filepath.Abs(folder)
 	if err != nil {
-		errBlock(fmt.Sprintf("Error: could not work out where '%s' is. Aborting.", folder))
+		ui.ErrBlock(fmt.Sprintf("Error: could not work out where '%s' is. Aborting.", folder))
 		return 1
 	}
 
 	// 2. the safety checks: something already in the way, or landing inside another repository
 	if problem := folderInTheWay(abs); problem != "" {
-		errBlock("Error: " + problem + ", so Git can't clone into it.")
+		ui.ErrBlock("Error: " + problem + ", so Git can't clone into it.")
 		fmt.Println("Pick another folder name, e.g.:")
-		say("Magenta", "ezgit clone "+quoteArgs([]string{url, folder + "-2"}))
+		ui.Say("Magenta", "ezgit clone "+quoteArgs([]string{url, folder + "-2"}))
 		return 1
 	}
 	if !confirmNotNested(abs) {
@@ -160,9 +162,9 @@ func runClone(args []string) int {
 	// 3. download it; git's own progress is shown as it goes
 	branch := strings.TrimSpace(*branchFlag)
 	req := cloneArgs(url, folder, branch)
-	say("DarkGray", "Cloning: "+displayCommand(req))
-	if !runGit("", req...) {
-		errBlock("Error: the clone failed (Git's message above says why).")
+	ui.Say("DarkGray", "Cloning: "+ui.DisplayCommand(req))
+	if !gitpkg.Run("", req...) {
+		ui.ErrBlock("Error: the clone failed (Git's message above says why).")
 		fmt.Println("Common causes: a typo in the URL, a private repository you haven't signed in to,")
 		fmt.Println("or no internet connection.")
 		if branch != "" {
@@ -173,10 +175,10 @@ func runClone(args []string) int {
 
 	// 4. what you've got, and what next
 	fmt.Println()
-	say("Green", fmt.Sprintf("Cloned into %s", abs))
+	ui.Say("Green", fmt.Sprintf("Cloned into %s", abs))
 	head := readHead(abs)
 	if head.unborn {
-		say("Yellow", "The repository is empty (no commits yet), so there are no files to see.")
+		ui.Say("Yellow", "The repository is empty (no commits yet), so there are no files to see.")
 	} else {
 		fmt.Printf("You're on the branch '%s'.\n", head.branch)
 		if names := clonedBranches(abs); len(names) > 1 {
@@ -194,7 +196,7 @@ func runClone(args []string) int {
 	warnMissingIdentity(abs)
 	fmt.Println()
 	fmt.Println("ezgit can't change your terminal's folder for you, so next run:")
-	say("Magenta", "cd "+quoteArgs([]string{folder}))
-	say("Magenta", "ezgit status")
+	ui.Say("Magenta", "cd "+quoteArgs([]string{folder}))
+	ui.Say("Magenta", "ezgit status")
 	return 0
 }

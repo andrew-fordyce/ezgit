@@ -37,6 +37,11 @@ func pad(s string, width int) string {
 	return s
 }
 
+// Pad right-pads s with spaces to the given width.
+func Pad(s string, width int) string {
+	return pad(s, width)
+}
+
 // Fail prints the standard red error (plus any guidance lines) and stops with exit code 1.
 func Fail(msg string, guidance ...string) {
 	fmt.Println()

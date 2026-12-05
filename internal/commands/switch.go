@@ -10,6 +10,8 @@
 package commands
 
 import (
+	gitpkg "ezgit/internal/git"
+	"ezgit/internal/ui"
 	"fmt"
 	"regexp"
 	"sort"
@@ -81,12 +83,12 @@ func matchesFilter(name, filter string) bool {
 // first, keeping those that match the filter. Symbolic refs such as origin/HEAD are ignored. ok is
 // false if git failed (an error has been printed), which is different from a valid empty list.
 func getRefs(root, refPath, kind, filter string) (refs []branchRef, ok bool) {
-	say("DarkGray", "Getting list of "+strings.ToLower(kind)+" branches: git for-each-ref --sort=-committerdate")
-	out, code := gitCode(root, "for-each-ref",
+	ui.Say("DarkGray", "Getting list of "+strings.ToLower(kind)+" branches: git for-each-ref --sort=-committerdate")
+	out, code := gitpkg.ExitCode(root, "for-each-ref",
 		"--format=%(refname:short)\t%(committerdate:format:%Y-%m-%d %H:%M:%S)\t%(symref)",
 		"--sort=-committerdate", refPath)
 	if code != 0 {
-		errBlock(fmt.Sprintf("Error: failed to retrieve %s branches (git exited with code %d). Aborting.", strings.ToLower(kind), code))
+		ui.ErrBlock(fmt.Sprintf("Error: failed to retrieve %s branches (git exited with code %d). Aborting.", strings.ToLower(kind), code))
 		return nil, false
 	}
 	for _, line := range strings.Split(out, "\n") {
@@ -108,9 +110,9 @@ func getRefs(root, refPath, kind, filter string) (refs []branchRef, ok bool) {
 
 // fetchRemoteBranches updates the local view of a remote and lists its branches.
 func fetchRemoteBranches(root, remote, filter string) (refs []branchRef, ok bool) {
-	say("DarkGray", fmt.Sprintf("Updating local list of remote branches: git -C %s fetch %s", root, remote))
-	if !runGit(root, "fetch", remote) {
-		errBlock(fmt.Sprintf("Error: Failed to fetch from %s. Aborting.", remote))
+	ui.Say("DarkGray", fmt.Sprintf("Updating local list of remote branches: git -C %s fetch %s", root, remote))
+	if !gitpkg.Run(root, "fetch", remote) {
+		ui.ErrBlock(fmt.Sprintf("Error: Failed to fetch from %s. Aborting.", remote))
 		return nil, false
 	}
 	return getRefs(root, "refs/remotes/"+remote+"/", "Remote", filter)
@@ -144,15 +146,15 @@ func firstWithDate(branches []branchRef, latest time.Time) int {
 
 // branchTable prints the numbered branch table; the newest commit date is highlighted.
 func branchTable(title string, branches []branchRef, latest time.Time) {
-	rows := make([][]cell, len(branches))
+	rows := make([][]ui.Cell, len(branches))
 	for i, b := range branches {
 		color := "Gray"
 		if b.date.Equal(latest) {
 			color = "Cyan"
 		}
-		rows[i] = []cell{{b.date.Format(logDateLayout), color}, {b.name, ""}, {b.kind, ""}}
+		rows[i] = []ui.Cell{{b.date.Format(logDateLayout), color}, {b.name, ""}, {b.kind, ""}}
 	}
-	table(title, []string{"Latest Commit", "Branch Name", "Type"}, rows, true)
+	ui.Table(title, []string{"Latest Commit", "Branch Name", "Type"}, rows, true)
 }
 
 // stripRemote removes a leading "<remote>/" from a remote branch name.
@@ -187,23 +189,23 @@ func runSwitch(args []string) int {
 	root := preflight()
 
 	// establish a default remote if one is configured
-	remotesOut, good := git(root, "remote")
+	remotesOut, good := gitpkg.Output(root, "remote")
 	if !good {
-		errBlock("Error: could not list configured Git remotes. Aborting.")
+		ui.ErrBlock("Error: could not list configured Git remotes. Aborting.")
 		return 1
 	}
 	defaultRemoteName := ""
-	if len(nonEmptyLines(remotesOut)) > 0 {
+	if len(gitpkg.NonEmptyLines(remotesOut)) > 0 {
 		name, ok := defaultRemote(root)
 		if !ok {
-			errBlock("Error: could not determine the default remote. Could not list configured Git remotes. Aborting.")
+			ui.ErrBlock("Error: could not determine the default remote. Could not list configured Git remotes. Aborting.")
 			return 1
 		}
 		defaultRemoteName = name
 	}
 
 	if maxBranches < 1 {
-		errBlock("Error: MaxBranches must be at least 1. Aborting.")
+		ui.ErrBlock("Error: MaxBranches must be at least 1. Aborting.")
 		return 1
 	}
 
@@ -224,15 +226,15 @@ func runSwitch(args []string) int {
 
 		// guard the remote if someone is explicitly searching for one
 		if *remoteFlag && defaultRemoteName == "" {
-			errBlock("Error: No configured remote found. Cannot search remote branches. Aborting.")
+			ui.ErrBlock("Error: No configured remote found. Cannot search remote branches. Aborting.")
 			return 1
 		}
 
 		if *remoteFlag {
 			if searching {
-				say("DarkGray", fmt.Sprintf("Searching for remote branches that match '%s'", filter))
+				ui.Say("DarkGray", fmt.Sprintf("Searching for remote branches that match '%s'", filter))
 			} else {
-				say("DarkGray", fmt.Sprintf("No text filter specified, showing %d most recent remote branches", maxBranches))
+				ui.Say("DarkGray", fmt.Sprintf("No text filter specified, showing %d most recent remote branches", maxBranches))
 			}
 			refs, ok := fetchRemoteBranches(root, defaultRemoteName, filter)
 			if !ok {
@@ -241,9 +243,9 @@ func runSwitch(args []string) int {
 			branches, hasSearchedRemote = refs, true
 		} else {
 			if searching {
-				say("DarkGray", fmt.Sprintf("Searching for local branches that match '%s'", filter))
+				ui.Say("DarkGray", fmt.Sprintf("Searching for local branches that match '%s'", filter))
 			} else {
-				say("DarkGray", fmt.Sprintf("No text filter specified, showing %d most recent local branches", maxBranches))
+				ui.Say("DarkGray", fmt.Sprintf("No text filter specified, showing %d most recent local branches", maxBranches))
 			}
 			refs, ok := getRefs(root, "refs/heads/", "Local", filter)
 			if !ok {
@@ -254,7 +256,7 @@ func runSwitch(args []string) int {
 			// fall back to the remote if a local search found nothing
 			if len(branches) == 0 && searching {
 				if defaultRemoteName == "" {
-					errBlock("Error: No local branches found and no remote is configured, so there is nothing further to search. Aborting.")
+					ui.ErrBlock("Error: No local branches found and no remote is configured, so there is nothing further to search. Aborting.")
 					return 1
 				}
 				fmt.Println()
@@ -268,7 +270,7 @@ func runSwitch(args []string) int {
 		}
 
 		if len(branches) == 0 {
-			errBlock("Error: No branches found. Aborting.")
+			ui.ErrBlock("Error: No branches found. Aborting.")
 			return 1
 		}
 
@@ -293,9 +295,9 @@ func runSwitch(args []string) int {
 			hints = append(hints, "'r' to search remotes")
 		}
 		hints = append(hints, "'t' to input a new text filter")
-		say("DarkGray", "Switches: you can input "+strings.Join(hints, ", "))
+		ui.Say("DarkGray", "Switches: you can input "+strings.Join(hints, ", "))
 		askBranch := func() string {
-			line, gotInput := prompt(fmt.Sprintf("Input ID of branch to switch to, [blank] = default: %d, a switch, or 'q' to quit, and press enter", defaultIndex+1))
+			line, gotInput := ui.Prompt(fmt.Sprintf("Input ID of branch to switch to, [blank] = default: %d, a switch, or 'q' to quit, and press enter", defaultIndex+1))
 			fmt.Println()
 			if !gotInput {
 				return "q"
@@ -303,7 +305,7 @@ func runSwitch(args []string) int {
 			return strings.TrimSpace(line)
 		}
 		askFilter := func() {
-			line, _ := prompt("Input a text filter (matches anywhere in the branch name), [blank] = list all and press enter")
+			line, _ := ui.Prompt("Input a text filter (matches anywhere in the branch name), [blank] = list all and press enter")
 			filter = strings.TrimSpace(line)
 			searching = filter != ""
 			fmt.Println()
@@ -323,13 +325,13 @@ func runSwitch(args []string) int {
 		// --- optional interactive remote re-search
 		if strings.EqualFold(selection, "r") && !hasSearchedRemote {
 			if defaultRemoteName == "" {
-				errBlock("Error: No configured remote found. Cannot search remote branches. Aborting.")
+				ui.ErrBlock("Error: No configured remote found. Cannot search remote branches. Aborting.")
 				return 1
 			}
 			if searching {
-				say("DarkGray", fmt.Sprintf("Searching for remote branches that match '%s'", filter))
+				ui.Say("DarkGray", fmt.Sprintf("Searching for remote branches that match '%s'", filter))
 			} else {
-				say("DarkGray", fmt.Sprintf("No text filter specified, showing %d most recent remote branches", maxBranches))
+				ui.Say("DarkGray", fmt.Sprintf("No text filter specified, showing %d most recent remote branches", maxBranches))
 			}
 			remoteRefs, ok := fetchRemoteBranches(root, defaultRemoteName, filter)
 			if !ok {
@@ -356,7 +358,7 @@ func runSwitch(args []string) int {
 			}
 			branchTable(title, branches, latest)
 
-			say("DarkGray", "Switches: you can input 't' to input a new text filter")
+			ui.Say("DarkGray", "Switches: you can input 't' to input a new text filter")
 			selection = askBranch()
 			if strings.EqualFold(selection, "q") {
 				fmt.Println("Quit.")
@@ -377,7 +379,7 @@ func runSwitch(args []string) int {
 	if selection != "" {
 		n, err := strconv.Atoi(selection)
 		if !regexp.MustCompile(`^\d+$`).MatchString(selection) {
-			errBlock(fmt.Sprintf("Error: Invalid input '%s'. Aborting.", selection))
+			ui.ErrBlock(fmt.Sprintf("Error: Invalid input '%s'. Aborting.", selection))
 			return 1
 		}
 		if err != nil {
@@ -386,7 +388,7 @@ func runSwitch(args []string) int {
 		idx = n - 1
 	}
 	if idx < 0 || idx >= len(branches) {
-		errBlock(fmt.Sprintf("Error: Invalid branch ID '%s'. Aborting.", selection))
+		ui.ErrBlock(fmt.Sprintf("Error: Invalid branch ID '%s'. Aborting.", selection))
 		return 1
 	}
 
@@ -395,36 +397,36 @@ func runSwitch(args []string) int {
 	if target.kind == "Remote" {
 		localName = stripRemote(target.name, defaultRemoteName)
 	}
-	say("DarkGray", fmt.Sprintf("Checking if branch exists locally: git -C %s show-ref --verify --quiet 'refs/heads/%s'", root, localName))
+	ui.Say("DarkGray", fmt.Sprintf("Checking if branch exists locally: git -C %s show-ref --verify --quiet 'refs/heads/%s'", root, localName))
 	// --quiet makes a missing ref exit 1 instead of a fatal 128, so 1 can mean "not found"
 	localExists := false
-	switch _, code := gitCode(root, "show-ref", "--verify", "--quiet", "refs/heads/"+localName); code {
+	switch _, code := gitpkg.ExitCode(root, "show-ref", "--verify", "--quiet", "refs/heads/"+localName); code {
 	case 0:
 		localExists = true
 	case 1:
 	default:
-		errBlock(fmt.Sprintf("Error: Git show-ref failed (exit code %d). Aborting.", code))
+		ui.ErrBlock(fmt.Sprintf("Error: Git show-ref failed (exit code %d). Aborting.", code))
 		return 1
 	}
 
 	// --- uncommitted changes would carry over to the new branch
 	changesStashed := false
-	say("DarkGray", "Checking for uncommitted changes: git status")
-	raw, ok := git(root, "status", "--porcelain=v1", "-z")
+	ui.Say("DarkGray", "Checking for uncommitted changes: git status")
+	raw, ok := gitpkg.Output(root, "status", "--porcelain=v1", "-z")
 	if !ok {
-		errBlock("Error: failed to read git status. Aborting.")
+		ui.ErrBlock("Error: failed to read git status. Aborting.")
 		return 1
 	}
 	if dirty := parseStatus(raw); len(dirty) > 0 {
 		fmt.Println()
-		say("Yellow", fmt.Sprintf("Warning: You have uncommitted changes in %d file(s) on your current branch:", len(dirty)))
+		ui.Say("Yellow", fmt.Sprintf("Warning: You have uncommitted changes in %d file(s) on your current branch:", len(dirty)))
 		for _, e := range dirty {
-			say("DarkGray", " - "+e.path)
+			ui.Say("DarkGray", " - "+e.path)
 		}
 		fmt.Println()
 		fmt.Println("If you switch branches, these changes normally remain in your working tree and will carry over to the branch you switch to.")
 		fmt.Println("Stashing them first leaves the working tree clean. The changes will remain in the stash until you restore them.")
-		line, gotInput := prompt("Input 'c' to carry the changes to the branch you switch to, 's' to stash them before switching, or 'q' to quit, and press enter")
+		line, gotInput := ui.Prompt("Input 'c' to carry the changes to the branch you switch to, 's' to stash them before switching, or 'q' to quit, and press enter")
 		choice := strings.TrimSpace(line)
 		if !gotInput {
 			choice = "q"
@@ -437,17 +439,17 @@ func runSwitch(args []string) int {
 			return 0
 		case "s":
 			if !stashPush(root, true, false, "gitswitch auto-stash before branch switch") {
-				errBlock("Error: Failed to stash local changes. Aborting.")
+				ui.ErrBlock("Error: Failed to stash local changes. Aborting.")
 				return 1
 			}
 			changesStashed = true
 			fmt.Println("Local changes stashed before switching branch, to restore them later, first make sure you are on the intended branch, and then run:")
-			say("Magenta", "git stash pop")
+			ui.Say("Magenta", "git stash pop")
 		case "c":
 			fmt.Println("Continuing with the changes in your working tree. Git will only allow you to switch branches if these changes can safely carry over.")
 			fmt.Println()
 		default:
-			errBlock(fmt.Sprintf("Error: Invalid input '%s'. Aborting.", choice))
+			ui.ErrBlock(fmt.Sprintf("Error: Invalid input '%s'. Aborting.", choice))
 			return 1
 		}
 	}
@@ -469,15 +471,15 @@ func runSwitch(args []string) int {
 		shown = "git switch " + quoteName(localName)
 		description = "Switching to existing local branch:"
 	}
-	say("DarkGray", description+" "+shown)
+	ui.Say("DarkGray", description+" "+shown)
 
 	// if git fails, rely on git's own error message above and just explain what happened to any stash
-	if !runGit(root, gitArgs...) {
+	if !gitpkg.Run(root, gitArgs...) {
 		fmt.Println()
-		say("Red", "Error: git switch failed. Aborting.")
+		ui.Say("Red", "Error: git switch failed. Aborting.")
 		if changesStashed {
 			fmt.Println("Your changes were stashed, to retrieve them, run:")
-			say("Magenta", "git stash pop")
+			ui.Say("Magenta", "git stash pop")
 		}
 		fmt.Println()
 		return 1
@@ -485,19 +487,19 @@ func runSwitch(args []string) int {
 	// PowerShell also adds the command to up-arrow history; here it is printed above, ready to copy.
 
 	// --- report the switch and check the upstream
-	branchOut, _ := git(root, "branch", "--show-current")
+	branchOut, _ := gitpkg.Output(root, "branch", "--show-current")
 	currentBranch := strings.TrimSpace(branchOut)
-	upOut, _ := git(root, "rev-parse", "--abbrev-ref", currentBranch+"@{u}")
+	upOut, _ := gitpkg.Output(root, "rev-parse", "--abbrev-ref", currentBranch+"@{u}")
 	upstreamFull := strings.TrimSpace(upOut)
 	fmt.Println()
-	say("Green", fmt.Sprintf("Switched to branch '%s'.", currentBranch))
+	ui.Say("Green", fmt.Sprintf("Switched to branch '%s'.", currentBranch))
 
 	if upstreamFull == "" {
 		fmt.Println()
-		say("Yellow", "Warning: This branch is not tracking a remote (upstream) branch")
+		ui.Say("Yellow", "Warning: This branch is not tracking a remote (upstream) branch")
 		if defaultRemoteName != "" {
 			fmt.Println("To make sure your work is backed up and visible to the team, run:")
-			say("Magenta", "git push -u "+defaultRemoteName+" HEAD")
+			ui.Say("Magenta", "git push -u "+defaultRemoteName+" HEAD")
 			fmt.Println("This will push your local branch to the remote and configure your local branch to track the remote branch.")
 		} else {
 			fmt.Println("No remote is configured for this repository, so there is no remote branch to track.")
@@ -505,10 +507,10 @@ func runSwitch(args []string) int {
 	} else {
 		// fetch first so "up to date" reflects the current remote state
 		upstreamRemote := strings.SplitN(upstreamFull, "/", 2)[0]
-		say("DarkGray", fmt.Sprintf("Checking current remote status: git -C %s fetch %s", root, upstreamRemote))
+		ui.Say("DarkGray", fmt.Sprintf("Checking current remote status: git -C %s fetch %s", root, upstreamRemote))
 		fmt.Println()
-		if !runGit(root, "fetch", upstreamRemote, "--quiet") {
-			say("Yellow", "Warning: Git fetch failed, so the reported status of the remote branch may be stale.")
+		if !gitpkg.Run(root, "fetch", upstreamRemote, "--quiet") {
+			ui.Say("Yellow", "Warning: Git fetch failed, so the reported status of the remote branch may be stale.")
 		}
 
 		upstreamNameOnly := upstreamFull
@@ -516,16 +518,16 @@ func runSwitch(args []string) int {
 			upstreamNameOnly = upstreamFull[i+1:]
 		}
 		if !strings.EqualFold(currentBranch, upstreamNameOnly) {
-			say("Yellow", "This branch appears to be tracking a different remote branch.")
+			ui.Say("Yellow", "This branch appears to be tracking a different remote branch.")
 			fmt.Println("Local Branch:    " + currentBranch)
 			fmt.Println("Upstream Branch: " + upstreamFull)
 			fmt.Println("To fix this and track a remote branch with the same name, run:")
-			say("Magenta", "git push -u "+upstreamRemote+" HEAD")
+			ui.Say("Magenta", "git push -u "+upstreamRemote+" HEAD")
 			fmt.Println("This will push your local branch to the remote and configure your local branch to track the remote branch.")
 			fmt.Println()
 		}
 
-		if counts, ok := git(root, "rev-list", "--left-right", "--count", currentBranch+"..."+upstreamFull); ok {
+		if counts, ok := gitpkg.Output(root, "rev-list", "--left-right", "--count", currentBranch+"..."+upstreamFull); ok {
 			f := strings.Fields(counts)
 			if len(f) >= 2 {
 				ahead, _ := strconv.Atoi(f[0])
@@ -537,9 +539,9 @@ func runSwitch(args []string) int {
 					fmt.Printf("This branch is %d commit(s) ahead of %s.\n", ahead, upstreamFull)
 				case ahead == 0 && behind > 0:
 					fmt.Printf("This branch is %d commit(s) behind %s, to bring your local branch up to date, run:\n", behind, upstreamFull)
-					say("Magenta", "git pull")
+					ui.Say("Magenta", "git pull")
 				default:
-					say("Yellow", fmt.Sprintf("This branch has diverged from %s (%d ahead, %d behind).", upstreamFull, ahead, behind))
+					ui.Say("Yellow", fmt.Sprintf("This branch has diverged from %s (%d ahead, %d behind).", upstreamFull, ahead, behind))
 					fmt.Println("Your local branch and the remote both contain commits. Review the changes before pulling.")
 				}
 			}

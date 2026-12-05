@@ -1,6 +1,7 @@
 package commands
 
 import (
+	gitpkg "ezgit/internal/git"
 	"ezgit/internal/ui"
 	"fmt"
 	"path/filepath"
@@ -29,7 +30,7 @@ func readyToContinue(root string, op gitOperation) bool {
 		ui.ShowConflictMarkerWarning(
 			leftovers,
 			fmt.Sprintf("If those lines really are meant to be there, finish the %s yourself with:", op),
-			displayCommand(op.steps().continueArgs),
+			ui.DisplayCommand(op.steps().continueArgs),
 		)
 		return false
 	}
