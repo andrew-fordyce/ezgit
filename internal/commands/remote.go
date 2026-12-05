@@ -12,6 +12,8 @@
 package commands
 
 import (
+	gitpkg "ezgit/internal/git"
+	"ezgit/internal/ui"
 	"fmt"
 	"strconv"
 	"strings"
@@ -30,14 +32,14 @@ func showRemotes(remotes []remoteInfo, ids bool) {
 	if splitPush {
 		headers = []string{"Name", "Fetch URL", "Push URL"}
 	}
-	rows := make([][]cell, len(remotes))
+	rows := make([][]ui.Cell, len(remotes))
 	for i, r := range remotes {
-		rows[i] = []cell{{r.name, "Cyan"}, {r.fetchURL, ""}}
+		rows[i] = []ui.Cell{{r.name, "Cyan"}, {r.fetchURL, ""}}
 		if splitPush {
-			rows[i] = append(rows[i], cell{r.pushURL, ""})
+			rows[i] = append(rows[i], ui.Cell{r.pushURL, ""})
 		}
 	}
-	table("Remotes:", headers, rows, ids)
+	ui.Table("Remotes:", headers, rows, ids)
 }
 
 // remoteMenu is what plain `ezgit remote` does: show the remotes, then take one letter (optionally
@@ -52,12 +54,12 @@ func remoteMenu(root string, remotes []remoteInfo) int {
 
 	fmt.Println()
 	if len(remotes) == 0 {
-		say("DarkGray", "Switches: you can input 'a' to add a remote (e.g. an empty GitHub repository)")
+		ui.Say("DarkGray", "Switches: you can input 'a' to add a remote (e.g. an empty GitHub repository)")
 	} else {
-		say("DarkGray", "Switches: 'a' add a remote, 'd' remove, 'r' rename, 'u' change its URL, 'p' prune deleted branches, 's' show what the server has, 'h' fix its default branch")
-		say("DarkGray", "Add a remote ID to skip the question, e.g. 'd 2'. To change only the push URL, run: ezgit remote set-url --push")
+		ui.Say("DarkGray", "Switches: 'a' add a remote, 'd' remove, 'r' rename, 'u' change its URL, 'p' prune deleted branches, 's' show what the server has, 'h' fix its default branch")
+		ui.Say("DarkGray", "Add a remote ID to skip the question, e.g. 'd 2'. To change only the push URL, run: ezgit remote set-url --push")
 	}
-	line, got := prompt("Input a switch, or 'q' to quit, and press enter")
+	line, got := ui.Prompt("Input a switch, or 'q' to quit, and press enter")
 	fmt.Println()
 	fields := strings.Fields(strings.ToLower(line))
 	if !got || len(fields) == 0 || fields[0] == "q" {
@@ -65,25 +67,25 @@ func remoteMenu(root string, remotes []remoteInfo) int {
 		return 0
 	}
 	if len(fields) > 2 {
-		errBlock("Error: too many values. Use a letter, then optionally a remote ID, e.g. 'd 2'. Aborting.")
+		ui.ErrBlock("Error: too many values. Use a letter, then optionally a remote ID, e.g. 'd 2'. Aborting.")
 		return 1
 	}
 	letter := fields[0]
 
 	if letter == "a" {
 		if len(fields) > 1 {
-			errBlock("Error: 'a' adds a new remote, so it doesn't take a remote ID. Aborting.")
+			ui.ErrBlock("Error: 'a' adds a new remote, so it doesn't take a remote ID. Aborting.")
 			return 1
 		}
 		return addRemote(root, "", "", remotes)
 	}
 
 	if !strings.Contains("drupsh", letter) || len(letter) != 1 {
-		errBlock(fmt.Sprintf("Error: Invalid input '%s'. Aborting.", letter))
+		ui.ErrBlock(fmt.Sprintf("Error: Invalid input '%s'. Aborting.", letter))
 		return 1
 	}
 	if len(remotes) == 0 {
-		errBlock("Error: there are no remotes yet, so the only switch is 'a'. Aborting.")
+		ui.ErrBlock("Error: there are no remotes yet, so the only switch is 'a'. Aborting.")
 		return 1
 	}
 
@@ -94,7 +96,7 @@ func remoteMenu(root string, remotes []remoteInfo) int {
 	} else if len(remotes) == 1 {
 		answer = "1" // nothing to choose between
 	} else {
-		a, got := prompt("Input the ID of the remote, or 'q' to quit, and press enter")
+		a, got := ui.Prompt("Input the ID of the remote, or 'q' to quit, and press enter")
 		fmt.Println()
 		answer = strings.TrimSpace(a)
 		if !got || answer == "" || strings.EqualFold(answer, "q") {
@@ -104,7 +106,7 @@ func remoteMenu(root string, remotes []remoteInfo) int {
 	}
 	id, err := strconv.Atoi(answer)
 	if err != nil || id < 1 || id > len(remotes) {
-		errBlock(fmt.Sprintf("Error: Invalid remote ID '%s' (1-%d). Aborting.", answer, len(remotes)))
+		ui.ErrBlock(fmt.Sprintf("Error: Invalid remote ID '%s' (1-%d). Aborting.", answer, len(remotes)))
 		return 1
 	}
 	name := remotes[id-1].name
@@ -147,7 +149,7 @@ func checkRemoteName(root, name string, existing []remoteInfo) string {
 	if strings.HasPrefix(name, "-") || strings.ContainsAny(name, " \t/") {
 		return fmt.Sprintf("'%s' isn't a usable remote name: use letters, numbers, '-' or '_', e.g. origin or upstream", name)
 	}
-	if _, code := gitCode(root, "check-ref-format", "refs/remotes/"+name+"/x"); code != 0 {
+	if _, code := gitpkg.ExitCode(root, "check-ref-format", "refs/remotes/"+name+"/x"); code != 0 {
 		return fmt.Sprintf("'%s' isn't a usable remote name: use letters, numbers, '-' or '_', e.g. origin or upstream", name)
 	}
 	return ""
@@ -181,15 +183,15 @@ func chooseRemote(remotes []remoteInfo, name, doing string) (r remoteInfo, code 
 		for i, x := range remotes {
 			names[i] = x.name
 		}
-		errBlock(fmt.Sprintf("Error: there is no remote called '%s'. Configured remotes: %s.", name, strings.Join(names, ", ")))
+		ui.ErrBlock(fmt.Sprintf("Error: there is no remote called '%s'. Configured remotes: %s.", name, strings.Join(names, ", ")))
 		return remoteInfo{}, 1, false
 	}
-	rows := make([][]cell, len(remotes))
+	rows := make([][]ui.Cell, len(remotes))
 	for i, x := range remotes {
-		rows[i] = []cell{{x.name, "Cyan"}, {x.fetchURL, ""}}
+		rows[i] = []ui.Cell{{x.name, "Cyan"}, {x.fetchURL, ""}}
 	}
-	table("Remotes:", []string{"Name", "URL"}, rows, true)
-	answer, got := prompt(fmt.Sprintf("Input the ID of the remote to %s, or 'q' to quit, and press enter", doing))
+	ui.Table("Remotes:", []string{"Name", "URL"}, rows, true)
+	answer, got := ui.Prompt(fmt.Sprintf("Input the ID of the remote to %s, or 'q' to quit, and press enter", doing))
 	fmt.Println()
 	answer = strings.TrimSpace(answer)
 	if !got || answer == "" || strings.EqualFold(answer, "q") {
@@ -198,7 +200,7 @@ func chooseRemote(remotes []remoteInfo, name, doing string) (r remoteInfo, code 
 	}
 	id, err := strconv.Atoi(answer)
 	if err != nil || id < 1 || id > len(remotes) {
-		errBlock(fmt.Sprintf("Error: Invalid remote ID '%s'. Aborting.", answer))
+		ui.ErrBlock(fmt.Sprintf("Error: Invalid remote ID '%s'. Aborting.", answer))
 		return remoteInfo{}, 1, false
 	}
 	return remotes[id-1], 0, true
@@ -206,12 +208,12 @@ func chooseRemote(remotes []remoteInfo, name, doing string) (r remoteInfo, code 
 
 // branchesTracking lists the local branches whose upstream is on the given remote.
 func branchesTracking(root, remote string) []string {
-	out, ok := git(root, "for-each-ref", "--format=%(refname:short)%00%(upstream:remotename)", "refs/heads")
+	out, ok := gitpkg.Output(root, "for-each-ref", "--format=%(refname:short)%00%(upstream:remotename)", "refs/heads")
 	if !ok {
 		return nil
 	}
 	var names []string
-	for _, line := range nonEmptyLines(out) {
+	for _, line := range gitpkg.NonEmptyLines(out) {
 		name, up, _ := strings.Cut(line, "\x00")
 		if strings.TrimSpace(up) == remote {
 			names = append(names, name)
@@ -228,7 +230,7 @@ func addRemote(root, name, url string, remotes []remoteInfo) int {
 		if len(remotes) > 0 {
 			suggestion = "upstream"
 		}
-		answer, got := prompt(fmt.Sprintf("Input a name for the remote, [blank] = %s, or 'q' to quit, and press enter", suggestion))
+		answer, got := ui.Prompt(fmt.Sprintf("Input a name for the remote, [blank] = %s, or 'q' to quit, and press enter", suggestion))
 		fmt.Println()
 		answer = strings.TrimSpace(answer)
 		if !got || strings.EqualFold(answer, "q") {
@@ -241,12 +243,12 @@ func addRemote(root, name, url string, remotes []remoteInfo) int {
 		}
 	}
 	if problem := checkRemoteName(root, name, remotes); problem != "" {
-		errBlock("Error: " + problem + ". Aborting.")
+		ui.ErrBlock("Error: " + problem + ". Aborting.")
 		return 1
 	}
 	if url == "" {
 		fmt.Println("The URL is the address you'd clone from, e.g. https://github.com/you/project.git or git@github.com:you/project.git")
-		answer, got := prompt(fmt.Sprintf("Input the URL for '%s', or 'q' (or blank) to quit, and press enter", name))
+		answer, got := ui.Prompt(fmt.Sprintf("Input the URL for '%s', or 'q' (or blank) to quit, and press enter", name))
 		fmt.Println()
 		url = strings.TrimSpace(answer)
 		if !got || url == "" || strings.EqualFold(url, "q") {
@@ -256,25 +258,25 @@ func addRemote(root, name, url string, remotes []remoteInfo) int {
 	}
 
 	req := remoteAddRequest{name: name, url: url}
-	say("DarkGray", "Adding the remote: "+displayCommand(req.args()))
-	if !runGit(root, req.args()...) {
-		errBlock(fmt.Sprintf("Error: Git could not add the remote '%s'. Aborting.", name))
+	ui.Say("DarkGray", "Adding the remote: "+ui.DisplayCommand(req.args()))
+	if !gitpkg.Run(root, req.args()...) {
+		ui.ErrBlock(fmt.Sprintf("Error: Git could not add the remote '%s'. Aborting.", name))
 		return 1
 	}
-	say("Green", fmt.Sprintf("Added the remote '%s' -> %s", name, url))
+	ui.Say("Green", fmt.Sprintf("Added the remote '%s' -> %s", name, url))
 
 	// fetching straight away checks the URL works and shows which branches the remote has
 	if confirmYes(fmt.Sprintf("Fetch from '%s' now, to check it works and see its branches?", name)) {
 		if !runFetch(root, "Fetching", fetchRequest{remote: name}) {
-			errBlock(fmt.Sprintf("Error: the fetch from '%s' failed. Check the URL and that you have access.", name))
+			ui.ErrBlock(fmt.Sprintf("Error: the fetch from '%s' failed. Check the URL and that you have access.", name))
 			fmt.Println("To fix a wrong URL, run:")
-			say("Magenta", fmt.Sprintf("git remote set-url %s <the right URL>", name))
+			ui.Say("Magenta", fmt.Sprintf("git remote set-url %s <the right URL>", name))
 			return 1
 		}
-		say("Green", fmt.Sprintf("Fetched from '%s'.", name))
+		ui.Say("Green", fmt.Sprintf("Fetched from '%s'.", name))
 	}
 	fmt.Println("To upload your current branch there, run:")
-	say("Magenta", "ezgit push "+name)
+	ui.Say("Magenta", "ezgit push "+name)
 	return 0
 }
 
@@ -287,7 +289,7 @@ func removeRemote(root, name string, remotes []remoteInfo) int {
 	tracking := branchesTracking(root, r.name)
 
 	fmt.Println()
-	say("Yellow", fmt.Sprintf("This removes the remote '%s' (%s) from this repository.", r.name, r.fetchURL))
+	ui.Say("Yellow", fmt.Sprintf("This removes the remote '%s' (%s) from this repository.", r.name, r.fetchURL))
 	fmt.Println("Only your computer changes: nothing on the server is deleted.")
 	fmt.Printf("Your copies of its branches (such as %s/main) are deleted too; they come back if you add the remote again and fetch.\n", r.name)
 	if len(tracking) > 0 {
@@ -300,14 +302,14 @@ func removeRemote(root, name string, remotes []remoteInfo) int {
 	}
 
 	args := []string{"remote", "remove", "--", r.name}
-	say("DarkGray", "Removing the remote: "+displayCommand(args))
-	if !runGit(root, args...) {
-		errBlock(fmt.Sprintf("Error: Git could not remove the remote '%s'. Aborting.", r.name))
+	ui.Say("DarkGray", "Removing the remote: "+ui.DisplayCommand(args))
+	if !gitpkg.Run(root, args...) {
+		ui.ErrBlock(fmt.Sprintf("Error: Git could not remove the remote '%s'. Aborting.", r.name))
 		return 1
 	}
-	say("Green", fmt.Sprintf("Removed the remote '%s'.", r.name))
+	ui.Say("Green", fmt.Sprintf("Removed the remote '%s'.", r.name))
 	fmt.Println("To add it back, run:")
-	say("Magenta", fmt.Sprintf("ezgit remote add %s %s", r.name, r.fetchURL))
+	ui.Say("Magenta", fmt.Sprintf("ezgit remote add %s %s", r.name, r.fetchURL))
 	return 0
 }
 
@@ -319,7 +321,7 @@ func renameRemote(root, oldName, newName string, remotes []remoteInfo) int {
 		return code
 	}
 	if newName == "" {
-		answer, got := prompt(fmt.Sprintf("Input the new name for '%s', or 'q' (or blank) to quit, and press enter", r.name))
+		answer, got := ui.Prompt(fmt.Sprintf("Input the new name for '%s', or 'q' (or blank) to quit, and press enter", r.name))
 		fmt.Println()
 		newName = strings.TrimSpace(answer)
 		if !got || newName == "" || strings.EqualFold(newName, "q") {
@@ -328,17 +330,17 @@ func renameRemote(root, oldName, newName string, remotes []remoteInfo) int {
 		}
 	}
 	if problem := checkRemoteName(root, newName, remotes); problem != "" {
-		errBlock("Error: " + problem + ". Aborting.")
+		ui.ErrBlock("Error: " + problem + ". Aborting.")
 		return 1
 	}
 
 	args := []string{"remote", "rename", "--", r.name, newName}
-	say("DarkGray", "Renaming the remote: "+displayCommand(args))
-	if !runGit(root, args...) {
-		errBlock(fmt.Sprintf("Error: Git could not rename '%s'. Aborting.", r.name))
+	ui.Say("DarkGray", "Renaming the remote: "+ui.DisplayCommand(args))
+	if !gitpkg.Run(root, args...) {
+		ui.ErrBlock(fmt.Sprintf("Error: Git could not rename '%s'. Aborting.", r.name))
 		return 1
 	}
-	say("Green", fmt.Sprintf("Renamed '%s' to '%s'. Its URL and branches are unchanged.", r.name, newName))
+	ui.Say("Green", fmt.Sprintf("Renamed '%s' to '%s'. Its URL and branches are unchanged.", r.name, newName))
 	fmt.Printf("Anything that typed '%s' (scripts, CI settings, your muscle memory) needs updating.\n", r.name)
 	return 0
 }
@@ -358,7 +360,7 @@ func setRemoteURL(root, name, url string, pushOnly bool, remotes []remoteInfo) i
 	}
 	fmt.Printf("The current %s of '%s' is %s\n", which, r.name, current)
 	if url == "" {
-		answer, got := prompt(fmt.Sprintf("Input the new %s, or 'q' (or blank) to quit, and press enter", which))
+		answer, got := ui.Prompt(fmt.Sprintf("Input the new %s, or 'q' (or blank) to quit, and press enter", which))
 		fmt.Println()
 		url = strings.TrimSpace(answer)
 		if !got || url == "" || strings.EqualFold(url, "q") {
@@ -376,20 +378,20 @@ func setRemoteURL(root, name, url string, pushOnly bool, remotes []remoteInfo) i
 		args = append(args, "--push")
 	}
 	args = append(args, "--", r.name, url)
-	say("DarkGray", "Changing the "+which+": "+displayCommand(args))
-	if !runGit(root, args...) {
-		errBlock(fmt.Sprintf("Error: Git could not change the %s of '%s'. Aborting.", which, r.name))
+	ui.Say("DarkGray", "Changing the "+which+": "+ui.DisplayCommand(args))
+	if !gitpkg.Run(root, args...) {
+		ui.ErrBlock(fmt.Sprintf("Error: Git could not change the %s of '%s'. Aborting.", which, r.name))
 		return 1
 	}
-	say("Green", fmt.Sprintf("'%s' now uses %s", r.name, url))
+	ui.Say("Green", fmt.Sprintf("'%s' now uses %s", r.name, url))
 
 	// a fetch proves a new fetch URL works; a push URL can only be tested by pushing
 	if !pushOnly && confirmYes(fmt.Sprintf("Fetch from '%s' now, to check the new URL works?", r.name)) {
 		if !runFetch(root, "Fetching", fetchRequest{remote: r.name}) {
-			errBlock(fmt.Sprintf("Error: the fetch failed. Check the URL and that you have access. To change it again, run: ezgit remote set-url %s <URL>", r.name))
+			ui.ErrBlock(fmt.Sprintf("Error: the fetch failed. Check the URL and that you have access. To change it again, run: ezgit remote set-url %s <URL>", r.name))
 			return 1
 		}
-		say("Green", fmt.Sprintf("Fetched from '%s'.", r.name))
+		ui.Say("Green", fmt.Sprintf("Fetched from '%s'.", r.name))
 	}
 	return 0
 }
@@ -414,12 +416,12 @@ func localsTrackingAny(root string, refs []string) []string {
 	for _, r := range refs {
 		want[r] = true
 	}
-	out, ok := git(root, "for-each-ref", "--format=%(refname:short)%00%(upstream:short)", "refs/heads")
+	out, ok := gitpkg.Output(root, "for-each-ref", "--format=%(refname:short)%00%(upstream:short)", "refs/heads")
 	if !ok {
 		return nil
 	}
 	var names []string
-	for _, line := range nonEmptyLines(out) {
+	for _, line := range gitpkg.NonEmptyLines(out) {
 		name, up, _ := strings.Cut(line, "\x00")
 		if want[strings.TrimSpace(up)] {
 			names = append(names, name)
@@ -430,7 +432,7 @@ func localsTrackingAny(root string, refs []string) []string {
 
 // remoteDefaultBranch is the branch refs/remotes/<name>/HEAD points at ("" when it isn't set).
 func remoteDefaultBranch(root, name string) string {
-	out, code := gitCode(root, "symbolic-ref", "--short", "-q", "refs/remotes/"+name+"/HEAD")
+	out, code := gitpkg.ExitCode(root, "symbolic-ref", "--short", "-q", "refs/remotes/"+name+"/HEAD")
 	if code != 0 {
 		return ""
 	}
@@ -445,26 +447,26 @@ func pruneRemote(root, name string, remotes []remoteInfo) int {
 		return code
 	}
 	dry := []string{"remote", "prune", "--dry-run", "--", r.name}
-	say("DarkGray", "Checking what the server no longer has (this contacts it): "+displayCommand(dry))
-	out, ok := git(root, dry...)
+	ui.Say("DarkGray", "Checking what the server no longer has (this contacts it): "+ui.DisplayCommand(dry))
+	out, ok := gitpkg.Output(root, dry...)
 	if !ok {
-		errBlock(fmt.Sprintf("Error: could not check '%s'. Check your connection and access to the remote. Aborting.", r.name))
+		ui.ErrBlock(fmt.Sprintf("Error: could not check '%s'. Check your connection and access to the remote. Aborting.", r.name))
 		return 1
 	}
 	stale := parseWouldPrune(out)
 	if len(stale) == 0 {
 		fmt.Println()
-		say("Green", fmt.Sprintf("Nothing to prune: every copy of a '%s' branch still exists on the server.", r.name))
+		ui.Say("Green", fmt.Sprintf("Nothing to prune: every copy of a '%s' branch still exists on the server.", r.name))
 		fmt.Println()
 		return 0
 	}
 
-	rows := make([][]cell, len(stale))
+	rows := make([][]ui.Cell, len(stale))
 	for i, s := range stale {
-		rows[i] = []cell{{s, "Red"}}
+		rows[i] = []ui.Cell{{s, "Red"}}
 	}
 	fmt.Println()
-	table(fmt.Sprintf("Branches deleted on '%s' (%d), whose copies on your computer will go:", r.name, len(stale)), []string{"Remote-tracking branch"}, rows, false)
+	ui.Table(fmt.Sprintf("Branches deleted on '%s' (%d), whose copies on your computer will go:", r.name, len(stale)), []string{"Remote-tracking branch"}, rows, false)
 	if locals := localsTrackingAny(root, stale); len(locals) > 0 {
 		fmt.Printf("These local branches track them. They stay, but will show as 'gone': %s\n", strings.Join(locals, ", "))
 	}
@@ -476,12 +478,12 @@ func pruneRemote(root, name string, remotes []remoteInfo) int {
 	}
 
 	args := []string{"remote", "prune", "--", r.name}
-	say("DarkGray", "Pruning: "+displayCommand(args))
-	if !runGit(root, args...) {
-		errBlock(fmt.Sprintf("Error: Git could not prune '%s'. Aborting.", r.name))
+	ui.Say("DarkGray", "Pruning: "+ui.DisplayCommand(args))
+	if !gitpkg.Run(root, args...) {
+		ui.ErrBlock(fmt.Sprintf("Error: Git could not prune '%s'. Aborting.", r.name))
 		return 1
 	}
-	say("Green", fmt.Sprintf("Pruned %d branch(es).", len(stale)))
+	ui.Say("Green", fmt.Sprintf("Pruned %d branch(es).", len(stale)))
 	return 0
 }
 
@@ -492,15 +494,15 @@ func showRemote(root, name string, remotes []remoteInfo) int {
 		return code
 	}
 	args := []string{"remote", "show", "--", r.name}
-	say("DarkGray", "Asking the server (this contacts it): "+displayCommand(args))
-	out, ok := git(root, args...)
+	ui.Say("DarkGray", "Asking the server (this contacts it): "+ui.DisplayCommand(args))
+	out, ok := gitpkg.Output(root, args...)
 	if !ok {
-		errBlock(fmt.Sprintf("Error: could not read '%s'. Check your connection and access to the remote. Aborting.", r.name))
+		ui.ErrBlock(fmt.Sprintf("Error: could not read '%s'. Check your connection and access to the remote. Aborting.", r.name))
 		return 1
 	}
 
 	// the "Remote branches:" block lists "    name   tracked | new (...) | stale (...)"
-	var rows [][]cell
+	var rows [][]ui.Cell
 	head, inBranches, stale := "", false, 0
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimRight(line, "\r")
@@ -523,7 +525,7 @@ func showRemote(root, name string, remotes []remoteInfo) int {
 			case strings.HasPrefix(status, "new"):
 				color = "Cyan"
 			}
-			rows = append(rows, []cell{{fields[0], ""}, {status, color}})
+			rows = append(rows, []ui.Cell{{fields[0], ""}, {status, color}})
 		default:
 			inBranches = false
 		}
@@ -535,10 +537,10 @@ func showRemote(root, name string, remotes []remoteInfo) int {
 	}
 	fmt.Println()
 	fmt.Printf("Default branch on '%s': %s\n", r.name, head)
-	table(fmt.Sprintf("Branches on '%s':", r.name), []string{"Branch", "Status"}, rows, false)
+	ui.Table(fmt.Sprintf("Branches on '%s':", r.name), []string{"Branch", "Status"}, rows, false)
 	if stale > 0 {
 		fmt.Printf("%d stale branch(es) were deleted on the server. To remove your copies, run:\n", stale)
-		say("Magenta", "ezgit remote prune "+r.name)
+		ui.Say("Magenta", "ezgit remote prune "+r.name)
 	}
 	return 0
 }
@@ -560,25 +562,25 @@ func setRemoteHead(root, name, branch string, remotes []remoteInfo) int {
 	args := []string{"remote", "set-head", r.name}
 	if branch == "" {
 		args = append(args, "--auto")
-		say("DarkGray", "Asking the server for its default branch (this contacts it): "+displayCommand(args))
+		ui.Say("DarkGray", "Asking the server for its default branch (this contacts it): "+ui.DisplayCommand(args))
 	} else {
 		if !refExists(root, "refs/remotes/"+r.name+"/"+branch) {
-			errBlock(fmt.Sprintf("Error: there is no branch '%s/%s' here. Run 'ezgit fetch %s' first, or check the name. Aborting.", r.name, branch, r.name))
+			ui.ErrBlock(fmt.Sprintf("Error: there is no branch '%s/%s' here. Run 'ezgit fetch %s' first, or check the name. Aborting.", r.name, branch, r.name))
 			return 1
 		}
 		args = append(args, branch)
-		say("DarkGray", "Setting the default branch: "+displayCommand(args))
+		ui.Say("DarkGray", "Setting the default branch: "+ui.DisplayCommand(args))
 	}
-	if !runGit(root, args...) {
-		errBlock(fmt.Sprintf("Error: Git could not set the default branch of '%s'. Aborting.", r.name))
+	if !gitpkg.Run(root, args...) {
+		ui.ErrBlock(fmt.Sprintf("Error: Git could not set the default branch of '%s'. Aborting.", r.name))
 		return 1
 	}
 	after := remoteDefaultBranch(root, r.name)
 	switch {
 	case after == before:
-		say("Green", fmt.Sprintf("Already correct: the default branch of '%s' is '%s'.", r.name, after))
+		ui.Say("Green", fmt.Sprintf("Already correct: the default branch of '%s' is '%s'.", r.name, after))
 	default:
-		say("Green", fmt.Sprintf("The default branch of '%s' is now '%s'.", r.name, after))
+		ui.Say("Green", fmt.Sprintf("The default branch of '%s' is now '%s'.", r.name, after))
 	}
 	return 0
 }
@@ -612,10 +614,10 @@ func runRemote(args []string) int {
 	root := preflight()
 	showTip(*o, "A remote is a copy of this repository somewhere else, usually a server like GitHub. Its name (normally 'origin')\n"+
 		"is a shortcut for its URL: fetch, pull and push use it to know where to download from and upload to.")
-	say("DarkGray", "Listing remotes: git remote -v")
+	ui.Say("DarkGray", "Listing remotes: git remote -v")
 	remotes, ok := listRemotes(root)
 	if !ok {
-		errBlock("Error: could not list the remotes. Aborting.")
+		ui.ErrBlock("Error: could not list the remotes. Aborting.")
 		return 1
 	}
 
@@ -650,7 +652,7 @@ func runRemote(args []string) int {
 // quit distinguishes a deliberate quit or end-of-input from invalid input.
 // to do: move this workflow to commands/ui after their exported apis are in place
 func chooseRemoteInteractively(remotes []remoteInfo, suggested, action string, allowAll bool) (name string, all, quit, ok bool) {
-	rows := make([][]cell, len(remotes))
+	rows := make([][]ui.Cell, len(remotes))
 	defaultID := 0
 	for i, remote := range remotes {
 		fetchURL, pushURL := remote.fetchURL, remote.pushURL
@@ -660,14 +662,14 @@ func chooseRemoteInteractively(remotes []remoteInfo, suggested, action string, a
 		if pushURL == "" {
 			pushURL = "-"
 		}
-		rows[i] = []cell{{remote.name, ""}, {fetchURL, "DarkGray"}, {pushURL, "DarkGray"}}
+		rows[i] = []ui.Cell{{remote.name, ""}, {fetchURL, "DarkGray"}, {pushURL, "DarkGray"}}
 		if strings.EqualFold(remote.name, suggested) {
 			defaultID = i + 1
 		}
 	}
-	table("Configured remotes:", []string{"Remote", "Fetch URL", "Push URL"}, rows, true)
+	ui.Table("Configured remotes:", []string{"Remote", "Fetch URL", "Push URL"}, rows, true)
 	if allowAll {
-		say("DarkGray", "Switches: input 'a' to fetch from all remotes")
+		ui.Say("DarkGray", "Switches: input 'a' to fetch from all remotes")
 	}
 
 	promptText := "Input the ID of the remote to " + action
@@ -677,7 +679,7 @@ func chooseRemoteInteractively(remotes []remoteInfo, suggested, action string, a
 		promptText += ", [blank] = all remotes"
 	}
 	promptText += ", or 'q' to quit, and press enter"
-	answer, got := prompt(promptText)
+	answer, got := ui.Prompt(promptText)
 	if !got || strings.EqualFold(strings.TrimSpace(answer), "q") {
 		return "", false, true, false
 	}
@@ -696,7 +698,7 @@ func chooseRemoteInteractively(remotes []remoteInfo, suggested, action string, a
 	}
 	id, err := strconv.Atoi(answer)
 	if err != nil || id < 1 || id > len(remotes) {
-		errBlock(fmt.Sprintf("Error: Invalid remote ID '%s'. Aborting.", answer))
+		ui.ErrBlock(fmt.Sprintf("Error: Invalid remote ID '%s'. Aborting.", answer))
 		return "", false, false, false
 	}
 	return remotes[id-1].name, false, false, true

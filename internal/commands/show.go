@@ -9,6 +9,7 @@
 package commands
 
 import (
+	"ezgit/internal/ui"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -82,7 +83,7 @@ func runShow(args []string) int {
 
 	// ^{commit} accepts anything that leads to a commit (a hash, branch, tag) and nothing else
 	if !isCommit(root, revision) {
-		errBlock(fmt.Sprintf("Error: could not find a commit called '%s'. Check the hash, branch or tag name (ezgit log lists commits). Aborting.", revision))
+		ui.ErrBlock(fmt.Sprintf("Error: could not find a commit called '%s'. Check the hash, branch or tag name (ezgit log lists commits). Aborting.", revision))
 		return 1
 	}
 	if !showCommit(root, revision, repoRelativePaths(root, paths)...) {

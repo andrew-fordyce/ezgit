@@ -1,6 +1,8 @@
 package commands
 
 import (
+	gitpkg "ezgit/internal/git"
+	"ezgit/internal/ui"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -65,15 +67,15 @@ func runUnstage(args []string) int {
 	root := preflight()
 	showTip(*o, "Unstaging takes a file back out of the index, your edits stay on disc as unstaged changes.")
 
-	say("DarkGray", "Checking working tree status: git status")
-	raw, ok := git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	ui.Say("DarkGray", "Checking working tree status: git status")
+	raw, ok := gitpkg.Output(root, "status", "--porcelain=v1", "-z", "--untracked-files=all")
 	if !ok {
-		errBlock("Error: could not retrieve git status. Aborting")
+		ui.ErrBlock("Error: could not retrieve git status. Aborting")
 		return 1
 	}
 
-	say("DarkGray", "Retrieving line-change volume: git diff --cached --numstat")
-	num, _ := git(root, "-c", "core.quotepath=off", "diff", "--cached", "--numstat")
+	ui.Say("DarkGray", "Retrieving line-change volume: git diff --cached --numstat")
+	num, _ := gitpkg.Output(root, "-c", "core.quotepath=off", "diff", "--cached", "--numstat")
 	rows := parseStagedRows(raw, root, num)
 	if len(rows) == 0 {
 		fmt.Println("Nothing is staged, nothing to unstage. Aborting.")
@@ -89,7 +91,7 @@ func runUnstage(args []string) int {
 		}
 	}
 
-	tableRows := make([][]cell, len(rows))
+	tableRows := make([][]ui.Cell, len(rows))
 	for i, r := range rows {
 		label, color := describe(r.code)
 		mt := r.modified.Format(minuteLayout)
@@ -101,7 +103,7 @@ func runUnstage(args []string) int {
 		if r.stats.binary {
 			adds, dels = "-", "-"
 		}
-		tableRows[i] = []cell{
+		tableRows[i] = []ui.Cell{
 			{label, color},
 			{mt, dateColor},
 			{filepath.Base(filepath.FromSlash(r.path)), ""},
@@ -110,17 +112,17 @@ func runUnstage(args []string) int {
 			{filepath.Dir(filepath.FromSlash(r.path)), ""},
 		}
 	}
-	table("Staged changes that can be unstaged:", []string{"Status", "Modified", "File Name", "+", "-", "Path"}, tableRows, true)
+	ui.Table("Staged changes that can be unstaged:", []string{"Status", "Modified", "File Name", "+", "-", "Path"}, tableRows, true)
 
 	for _, r := range rows {
 		if len(r.fullState) == 2 && r.fullState[1] != ' ' {
-			say("DarkGray", "Note: some of these files also have unstaged edits; unstaging folds the staged edits back in with them.")
+			ui.Say("DarkGray", "Note: some of these files also have unstaged edits; unstaging folds the staged edits back in with them.")
 			break
 		}
 	}
 
-	say("DarkGray", "Syntax: separate by spaces for the listed IDs, hyphenate for the IDs in a range, prefix IDs with ^ to exclude them e.g. 1-3 5 ^2")
-	pick, gotInput := prompt("Input ID(s) of file(s) to unstage, [blank] = default, 'a' for all, 'n' for none, or 'q' to quit, and press enter")
+	ui.Say("DarkGray", "Syntax: separate by spaces for the listed IDs, hyphenate for the IDs in a range, prefix IDs with ^ to exclude them e.g. 1-3 5 ^2")
+	pick, gotInput := ui.Prompt("Input ID(s) of file(s) to unstage, [blank] = default, 'a' for all, 'n' for none, or 'q' to quit, and press enter")
 	pick = strings.TrimSpace(strings.ToLower(pick))
 	if !gotInput { // don't treat input closed as blank
 		pick = "q"
@@ -155,7 +157,7 @@ func runUnstage(args []string) int {
 		var reason string
 		ids, reason = resolveSelection(pick, len(rows))
 		if reason != "" {
-			errBlock("Error: " + reason + " Aborting.")
+			ui.ErrBlock("Error: " + reason + " Aborting.")
 			return 1
 		}
 		if len(ids) == 0 {
@@ -165,7 +167,7 @@ func runUnstage(args []string) int {
 	}
 
 	// does HEAD exist? git returns ok=false in a repo with no commits yet
-	_, head := git(root, "rev-parse", "-q", "--verify", "HEAD")
+	_, head := gitpkg.Output(root, "rev-parse", "-q", "--verify", "HEAD")
 
 	fmt.Printf("Preparing to unstage %d file(s)\n", len(ids))
 	for position, id := range ids {
@@ -180,13 +182,13 @@ func runUnstage(args []string) int {
 		if !head {
 			description += " (no commits yet, so no HEAD to restore from)"
 		}
-		say("DarkGray", description+": "+displayCommand(cmd))
-		if !runGit(root, cmd...) {
-			errBlock("Error: Git failed while unstaging '" + r.path + "'. Aborting.")
+		ui.Say("DarkGray", description+": "+ui.DisplayCommand(cmd))
+		if !gitpkg.Run(root, cmd...) {
+			ui.ErrBlock("Error: Git failed while unstaging '" + r.path + "'. Aborting.")
 			return 1
 		}
 	}
-	say("DarkGray", "Checking unstaging result: git status")
+	ui.Say("DarkGray", "Checking unstaging result: git status")
 	after, ok := readStatus(root)
 	remaining := 0
 	if !ok { // if we can't actually verify, then don't assume
@@ -202,9 +204,9 @@ func runUnstage(args []string) int {
 		}
 	}
 	if remaining == 0 {
-		say("Green", fmt.Sprintf("Unstaging complete: all %d selected file(s) unstaged. Your edits are still on disk.", len(ids)))
+		ui.Say("Green", fmt.Sprintf("Unstaging complete: all %d selected file(s) unstaged. Your edits are still on disk.", len(ids)))
 	} else {
-		say("Yellow", fmt.Sprintf("Unstaging complete. Warning: %d of %d selected file(s) still have staged changes.", remaining, len(ids)))
+		ui.Say("Yellow", fmt.Sprintf("Unstaging complete. Warning: %d of %d selected file(s) still have staged changes.", remaining, len(ids)))
 	}
 	return 0
 }
