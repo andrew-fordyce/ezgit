@@ -10,8 +10,6 @@
 package commands
 
 import (
-	gitpkg "ezgit/internal/git"
-	"ezgit/internal/ui"
 	"fmt"
 	"path"
 	"path/filepath"
@@ -73,7 +71,7 @@ func trackedFiles(root, revision string, pathspecs ...string) ([]string, bool) {
 	if len(pathspecs) > 0 {
 		args = append(append(args, "--"), pathspecs...)
 	}
-	out, ok := gitpkg.Output(root, args...)
+	out, ok := git(root, args...)
 	if !ok {
 		return nil, false
 	}
@@ -111,10 +109,10 @@ func matchBlameFiles(files []string, query, prefix string) []string {
 func chooseBlameFile(root, revision, query string) (file string, code int, ok bool) {
 	files, listed := trackedFiles(root, revision)
 	if !listed {
-		ui.ErrBlock("Error: could not list the tracked files. Aborting.")
+		errBlock("Error: could not list the tracked files. Aborting.")
 		return "", 1, false
 	}
-	prefix, _ := gitpkg.Output("", "rev-parse", "--show-prefix")
+	prefix, _ := git("", "rev-parse", "--show-prefix")
 	matches := matchBlameFiles(files, query, strings.TrimSpace(prefix))
 	where := ""
 	if revision != "" {
@@ -123,10 +121,10 @@ func chooseBlameFile(root, revision, query string) (file string, code int, ok bo
 	switch len(matches) {
 	case 0:
 		if query == "" {
-			ui.ErrBlock("Error: there are no tracked files" + where + " to blame.")
+			errBlock("Error: there are no tracked files" + where + " to blame.")
 			return "", 1, false
 		}
-		ui.ErrBlock(fmt.Sprintf("Error: no tracked file%s matches '%s'.", where, query))
+		errBlock(fmt.Sprintf("Error: no tracked file%s matches '%s'.", where, query))
 		fmt.Println("Blame only works on files Git is tracking, so a new file needs committing first.")
 		fmt.Println()
 		return "", 1, false
@@ -135,26 +133,26 @@ func chooseBlameFile(root, revision, query string) (file string, code int, ok bo
 	}
 
 	shown := matches[:min(len(matches), blameFilePickLimit)]
-	rows := make([][]ui.Cell, len(shown))
+	rows := make([][]cell, len(shown))
 	for i, f := range shown {
-		rows[i] = []ui.Cell{{filepath.FromSlash(f), ""}}
+		rows[i] = []cell{{filepath.FromSlash(f), ""}}
 	}
 	title := fmt.Sprintf("Tracked files%s (%d):", where, len(matches))
 	if query != "" {
 		title = fmt.Sprintf("Tracked files%s matching '%s' (%d):", where, query, len(matches))
 	}
-	ui.Table(title, []string{"File"}, rows, true)
+	table(title, []string{"File"}, rows, true)
 	if len(matches) > len(shown) {
-		ui.Say("DarkGray", fmt.Sprintf("Only the first %d are listed. Add part of the file's name to narrow it down, e.g. ezgit blame readme", len(shown)))
+		say("DarkGray", fmt.Sprintf("Only the first %d are listed. Add part of the file's name to narrow it down, e.g. ezgit blame readme", len(shown)))
 	}
-	index, reason, picked := ui.PickIndex(ui.PickerConfig{
-		Prompt:       "Input the ID of the file to blame, [blank] = default: 1, or 'q' to quit, and press enter",
-		DefaultIndex: 0,
-		Count:        len(shown),
+	index, reason, picked := pickIndex(pickerConfig{
+		prompt:       "Input the ID of the file to blame, [blank] = default: 1, or 'q' to quit, and press enter",
+		defaultIndex: 0,
+		count:        len(shown),
 	})
 	if !picked {
 		if reason != "" {
-			ui.ErrBlock("Error: " + reason + ". Aborting.")
+			errBlock("Error: " + reason + ". Aborting.")
 			return "", 1, false
 		}
 		fmt.Println("Quit.")
@@ -168,13 +166,13 @@ func chooseBlameFile(root, revision, query string) (file string, code int, ok bo
 // printBlameHeader prints the line that introduces a block: the commit, its date, author and message.
 func printBlameHeader(c *blameCommit) {
 	if c == nil || c.isUncommitted() {
-		ui.Say("Yellow", "Not committed yet (your own changes)")
+		say("Yellow", "Not committed yet (your own changes)")
 		return
 	}
-	ui.SayInline("Yellow", shortHash(c.hash)+"  ")
-	ui.SayInline("DarkGray", c.author.when.Format("2006-01-02")+"  ")
-	ui.SayInline("Cyan", ui.Truncate(c.author.name, 25)+"  ")
-	ui.Say("Gray", ui.Truncate(c.summary, 70))
+	sayInline("Yellow", shortHash(c.hash)+"  ")
+	sayInline("DarkGray", c.author.when.Format("2006-01-02")+"  ")
+	sayInline("Cyan", truncate(c.author.name, 25)+"  ")
+	say("Gray", truncate(c.summary, 70))
 }
 
 // printBlame prints each block of lines under the commit that last changed them, e.g.
@@ -190,7 +188,7 @@ func printBlame(blocks []blameBlock) {
 		printBlameHeader(b.commit)
 		for _, l := range b.lines {
 			// %*d pads the number to width, so the "|" lines up
-			ui.SayInline("DarkGray", fmt.Sprintf("  %*d | ", width, l.finalLine))
+			sayInline("DarkGray", fmt.Sprintf("  %*d | ", width, l.finalLine))
 			fmt.Println(l.text)
 		}
 	}
@@ -256,13 +254,13 @@ func runBlame(args []string) int {
 
 	// 1. which version, and which file?
 	if readHead(root).unborn {
-		ui.ErrBlock("Error: this repository has no commits yet, so there is no history to blame.")
+		errBlock("Error: this repository has no commits yet, so there is no history to blame.")
 		return 1
 	}
 	revision := strings.TrimSpace(*rev)
 	if revision != "" {
 		if !isCommit(root, revision) {
-			ui.ErrBlock(fmt.Sprintf("Error: could not find a commit, branch or tag called '%s'. Aborting.", revision))
+			errBlock(fmt.Sprintf("Error: could not find a commit, branch or tag called '%s'. Aborting.", revision))
 			return 1
 		}
 	}
@@ -283,16 +281,16 @@ func runBlame(args []string) int {
 	// 2. blame it
 	req := blameRequest{revision: revision, path: file, lineStart: start, lineEnd: end, ignoreWhitespace: ignoreWhitespace, detectMoves: *moves}
 	fmt.Println()
-	ui.Say("DarkGray", "Finding who last changed each line: "+ui.DisplayCommand(req.args()))
+	say("DarkGray", "Finding who last changed each line: "+displayCommand(req.args()))
 	lines, ok := blameFile(root, req)
 	if !ok {
-		gitpkg.RunQuiet(root, req.args()...) // run it again with Git's error showing, so it can say why
-		ui.ErrBlock(fmt.Sprintf("Error: git could not blame '%s' (its message above says why).", filepath.FromSlash(file)))
+		runGitQuiet(root, req.args()...) // run it again with Git's error showing, so it can say why
+		errBlock(fmt.Sprintf("Error: git could not blame '%s' (its message above says why).", filepath.FromSlash(file)))
 		return 1
 	}
 	if len(lines) == 0 {
 		fmt.Println()
-		ui.Say("Yellow", fmt.Sprintf("'%s' is empty, so there is nothing to blame.", filepath.FromSlash(file)))
+		say("Yellow", fmt.Sprintf("'%s' is empty, so there is nothing to blame.", filepath.FromSlash(file)))
 		fmt.Println()
 		return 0
 	}
@@ -301,33 +299,33 @@ func runBlame(args []string) int {
 	if revision != "" {
 		title += " (as it was at " + revision + ")"
 	}
-	ui.Say("Gray", title+":")
+	say("Gray", title+":")
 	printBlame(groupBlame(lines))
 
 	// 3. the commits involved; pick one to see the whole change
 	shares, uncommitted := blameShares(lines)
 	if uncommitted > 0 {
 		fmt.Println()
-		ui.Say("Yellow", fmt.Sprintf("%d line(s) are changes you haven't committed yet.", uncommitted))
+		say("Yellow", fmt.Sprintf("%d line(s) are changes you haven't committed yet.", uncommitted))
 	}
 	if len(shares) == 0 {
 		fmt.Println()
 		return 0
 	}
-	rows := make([][]ui.Cell, len(shares))
+	rows := make([][]cell, len(shares))
 	for i, s := range shares {
-		rows[i] = []ui.Cell{
+		rows[i] = []cell{
 			{shortHash(s.commit.hash), "Yellow"},
 			{s.commit.author.when.Format("2006-01-02"), "DarkGray"},
-			{ui.Truncate(s.commit.author.name, 25), "Cyan"},
+			{truncate(s.commit.author.name, 25), "Cyan"},
 			{strconv.Itoa(s.lines), ""},
-			{ui.Truncate(s.commit.summary, 60), ""},
+			{truncate(s.commit.summary, 60), ""},
 		}
 	}
-	ui.Table(fmt.Sprintf("Commits that last changed these lines, newest first (%d):", len(shares)),
+	table(fmt.Sprintf("Commits that last changed these lines, newest first (%d):", len(shares)),
 		[]string{"Hash", "Date", "Author", "Lines", "Message"}, rows, true)
 	for {
-		line, got := ui.Prompt("Input a commit ID to see what it changed in this file, or press enter to finish")
+		line, got := prompt("Input a commit ID to see what it changed in this file, or press enter to finish")
 		answer := strings.TrimSpace(line)
 		if !got || answer == "" || strings.EqualFold(answer, "q") {
 			fmt.Println()
@@ -335,7 +333,7 @@ func runBlame(args []string) int {
 		}
 		index, reason, valid := parsePickerIndex(answer, -1, len(shares))
 		if !valid {
-			ui.ErrBlock("Error: " + reason + ". Aborting.")
+			errBlock("Error: " + reason + ". Aborting.")
 			return 1
 		}
 		s := shares[index]

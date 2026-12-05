@@ -10,8 +10,6 @@
 package commands
 
 import (
-	gitpkg "ezgit/internal/git"
-	"ezgit/internal/ui"
 	"fmt"
 	"strings"
 )
@@ -19,7 +17,7 @@ import (
 // pullRebaseConfigured reads `git config pull.rebase`: true (or merges/interactive) means a plain
 // `git pull` rebases, so ezgit does the same unless told otherwise.
 func pullRebaseConfigured(root string) bool {
-	out, _ := gitpkg.Output(root, "config", "--get", "pull.rebase")
+	out, _ := git(root, "config", "--get", "pull.rebase")
 	switch strings.ToLower(strings.TrimSpace(out)) {
 	case "true", "merges", "m", "interactive", "i":
 		return true
@@ -29,7 +27,7 @@ func pullRebaseConfigured(root string) bool {
 
 // pullFFOnlyConfigured reads `git config pull.ff`: "only" means never create a merge commit.
 func pullFFOnlyConfigured(root string) bool {
-	out, _ := gitpkg.Output(root, "config", "--get", "pull.ff")
+	out, _ := git(root, "config", "--get", "pull.ff")
 	return strings.EqualFold(strings.TrimSpace(out), "only")
 }
 
@@ -58,12 +56,12 @@ func runPullCommand(args []string) int {
 	head := readHead(root)
 	switch {
 	case head.detached:
-		ui.ErrBlock("Error: you are not on a branch (detached HEAD), so there is no upstream to pull from.")
+		errBlock("Error: you are not on a branch (detached HEAD), so there is no upstream to pull from.")
 		fmt.Println("Go back to a branch with `ezgit switch`, then pull.")
 		fmt.Println()
 		return 1
 	case head.unborn:
-		ui.ErrBlock("Error: this branch has no commits yet. To start from a remote branch, use `ezgit switch` and pick it.")
+		errBlock("Error: this branch has no commits yet. To start from a remote branch, use `ezgit switch` and pick it.")
 		return 1
 	}
 	// if !refuseDuringOperation(root, "pulling") {
@@ -71,14 +69,14 @@ func runPullCommand(args []string) int {
 	// }
 	branch, tracking := currentBranchTracking(root)
 	if !tracking.hasUpstream() {
-		ui.ErrBlock(fmt.Sprintf("Error: '%s' isn't tracking a remote branch, so there is nothing to pull from.", branch))
+		errBlock(fmt.Sprintf("Error: '%s' isn't tracking a remote branch, so there is nothing to pull from.", branch))
 		fmt.Println("If this is a new branch, publish it with `ezgit push`.")
 		fmt.Println("To bring in a different branch, use `ezgit merge <branch>` instead.")
 		fmt.Println()
 		return 1
 	}
 	if tracking.gone {
-		ui.ErrBlock(fmt.Sprintf("Error: '%s' tracks '%s', which no longer exists on the remote.", branch, tracking.upstream))
+		errBlock(fmt.Sprintf("Error: '%s' tracks '%s', which no longer exists on the remote.", branch, tracking.upstream))
 		fmt.Println("It was probably merged and deleted: tidy up with `ezgit prune`, or publish this branch again with `ezgit push`.")
 		fmt.Println()
 		return 1
@@ -92,7 +90,7 @@ func runPullCommand(args []string) int {
 		} else if pullRebaseConfigured(root) {
 			configured = "rebase"
 		}
-		choice, got := ui.Prompt(fmt.Sprintf("Input 'f' for fast-forward only, 'm' to merge, 'r' to rebase, [blank] = %s, or 'q' to quit, and press enter", configured))
+		choice, got := prompt(fmt.Sprintf("Input 'f' for fast-forward only, 'm' to merge, 'r' to rebase, [blank] = %s, or 'q' to quit, and press enter", configured))
 		if !got || strings.EqualFold(strings.TrimSpace(choice), "q") {
 			fmt.Println("Quit.")
 			return 0
@@ -106,7 +104,7 @@ func runPullCommand(args []string) int {
 		case "r":
 			*rebase = true
 		default:
-			ui.ErrBlock(fmt.Sprintf("Error: Invalid pull option '%s'. Aborting.", choice))
+			errBlock(fmt.Sprintf("Error: Invalid pull option '%s'. Aborting.", choice))
 			return 1
 		}
 	}
@@ -114,17 +112,17 @@ func runPullCommand(args []string) int {
 	// 2. fetch, then compare
 	fmt.Println()
 	if !runFetch(root, "Fetching the latest commits", fetchRequest{remote: tracking.remote(), quiet: true}) {
-		ui.ErrBlock("Error: the fetch failed. Check your network connection and access to the remote, then try again.")
+		errBlock("Error: the fetch failed. Check your network connection and access to the remote, then try again.")
 		return 1
 	}
 	ahead, behind, ok := aheadBehind(root, "HEAD", upstream)
 	if !ok {
-		ui.ErrBlock(fmt.Sprintf("Error: could not compare '%s' with '%s'. Aborting.", branch, upstream))
+		errBlock(fmt.Sprintf("Error: could not compare '%s' with '%s'. Aborting.", branch, upstream))
 		return 1
 	}
 	if behind == 0 {
 		fmt.Println()
-		ui.Say("Green", fmt.Sprintf("Already up to date: '%s' has no new commits.", upstream))
+		say("Green", fmt.Sprintf("Already up to date: '%s' has no new commits.", upstream))
 		if ahead > 0 {
 			fmt.Printf("You have %d commit(s) that aren't on '%s' yet. Share them with `ezgit push`.\n", ahead, upstream)
 		}
@@ -136,7 +134,7 @@ func runPullCommand(args []string) int {
 	useRebase := *rebase || (!*merge && !*ffOnly && pullRebaseConfigured(root))
 	onlyFF := *ffOnly || (!*rebase && !*merge && pullFFOnlyConfigured(root))
 	if ahead > 0 && onlyFF {
-		ui.ErrBlock(fmt.Sprintf("Error: can't fast-forward: '%s' has %d commit(s) of its own and '%s' has %d new commit(s).", branch, ahead, upstream, behind))
+		errBlock(fmt.Sprintf("Error: can't fast-forward: '%s' has %d commit(s) of its own and '%s' has %d new commit(s).", branch, ahead, upstream, behind))
 		fmt.Println("Run `ezgit pull --merge` to join them with a merge commit, or `ezgit pull --rebase` to replay yours on top.")
 		fmt.Println()
 		return 1
@@ -148,12 +146,12 @@ func runPullCommand(args []string) int {
 	}
 	dirty, clash, problem := mergeOverlap(root, upstream)
 	if problem != "" {
-		ui.ErrBlock("Error: " + problem + " Aborting.")
+		errBlock("Error: " + problem + " Aborting.")
 		return 1
 	}
 	if len(clash) > 0 {
 		fmt.Println()
-		ui.Say("Yellow", fmt.Sprintf("Pull blocked: you have uncommitted changes in %d file(s) that '%s' also changes (flagged above).", len(clash), upstream))
+		say("Yellow", fmt.Sprintf("Pull blocked: you have uncommitted changes in %d file(s) that '%s' also changes (flagged above).", len(clash), upstream))
 		fmt.Println("Commit them (ezgit commit) or put them aside (ezgit stash), then run this again.")
 		fmt.Println()
 		return 1
@@ -164,7 +162,7 @@ func runPullCommand(args []string) int {
 		for _, e := range dirty {
 			if e.code != "??" {
 				fmt.Println()
-				ui.Say("Yellow", "Rebase blocked: you have uncommitted changes, and a rebase needs a clean working tree.")
+				say("Yellow", "Rebase blocked: you have uncommitted changes, and a rebase needs a clean working tree.")
 				fmt.Println("Commit them (ezgit commit) or put them aside (ezgit stash), then run this again.")
 				fmt.Println()
 				return 1
@@ -175,11 +173,11 @@ func runPullCommand(args []string) int {
 	fmt.Println()
 	switch {
 	case ahead == 0:
-		ui.Say("Gray", fmt.Sprintf("Fast-forward: '%s' has no commits of its own, so it will simply move up to match '%s'.", branch, upstream))
+		say("Gray", fmt.Sprintf("Fast-forward: '%s' has no commits of its own, so it will simply move up to match '%s'.", branch, upstream))
 	case rebasing:
-		ui.Say("Gray", fmt.Sprintf("Rebase: your %d commit(s) will be replayed, one by one, on top of '%s'. This gives a straight-line history, but rewrites your commits (new hashes).", ahead, upstream))
+		say("Gray", fmt.Sprintf("Rebase: your %d commit(s) will be replayed, one by one, on top of '%s'. This gives a straight-line history, but rewrites your commits (new hashes).", ahead, upstream))
 	default:
-		ui.Say("Gray", fmt.Sprintf("Merge commit: '%s' has %d commit(s) of its own and '%s' has %d new commit(s), so Git will create a merge commit that joins them.", branch, ahead, upstream, behind))
+		say("Gray", fmt.Sprintf("Merge commit: '%s' has %d commit(s) of its own and '%s' has %d new commit(s), so Git will create a merge commit that joins them.", branch, ahead, upstream, behind))
 	}
 	fmt.Println()
 	if !confirmYes(fmt.Sprintf("Pull %d commit(s) from '%s' into '%s'?", behind, upstream, branch)) {
@@ -192,12 +190,12 @@ func runPullCommand(args []string) int {
 	// rebase placeholder
 	if rebasing {
 		args := rebaseRequest{upstream: upstream}.args()
-		ui.Say("DarkGray", "Replaying your commits on top of the upstream: "+ui.DisplayCommand(args))
-		if gitpkg.Run(root, args...) {
+		say("DarkGray", "Replaying your commits on top of the upstream: "+displayCommand(args))
+		if runGit(root, args...) {
 			return explainRebaseStop(root)
 		}
 		fmt.Println()
-		ui.Say("Green", fmt.Sprintf("Rebased '%s' onto '%s'.", branch, upstream))
+		say("Green", fmt.Sprintf("Rebased '%s' onto '%s'.", branch, upstream))
 	}
 
 	// 6. where does that leave us? (after a merge or rebase you have commits to push)

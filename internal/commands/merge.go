@@ -12,8 +12,6 @@
 package main
 
 import (
-	gitpkg "ezgit/internal/git"
-	"ezgit/internal/ui"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -111,17 +109,17 @@ func (m mergeRequest) problem() string {
 func runMergeRequest(root string, m mergeRequest) mergeStatus {
 	args := m.args()
 	fmt.Println()
-	ui.Say("DarkGray", fmt.Sprintf("Merging changes from %s: %s", m.branch, ui.DisplayCommand(args)))
-	if !gitpkg.Run(root, args...) {
+	say("DarkGray", fmt.Sprintf("Merging changes from %s: %s", m.branch, displayCommand(args)))
+	if !runGit(root, args...) {
 		return showMergeConflicts(root, m.branch)
 	}
 	switch {
 	case m.squash:
-		ui.Say("Green", "Squash prepared, no conflicts detected. The changes are staged but not committed yet.")
+		say("Green", "Squash prepared, no conflicts detected. The changes are staged but not committed yet.")
 	case m.noCommit:
-		ui.Say("Green", "Merge prepared without committing, no conflicts detected.")
+		say("Green", "Merge prepared without committing, no conflicts detected.")
 	default:
-		ui.Say("Green", "Merge successful, no conflicts detected.")
+		say("Green", "Merge successful, no conflicts detected.")
 	}
 	return mergeDone
 }
@@ -194,7 +192,7 @@ func mergeIncomingName(root, gitDir, fallback string) string {
 		}
 	}
 	if strings.TrimSpace(incoming) == "" {
-		nameRev, _ := gitpkg.Output(root, "name-rev", "--name-only", "MERGE_HEAD")
+		nameRev, _ := git(root, "name-rev", "--name-only", "MERGE_HEAD")
 		incoming = strings.TrimSpace(nameRev)
 	}
 	incoming = strings.TrimPrefix(incoming, "remotes/")
@@ -212,7 +210,7 @@ func mergeIncomingName(root, gitDir, fallback string) string {
 func resolveDirtyBeforeMerge(root, branch string) mergeStatus {
 	dirty, clash, problem := mergeOverlap(root, branch)
 	if problem != "" {
-		ui.ErrBlock("Error: " + problem + " Aborting.")
+		errBlock("Error: " + problem + " Aborting.")
 		return mergeError
 	}
 	if len(dirty) == 0 {
@@ -220,18 +218,18 @@ func resolveDirtyBeforeMerge(root, branch string) mergeStatus {
 	}
 	if len(clash) == 0 {
 		fmt.Println()
-		ui.Say("DarkGray", fmt.Sprintf("You are behind '%s', but none of your %d uncommitted file(s) overlap with its incoming changes, so merging is safe.", branch, len(dirty)))
+		say("DarkGray", fmt.Sprintf("You are behind '%s', but none of your %d uncommitted file(s) overlap with its incoming changes, so merging is safe.", branch, len(dirty)))
 		return mergeClean
 	}
 
-	ui.Say("Yellow", fmt.Sprintf("You are behind '%s' and currently have uncommitted changes in %d file(s) that '%s' also touches:", branch, len(clash), branch))
+	say("Yellow", fmt.Sprintf("You are behind '%s' and currently have uncommitted changes in %d file(s) that '%s' also touches:", branch, len(clash), branch))
 	for _, e := range clash {
-		ui.Say("DarkGray", " - "+e.path)
+		say("DarkGray", " - "+e.path)
 	}
 	fmt.Println()
-	ui.Say("Yellow", "A merge is likely to be blocked until these are staged, committed, or stashed.")
+	say("Yellow", "A merge is likely to be blocked until these are staged, committed, or stashed.")
 
-	line, gotInput := ui.Prompt("Input 'm' to attempt to merge without stashing your changes, 's' to stash your changes and then merge, 'c' to continue " +
+	line, gotInput := prompt("Input 'm' to attempt to merge without stashing your changes, 's' to stash your changes and then merge, 'c' to continue " +
 		"checking for drift and to skip this merge for now, or 'q' to quit, and press enter")
 	choice := strings.ToLower(strings.TrimSpace(line))
 	if !gotInput {
@@ -244,35 +242,35 @@ func resolveDirtyBeforeMerge(root, branch string) mergeStatus {
 		fmt.Println()
 		return mergeQuit
 	case "c":
-		ui.Say("DarkGray", fmt.Sprintf("Continuing drift checks, skipped merge from '%s' due to uncommitted changes.", branch))
+		say("DarkGray", fmt.Sprintf("Continuing drift checks, skipped merge from '%s' due to uncommitted changes.", branch))
 		return mergeContinue
 	case "s":
 		if !stashPush(root, true, true, "ezgit merge auto-stash before merge from "+branch) {
-			ui.Say("Yellow", fmt.Sprintf("Failed to stash local changes. Skipping merge from '%s' for now.", branch))
+			say("Yellow", fmt.Sprintf("Failed to stash local changes. Skipping merge from '%s' for now.", branch))
 			return mergeContinue
 		}
-		stashOut, _ := gitpkg.Output(root, "stash", "list", "-1", "--format=%gd")
+		stashOut, _ := git(root, "stash", "list", "-1", "--format=%gd")
 		stashName := strings.TrimSpace(stashOut)
 		if stashName == "" {
-			ui.Say("Yellow", "Stash command reported success but created no stash entry; nothing to restore later.")
+			say("Yellow", "Stash command reported success but created no stash entry; nothing to restore later.")
 			return mergeContinue
 		}
 		fmt.Println("Local changes stashed.")
 		fmt.Println("After the merge is complete, restore your changes by running:")
-		ui.Say("Magenta", "git stash pop "+stashName)
+		say("Magenta", "git stash pop "+stashName)
 		return mergeStashed
 	case "m":
 		fmt.Println("Attempting merge with uncommitted changes.")
 		return mergeAnyway
 	}
-	ui.ErrBlock(fmt.Sprintf("Error: Invalid input '%s'. Expected 'm', 'c', 's', or 'q'. Aborting.", choice))
+	errBlock(fmt.Sprintf("Error: Invalid input '%s'. Expected 'm', 'c', 's', or 'q'. Aborting.", choice))
 	return mergeQuit
 }
 
 // inspectMergeDiff opens `ezgit diff` comparing the two branch tips, so you can look before merging.
 func inspectMergeDiff(branch string) {
 	args := []string{"--no-tip", "--direct", branch}
-	ui.Say("DarkGray", "Inspecting changes: ezgit diff "+strings.Join(args, " "))
+	say("DarkGray", "Inspecting changes: ezgit diff "+strings.Join(args, " "))
 	runDiff(args)
 	fmt.Println()
 }
@@ -299,13 +297,13 @@ func offerMerge(root, branch, mergePrompt string, announceSkip bool, blocked, de
 		return merge()
 	case mergeContinue:
 		if announceSkip {
-			ui.Say("DarkGray", fmt.Sprintf("Skipping merge from '%s' due to uncommitted changes, continuing drift checks.", branch))
+			say("DarkGray", fmt.Sprintf("Skipping merge from '%s' due to uncommitted changes, continuing drift checks.", branch))
 		}
 		*blocked = append(*blocked, branch)
 	case mergeClean:
 		choice := ""
 		for {
-			line, gotInput := ui.Prompt(mergePrompt)
+			line, gotInput := prompt(mergePrompt)
 			choice = strings.TrimSpace(line)
 			if !gotInput {
 				choice = "q"
@@ -324,7 +322,7 @@ func offerMerge(root, branch, mergePrompt string, announceSkip bool, blocked, de
 		case strings.EqualFold(choice, "y"):
 			return merge()
 		default:
-			ui.Say("DarkGray", fmt.Sprintf("Skipping merge from '%s' for now.", branch))
+			say("DarkGray", fmt.Sprintf("Skipping merge from '%s' for now.", branch))
 			*declined = append(*declined, branch)
 		}
 	}
@@ -351,7 +349,7 @@ func sortedUnique(values []string) []string {
 func resolveMerge(o options, root string, fetch bool, branchTarget string, embedded bool) mergeStatus {
 	// HEAD doesn't exist between `git init` and the first commit, so there is no history to compare
 	if !hasCommits(root) {
-		ui.Say("Yellow", "This repository has no commits yet, so there is no branch history to check for drift.")
+		say("Yellow", "This repository has no commits yet, so there is no branch history to check for drift.")
 		fmt.Println("Skipping the drift check so you can create the first commit.")
 		return mergeOK
 	}
@@ -375,7 +373,7 @@ func resolveMerge(o options, root string, fetch bool, branchTarget string, embed
 	// --- a merge already in progress is its own situation: handle it and stop
 	if state.merging {
 		fmt.Println(state.gitDir + "/MERGE_HEAD exists therefore a merge is currently in progress")
-		ui.Say("DarkGray", "Identifying unmerged files: git diff --name-only --diff-filter=U")
+		say("DarkGray", "Identifying unmerged files: git diff --name-only --diff-filter=U")
 		unmerged, _ := unmergedPaths(root)
 
 		if len(unmerged) > 0 {
@@ -383,7 +381,7 @@ func resolveMerge(o options, root string, fetch bool, branchTarget string, embed
 				// name the incoming branch so the instructions say which marker to look for
 				fallback := remoteMain
 				if fallback == "" {
-					short, _ := gitpkg.Output(root, "rev-parse", "--short", "MERGE_HEAD")
+					short, _ := git(root, "rev-parse", "--short", "MERGE_HEAD")
 					fallback = strings.TrimSpace(short)
 				}
 				showMergeConflicts(root, mergeIncomingName(root, state.gitDir, fallback))
@@ -400,9 +398,9 @@ func resolveMerge(o options, root string, fetch bool, branchTarget string, embed
 		fmt.Println()
 		fmt.Println("Conflicts appear resolved. Stage any remaining files and commit to finish the merge, for example via:")
 		if embedded {
-			ui.Say("Magenta", "ezgit commit")
+			say("Magenta", "ezgit commit")
 		} else {
-			ui.Say("Magenta", "ezgit merge --continue")
+			say("Magenta", "ezgit merge --continue")
 		}
 		fmt.Println()
 		return mergeOK
@@ -410,7 +408,7 @@ func resolveMerge(o options, root string, fetch bool, branchTarget string, embed
 
 	// --- a rebase, cherry-pick, revert or bisect is half-finished: merging now would tangle it
 	if op := state.operation(); op != opNone {
-		ui.Say("Yellow", fmt.Sprintf("A %s is in progress, so the drift check is skipped until it is finished.", op))
+		say("Yellow", fmt.Sprintf("A %s is in progress, so the drift check is skipped until it is finished.", op))
 		return mergeOK
 	}
 
@@ -427,7 +425,7 @@ func resolveMerge(o options, root string, fetch bool, branchTarget string, embed
 	}
 
 	if strings.TrimSpace(branchTarget) == "" {
-		ui.ErrBlock("Error: could not determine a target branch. " + trunk.err + " Specify --branch-target and try again. Aborting.")
+		errBlock("Error: could not determine a target branch. " + trunk.err + " Specify --branch-target and try again. Aborting.")
 		return mergeError
 	}
 
@@ -442,7 +440,7 @@ func resolveMerge(o options, root string, fetch bool, branchTarget string, embed
 			request = fetchRequest{all: true, quiet: true}
 		}
 		if !runFetch(root, "Fetching updates", request) {
-			ui.Say("Yellow", "Warning: the fetch failed, so the drift check below may use out-of-date remote branches.")
+			say("Yellow", "Warning: the fetch failed, so the drift check below may use out-of-date remote branches.")
 		}
 	}
 
@@ -450,29 +448,29 @@ func resolveMerge(o options, root string, fetch bool, branchTarget string, embed
 		// a drift check compares with the shared copy, so "main" means origin/main when that exists
 		resolved, ok := resolveMergeTarget(root, branchTarget, remotes, true)
 		if !ok {
-			ui.ErrBlock(fmt.Sprintf("Error: Could not find '%s'. Check the branch name or run with --fetch if it exists on a remote. Aborting.", branchTarget))
+			errBlock(fmt.Sprintf("Error: Could not find '%s'. Check the branch name or run with --fetch if it exists on a remote. Aborting.", branchTarget))
 			return mergeError
 		}
 		branchTarget = resolved
 	} else if !refExists(root, branchTarget) {
-		ui.Say("Yellow", "No upstream or remote trunk branch is available, so there is nothing to check for drift.")
+		say("Yellow", "No upstream or remote trunk branch is available, so there is nothing to check for drift.")
 		fmt.Println("Continuing with this local repository. You can add a remote later with:")
-		ui.Say("Magenta", "git remote add origin <repository-url>")
+		say("Magenta", "git remote add origin <repository-url>")
 		fmt.Println()
 		return mergeOK
 	}
 
 	var blocked, declined []string
 
-	ui.Say("DarkGray", fmt.Sprintf("Checking drift from upstream repo: git rev-list --left-right --count \"HEAD...%s\"", branchTarget))
+	say("DarkGray", fmt.Sprintf("Checking drift from upstream repo: git rev-list --left-right --count \"HEAD...%s\"", branchTarget))
 	_, behind, ok := aheadBehind(root, "HEAD", branchTarget)
 	if !ok {
-		ui.ErrBlock(fmt.Sprintf("Error: Could not compare against '%s' it may not exist locally. Try running with --fetch, or check for a typo. Aborting.", branchTarget))
+		errBlock(fmt.Sprintf("Error: Could not compare against '%s' it may not exist locally. Try running with --fetch, or check for a typo. Aborting.", branchTarget))
 		return mergeError
 	}
 	if behind > 0 {
 		fmt.Println()
-		ui.Say("Yellow", fmt.Sprintf("Your branch is %d commits behind its remote counterpart (%s).", behind, branchTarget))
+		say("Yellow", fmt.Sprintf("Your branch is %d commits behind its remote counterpart (%s).", behind, branchTarget))
 		question := fmt.Sprintf("Merge from %s? Input 'y' for yes, 'n' for no, 'd' to inspect changes, or 'q' to quit, and press enter", branchTarget)
 		if stop := offerMerge(root, branchTarget, question, true, &blocked, &declined); stop != "" {
 			return stop
@@ -481,10 +479,10 @@ func resolveMerge(o options, root string, fetch bool, branchTarget string, embed
 
 	// --- optionally check trunk drift as well
 	if trunk.ok && !strings.EqualFold(branchTarget, remoteMain) && !strings.EqualFold(currentBranch, mainBranch) {
-		ui.Say("DarkGray", fmt.Sprintf("Checking drift from main: git rev-list --left-right --count \"HEAD...%s\"", remoteMain))
+		say("DarkGray", fmt.Sprintf("Checking drift from main: git rev-list --left-right --count \"HEAD...%s\"", remoteMain))
 		if _, mainBehind, ok := aheadBehind(root, "HEAD", remoteMain); !ok {
 			fmt.Println()
-			ui.Say("Yellow", fmt.Sprintf("Could not compare against HEAD..'%s' because the trunk ref is not available locally. Skipping the optional trunk drift check.", remoteMain))
+			say("Yellow", fmt.Sprintf("Could not compare against HEAD..'%s' because the trunk ref is not available locally. Skipping the optional trunk drift check.", remoteMain))
 		} else if mainBehind > 0 {
 			question := fmt.Sprintf("Merge updates from %s? Input 'y' for yes, 'n' for no, 'd' to inspect changes, or 'q' to quit, and press enter", remoteMain)
 			if stop := offerMerge(root, remoteMain, question, false, &blocked, &declined); stop != "" {
@@ -498,18 +496,18 @@ func resolveMerge(o options, root string, fetch bool, branchTarget string, embed
 		blockedUnique, declinedUnique := sortedUnique(blocked), sortedUnique(declined)
 		fmt.Println()
 		if len(blockedUnique) > 0 {
-			ui.Say("Yellow", "Drift check complete. The following branches could not be merged due to uncommitted changes:")
+			say("Yellow", "Drift check complete. The following branches could not be merged due to uncommitted changes:")
 			for _, b := range blockedUnique {
 				fmt.Println(" - " + b)
 			}
 			fmt.Println()
 			fmt.Println("To merge these updates, commit your changes and then run the drift check again:")
-			ui.Say("Magenta", "ezgit commit")
-			ui.Say("Magenta", "ezgit merge")
+			say("Magenta", "ezgit commit")
+			say("Magenta", "ezgit merge")
 			fmt.Println()
 			fmt.Println("Or, to merge without committing, stash your changes first, and then run the drift check again:")
-			ui.Say("Magenta", "ezgit stash")
-			ui.Say("Magenta", "ezgit merge")
+			say("Magenta", "ezgit stash")
+			say("Magenta", "ezgit merge")
 		}
 		if len(declinedUnique) > 0 {
 			if len(blockedUnique) > 0 {
@@ -521,7 +519,7 @@ func resolveMerge(o options, root string, fetch bool, branchTarget string, embed
 			}
 			fmt.Println()
 			fmt.Println("When you'd like to pull them into this branch, run:")
-			ui.Say("Magenta", "ezgit merge")
+			say("Magenta", "ezgit merge")
 		}
 		fmt.Println()
 		return mergeContinue
@@ -551,7 +549,7 @@ func pickMergeBranch(root, into string) (ref string, code int, ok bool) {
 func pickOtherBranch(root, title, none string) (ref string, code int, ok bool) {
 	choices, listed := branchChoices(root)
 	if !listed {
-		ui.ErrBlock("Error: failed to list branches. Aborting.")
+		errBlock("Error: failed to list branches. Aborting.")
 		return "", 1, false
 	}
 	// slices.DeleteFunc removes every item for which the function returns true.
@@ -586,7 +584,7 @@ func previewMerge(root, branch string, behind int) bool {
 
 	files, problem := incomingMergeFiles(root, branch)
 	if problem != "" {
-		ui.Say("Yellow", problem+" Skipping the file preview.")
+		say("Yellow", problem+" Skipping the file preview.")
 		return true
 	}
 	if len(files) == 0 {
@@ -597,18 +595,18 @@ func previewMerge(root, branch string, behind int) bool {
 	for _, e := range overlapping(dirty, files) {
 		clashing[strings.ToLower(e.path)] = true
 	}
-	rows := make([][]ui.Cell, 0, min(len(files), mergePreviewLimit))
+	rows := make([][]cell, 0, min(len(files), mergePreviewLimit))
 	for _, f := range files[:min(len(files), mergePreviewLimit)] {
 		note := ""
 		if clashing[strings.ToLower(f)] {
 			note = "you have uncommitted changes here too"
 		}
-		rows = append(rows, []ui.Cell{{filepath.FromSlash(f), ""}, {note, "Yellow"}})
+		rows = append(rows, []cell{{filepath.FromSlash(f), ""}, {note, "Yellow"}})
 	}
 	fmt.Println()
-	ui.Table(fmt.Sprintf("Files the merge will change (%d):", len(files)), []string{"File", "Note"}, rows, false)
+	table(fmt.Sprintf("Files the merge will change (%d):", len(files)), []string{"File", "Note"}, rows, false)
 	if len(files) > mergePreviewLimit {
-		ui.Say("DarkGray", fmt.Sprintf("... and %d more.", len(files)-mergePreviewLimit))
+		say("DarkGray", fmt.Sprintf("... and %d more.", len(files)-mergePreviewLimit))
 	}
 	return true
 }
@@ -640,7 +638,7 @@ func mergeBranch(o options, root string, req mergeRequest, fetch bool) int {
 
 	// 1. there must be a commit to merge into, and no other operation half-finished
 	if !hasCommits(root) {
-		ui.ErrBlock("Error: this repository has no commits yet, so there is nothing to merge into. Make a first commit, then try again.")
+		errBlock("Error: this repository has no commits yet, so there is nothing to merge into. Make a first commit, then try again.")
 		return 1
 	}
 	if !refuseDuringOperation(root, "starting a merge") {
@@ -659,9 +657,9 @@ func mergeBranch(o options, root string, req mergeRequest, fetch bool) int {
 			remote = chooseFetchRemote(remotes, "")
 		}
 		if remote == "" {
-			ui.Say("Yellow", "There is no remote to fetch from, so merging from the branches already here.")
+			say("Yellow", "There is no remote to fetch from, so merging from the branches already here.")
 		} else if !runFetch(root, "Fetching the latest commits", fetchRequest{remote: remote, quiet: true}) {
-			ui.Say("Yellow", "Warning: the fetch failed, so the merge below may use out-of-date remote branches.")
+			say("Yellow", "Warning: the fetch failed, so the merge below may use out-of-date remote branches.")
 		}
 	}
 
@@ -675,7 +673,7 @@ func mergeBranch(o options, root string, req mergeRequest, fetch bool) int {
 	}
 	resolved, ok := resolveMergeTarget(root, req.branch, remotes, false)
 	if !ok {
-		ui.ErrBlock(fmt.Sprintf("Error: could not find a branch or commit called '%s'. Check the name, or add --fetch if it only exists on the remote. Aborting.", req.branch))
+		errBlock(fmt.Sprintf("Error: could not find a branch or commit called '%s'. Check the name, or add --fetch if it only exists on the remote. Aborting.", req.branch))
 		return 1
 	}
 	req.branch = resolved
@@ -683,17 +681,17 @@ func mergeBranch(o options, root string, req mergeRequest, fetch bool) int {
 	// 4. is there anything to merge, and can it be done the way that was asked?
 	ahead, behind, ok := aheadBehind(root, "HEAD", req.branch)
 	if !ok {
-		ui.ErrBlock(fmt.Sprintf("Error: could not compare %s with '%s'. Aborting.", into, req.branch))
+		errBlock(fmt.Sprintf("Error: could not compare %s with '%s'. Aborting.", into, req.branch))
 		return 1
 	}
 	if behind == 0 {
 		fmt.Println()
-		ui.Say("Green", fmt.Sprintf("Already up to date: %s has no commits that %s doesn't already have.", req.branch, into))
+		say("Green", fmt.Sprintf("Already up to date: %s has no commits that %s doesn't already have.", req.branch, into))
 		fmt.Println()
 		return 0
 	}
 	if req.ffOnly && ahead > 0 {
-		ui.ErrBlock(fmt.Sprintf("Error: can't fast-forward: %s has %d commit(s) that %s doesn't. Drop --ff-only to create a merge commit instead. Aborting.", into, ahead, req.branch))
+		errBlock(fmt.Sprintf("Error: can't fast-forward: %s has %d commit(s) that %s doesn't. Drop --ff-only to create a merge commit instead. Aborting.", into, ahead, req.branch))
 		return 1
 	}
 
@@ -703,23 +701,23 @@ func mergeBranch(o options, root string, req mergeRequest, fetch bool) int {
 	}
 	_, clash, problem := mergeOverlap(root, req.branch)
 	if problem != "" {
-		ui.ErrBlock("Error: " + problem + " Aborting.")
+		errBlock("Error: " + problem + " Aborting.")
 		return 1
 	}
 	if len(clash) > 0 {
 		fmt.Println()
-		ui.Say("Yellow", fmt.Sprintf("Merging blocked: you have uncommitted changes in %d file(s) that '%s' also touches (flagged above).", len(clash), req.branch))
+		say("Yellow", fmt.Sprintf("Merging blocked: you have uncommitted changes in %d file(s) that '%s' also touches (flagged above).", len(clash), req.branch))
 		fmt.Println("Commit them (ezgit commit) or put them aside (ezgit stash), then run this again.")
 		fmt.Println()
 		return 1
 	}
 	fmt.Println()
-	ui.Say("Gray", describeMerge(req, into, ahead))
+	say("Gray", describeMerge(req, into, ahead))
 	fmt.Println()
 
 	// 6. confirm; 'd' opens the diff and then asks again
 	for {
-		line, got := ui.Prompt(fmt.Sprintf("Merge %s into %s? Input 'y' for yes, 'd' to inspect the differences, or 'q' to quit, and press enter", req.branch, into))
+		line, got := prompt(fmt.Sprintf("Merge %s into %s? Input 'y' for yes, 'd' to inspect the differences, or 'q' to quit, and press enter", req.branch, into))
 		choice := strings.ToLower(strings.TrimSpace(line))
 		fmt.Println()
 		if !got || choice == "q" || choice == "n" {
@@ -731,7 +729,7 @@ func mergeBranch(o options, root string, req mergeRequest, fetch bool) int {
 			break
 		}
 		if choice != "d" {
-			ui.ErrBlock(fmt.Sprintf("Error: Invalid input '%s'. Expected 'y', 'd', or 'q'. Aborting.", choice))
+			errBlock(fmt.Sprintf("Error: Invalid input '%s'. Expected 'y', 'd', or 'q'. Aborting.", choice))
 			return 1
 		}
 		inspectMergeDiff(req.branch)
@@ -745,13 +743,13 @@ func mergeBranch(o options, root string, req mergeRequest, fetch bool) int {
 	switch state, _ := readRepoState(root); {
 	case req.squash:
 		fmt.Println("Review the staged changes, then commit them as one commit by running:")
-		ui.Say("Magenta", "ezgit commit")
+		say("Magenta", "ezgit commit")
 	case state.merging:
 		// --no-commit stops with MERGE_HEAD in place (a fast-forward has nothing to stop for)
 		fmt.Println("Review the result, then finish the merge by running:")
-		ui.Say("Magenta", "ezgit merge --continue")
+		say("Magenta", "ezgit merge --continue")
 		fmt.Println("Or cancel it by running:")
-		ui.Say("Magenta", "ezgit merge --abort")
+		say("Magenta", "ezgit merge --abort")
 	}
 	fmt.Println()
 	return 0
@@ -763,23 +761,23 @@ func mergeBranch(o options, root string, req mergeRequest, fetch bool) int {
 func abortMerge(root string) int {
 	state, ok := readRepoState(root)
 	if !ok {
-		ui.ErrBlock("Error: could not read the repository state. Aborting.")
+		errBlock("Error: could not read the repository state. Aborting.")
 		return 1
 	}
 	if !state.merging {
 		fmt.Println()
-		ui.Say("Yellow", "There is no merge in progress, so there is nothing to abort.")
+		say("Yellow", "There is no merge in progress, so there is nothing to abort.")
 		fmt.Println()
 		return 1
 	}
 	args := opMerge.steps().abortArgs
 	fmt.Println()
-	ui.Say("DarkGray", "Cancelling the merge: "+ui.DisplayCommand(args))
-	if !gitpkg.Run(root, args...) {
-		ui.ErrBlock("Error: git could not abort the merge. Aborting.")
+	say("DarkGray", "Cancelling the merge: "+displayCommand(args))
+	if !runGit(root, args...) {
+		errBlock("Error: git could not abort the merge. Aborting.")
 		return 1
 	}
-	ui.Say("Green", "Merge cancelled. Your branch is back to how it was before the merge started.")
+	say("Green", "Merge cancelled. Your branch is back to how it was before the merge started.")
 	fmt.Println()
 	return 0
 }
@@ -789,12 +787,12 @@ func abortMerge(root string) int {
 func continueMerge(root string) int {
 	state, ok := readRepoState(root)
 	if !ok {
-		ui.ErrBlock("Error: could not read the repository state. Aborting.")
+		errBlock("Error: could not read the repository state. Aborting.")
 		return 1
 	}
 	if !state.merging {
 		fmt.Println()
-		ui.Say("Yellow", "There is no merge in progress, so there is nothing to finish.")
+		say("Yellow", "There is no merge in progress, so there is nothing to finish.")
 		fmt.Println()
 		return 1
 	}
@@ -805,12 +803,12 @@ func continueMerge(root string) int {
 
 	args := opMerge.steps().continueArgs
 	fmt.Println()
-	ui.Say("DarkGray", "Finishing the merge: "+ui.DisplayCommand(args))
-	if !gitpkg.Run(root, args...) {
-		ui.ErrBlock("Error: git could not commit the merge. Aborting.")
+	say("DarkGray", "Finishing the merge: "+displayCommand(args))
+	if !runGit(root, args...) {
+		errBlock("Error: git could not commit the merge. Aborting.")
 		return 1
 	}
-	ui.Say("Green", "Merge complete.")
+	say("Green", "Merge complete.")
 	fmt.Println()
 	return 0
 }

@@ -1,7 +1,6 @@
 package commands
 
 import (
-	gitpkg "ezgit/internal/git"
 	"strings"
 	"testing"
 )
@@ -19,7 +18,7 @@ func TestRunCommit_AmendAndFixupConflict(t *testing.T) {
 func TestRunCommit_CreatesCommitFromStagedFile(t *testing.T) {
 	dir := initTempRepo(t)
 	writeRepoFile(t, dir, "new.txt", "hello\n")
-	if _, ok := gitpkg.Output(dir, "add", "new.txt"); !ok {
+	if _, ok := git(dir, "add", "new.txt"); !ok {
 		t.Fatal("git add failed")
 	}
 
@@ -32,7 +31,7 @@ func TestRunCommit_CreatesCommitFromStagedFile(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("runCommit() = %d, want 0\n%s", code, out)
 	}
-	subject, ok := gitpkg.Output(dir, "log", "-1", "--format=%s")
+	subject, ok := git(dir, "log", "-1", "--format=%s")
 	if !ok || strings.TrimSpace(subject) != "Test commit" {
 		t.Fatalf("latest commit subject = %q, want %q", strings.TrimSpace(subject), "Test commit")
 	}

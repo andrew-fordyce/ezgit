@@ -11,8 +11,6 @@
 package commands
 
 import (
-	gitpkg "ezgit/internal/git"
-	"ezgit/internal/ui"
 	"fmt"
 	"os"
 	"path"
@@ -30,7 +28,7 @@ func sameFileOnDisk(a, b string) bool {
 
 // askPath asks for a path when none was typed on the command line. ok is false if the person quit.
 func askPath(question string) (answer string, ok bool) {
-	answer, got := ui.Prompt(question + ", or 'q' to quit, and press enter")
+	answer, got := prompt(question + ", or 'q' to quit, and press enter")
 	answer = strings.TrimSpace(answer)
 	if !got || answer == "" || strings.EqualFold(answer, "q") {
 		fmt.Println("Quit.")
@@ -63,7 +61,7 @@ func repoPathFromHere(root, prefix, typed string) (string, bool) {
 
 // currentPrefix is the folder you're in, from the repository root ("" at the root, else e.g. "docs/").
 func currentPrefix() string {
-	prefix, _ := gitpkg.Output("", "rev-parse", "--show-prefix")
+	prefix, _ := git("", "rev-parse", "--show-prefix")
 	return strings.TrimSpace(prefix)
 }
 
@@ -83,7 +81,7 @@ func hereRelative(prefix, repoPath string) string {
 // explainNotTracked says why Git found nothing at a path: either nothing is there at all, or it's
 // there but Git has never tracked it (then hint says what to do instead). Returns the exit code.
 func explainNotTracked(root, typed, repoPath, hint string) int {
-	ui.ErrBlock(fmt.Sprintf("Error: Git isn't tracking anything at '%s'. Aborting.", typed))
+	errBlock(fmt.Sprintf("Error: Git isn't tracking anything at '%s'. Aborting.", typed))
 	if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(repoPath))); err == nil {
 		fmt.Println("It's on your computer, but Git has never tracked it (it's untracked or ignored).")
 		fmt.Println(hint)
@@ -123,17 +121,17 @@ func runMv(args []string) int {
 	prefix := currentPrefix()
 	src, inside := repoPathFromHere(root, prefix, from)
 	if !inside {
-		ui.ErrBlock(fmt.Sprintf("Error: '%s' is outside this repository. Aborting.", from))
+		errBlock(fmt.Sprintf("Error: '%s' is outside this repository. Aborting.", from))
 		return 1
 	}
 	if src == "." {
-		ui.ErrBlock("Error: that's the whole repository. To move or rename it, move its folder normally; Git doesn't mind. Aborting.")
+		errBlock("Error: that's the whole repository. To move or rename it, move its folder normally; Git doesn't mind. Aborting.")
 		return 1
 	}
 	// :(literal) makes Git look for exactly this name, even if it contains characters like * or [
 	files, listed := trackedFiles(root, "", ":(literal)"+src)
 	if !listed {
-		ui.ErrBlock("Error: could not list the tracked files. Aborting.")
+		errBlock("Error: could not list the tracked files. Aborting.")
 		return 1
 	}
 	if len(files) == 0 {
@@ -147,7 +145,7 @@ func runMv(args []string) int {
 	}
 	dst, inside := repoPathFromHere(root, prefix, to)
 	if !inside {
-		ui.ErrBlock(fmt.Sprintf("Error: '%s' is outside this repository. Git can only move files within it. Aborting.", to))
+		errBlock(fmt.Sprintf("Error: '%s' is outside this repository. Git can only move files within it. Aborting.", to))
 		return 1
 	}
 
@@ -169,12 +167,12 @@ func runMv(args []string) int {
 		return 0
 	}
 	if strings.HasPrefix(final, src+"/") {
-		ui.ErrBlock(fmt.Sprintf("Error: a folder can't be moved inside itself ('%s' into '%s'). Aborting.", src, final))
+		errBlock(fmt.Sprintf("Error: a folder can't be moved inside itself ('%s' into '%s'). Aborting.", src, final))
 		return 1
 	}
 	finalFull := filepath.Join(root, filepath.FromSlash(final))
 	if _, err := os.Lstat(finalFull); err == nil && !caseOnly {
-		ui.ErrBlock(fmt.Sprintf("Error: '%s' already exists, and Git won't overwrite it. Aborting.", final))
+		errBlock(fmt.Sprintf("Error: '%s' already exists, and Git won't overwrite it. Aborting.", final))
 		fmt.Println("If it should be replaced, remove it first with: ezgit rm " + quoteArgs([]string{hereRelative(prefix, final)}))
 		fmt.Println()
 		return 1
@@ -199,16 +197,16 @@ func runMv(args []string) int {
 	} else {
 		fmt.Printf("Git will move this folder and the %d tracked file(s) in it:\n", len(files))
 	}
-	ui.Say("Cyan", fmt.Sprintf("  %s  ->  %s", src, final))
+	say("Cyan", fmt.Sprintf("  %s  ->  %s", src, final))
 	if needFolder {
-		ui.Say("DarkGray", fmt.Sprintf("The folder '%s' doesn't exist yet, so it will be created.", parent))
+		say("DarkGray", fmt.Sprintf("The folder '%s' doesn't exist yet, so it will be created.", parent))
 	}
 	if caseOnly {
-		ui.Say("DarkGray", "Only the capital letters change. Windows treats both names as the same file, so a rename like")
-		ui.Say("DarkGray", "this made in Explorer often goes unnoticed by Git; git mv records it properly.")
+		say("DarkGray", "Only the capital letters change. Windows treats both names as the same file, so a rename like")
+		say("DarkGray", "this made in Explorer often goes unnoticed by Git; git mv records it properly.")
 	}
 	if hasEdits {
-		ui.Say("DarkGray", "Changes you haven't committed come along too, staged or not, exactly as they are.")
+		say("DarkGray", "Changes you haven't committed come along too, staged or not, exactly as they are.")
 	}
 	fmt.Println()
 	if !confirmYes("Go ahead?") {
@@ -218,22 +216,22 @@ func runMv(args []string) int {
 
 	if needFolder {
 		if err := os.MkdirAll(parentFull, 0o755); err != nil {
-			ui.ErrBlock(fmt.Sprintf("Error: could not create the folder '%s': %v. Aborting.", parent, err))
+			errBlock(fmt.Sprintf("Error: could not create the folder '%s': %v. Aborting.", parent, err))
 			return 1
 		}
 	}
 	mvArgs := []string{"mv", "--", src, final}
-	ui.Say("DarkGray", "Renaming: "+ui.DisplayCommand(mvArgs))
-	if !gitpkg.Run(root, mvArgs...) {
+	say("DarkGray", "Renaming: "+displayCommand(mvArgs))
+	if !runGit(root, mvArgs...) {
 		if needFolder {
 			_ = os.Remove(parentFull) // tidy up the folder made for it; only removed if it's still empty
 		}
-		ui.ErrBlock("Error: git mv failed. Nothing was renamed; Git's message above says why.")
+		errBlock("Error: git mv failed. Nothing was renamed; Git's message above says why.")
 		return 1
 	}
-	ui.Say("Green", fmt.Sprintf("Renamed '%s' to '%s' and staged it.", src, final))
+	say("Green", fmt.Sprintf("Renamed '%s' to '%s' and staged it.", src, final))
 	fmt.Print("It's staged, not committed yet. To commit it, run: ")
-	ui.Say("Magenta", "ezgit commit")
+	say("Magenta", "ezgit commit")
 	fmt.Println("To undo it before committing, rename it back the same way: ezgit mv " + quoteArgs([]string{hereRelative(prefix, final), hereRelative(prefix, src)}))
 	return 0
 }
