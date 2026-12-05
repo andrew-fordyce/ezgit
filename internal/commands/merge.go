@@ -51,7 +51,6 @@ func (s mergeStatus) stops() bool {
 var (
 	// the lines Git writes around a conflict; "|||||||" starts the common-ancestor section that the
 	// diff3 and zdiff3 conflict styles (merge.conflictStyle) add between the two sides
-	conflictMarker = regexp.MustCompile(`(?m)^(<<<<<<<|\|\|\|\|\|\|\||=======|>>>>>>>)`)
 	mergeMsgBranch = regexp.MustCompile(`Merge (?:branch|remote-tracking branch|commit) '(.*?)'`)
 )
 
