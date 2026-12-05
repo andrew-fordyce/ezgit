@@ -38,6 +38,11 @@ func prompt(text string) (line string, ok bool) {
 	return line, true
 }
 
+// Prompt displays a prompt and reads one line of input.
+func Prompt(text string) (line string, ok bool) {
+	return prompt(text)
+}
+
 var (
 	rangeToken  = regexp.MustCompile(`^(\d+)[.\-]{1,2}(\d+)$`) // 1-3, 1..3, 1.3
 	numberToken = regexp.MustCompile(`^\d+$`)

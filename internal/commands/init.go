@@ -11,6 +11,7 @@
 package commands
 
 import (
+	gitpkg "ezgit/internal/git"
 	"fmt"
 	"os"
 	"os/exec"
@@ -30,7 +31,7 @@ func requireGit() {
 // repoRootAt returns the top folder of the repository that dir is inside, or "" when it isn't in
 // one. dir must exist (git -C needs a real folder to start from).
 func repoRootAt(dir string) string {
-	out, code := gitCode(dir, "rev-parse", "--show-toplevel")
+	out, code := gitpkg.ExitCode(dir, "rev-parse", "--show-toplevel")
 	if code != 0 {
 		return ""
 	}
@@ -76,7 +77,7 @@ func confirmNotNested(folder string) bool {
 		return true
 	}
 	fmt.Println()
-	say("Yellow", fmt.Sprintf("Warning: %s is inside another Git repository (%s).", folder, filepath.FromSlash(outer)))
+	ui.Say("Yellow", fmt.Sprintf("Warning: %s is inside another Git repository (%s).", folder, filepath.FromSlash(outer)))
 	fmt.Println("A repository inside a repository is usually a mistake: the outer one sees the inner folder as a")
 	fmt.Println("single mystery entry and won't track its files. Normally you'd pick a folder outside it.")
 	return confirmYes("Carry on anyway?")
@@ -87,7 +88,7 @@ func confirmNotNested(folder string) bool {
 func warnMissingIdentity(root string) {
 	var missing []string
 	for _, key := range []string{"user.name", "user.email"} {
-		if out, _ := git(root, "config", "--get", key); strings.TrimSpace(out) == "" {
+		if out, _ := gitpkg.Output(root, "config", "--get", key); strings.TrimSpace(out) == "" {
 			missing = append(missing, key)
 		}
 	}
@@ -95,13 +96,13 @@ func warnMissingIdentity(root string) {
 		return
 	}
 	fmt.Println()
-	say("Yellow", fmt.Sprintf("Note: %s isn't set yet, and Git needs it before you can commit. Set it once with:", strings.Join(missing, " and ")))
+	ui.Say("Yellow", fmt.Sprintf("Note: %s isn't set yet, and Git needs it before you can commit. Set it once with:", strings.Join(missing, " and ")))
 	for _, key := range missing {
 		example := "\"Your Name\""
 		if key == "user.email" {
 			example = "you@example.com"
 		}
-		say("Magenta", fmt.Sprintf("ezgit config %s %s", key, example))
+		ui.Say("Magenta", fmt.Sprintf("ezgit config %s %s", key, example))
 	}
 }
 
@@ -117,7 +118,7 @@ func firstBranchName(flag string) (name, source string) {
 	if name = strings.TrimSpace(flag); name != "" {
 		return name, "from -b"
 	}
-	if out, _ := git("", "config", "--get", "init.defaultBranch"); strings.TrimSpace(out) != "" {
+	if out, _ := gitpkg.Output("", "config", "--get", "init.defaultBranch"); strings.TrimSpace(out) != "" {
 		return strings.TrimSpace(out), "your init.defaultBranch setting"
 	}
 	return "main", "ezgit's default; change it for good with: ezgit config init.defaultBranch <name>"
@@ -141,25 +142,25 @@ func runInit(args []string) int {
 	}
 	abs, err := filepath.Abs(folder)
 	if err != nil {
-		errBlock(fmt.Sprintf("Error: could not work out where '%s' is. Aborting.", folder))
+		ui.ErrBlock(fmt.Sprintf("Error: could not work out where '%s' is. Aborting.", folder))
 		return 1
 	}
 
 	// 1. the safety checks: a file in the way, already a repository, the home folder, nesting
 	if info, err := os.Stat(abs); err == nil {
 		if !info.IsDir() {
-			errBlock(fmt.Sprintf("Error: %s is a file, not a folder. Aborting.", abs))
+			ui.ErrBlock(fmt.Sprintf("Error: %s is a file, not a folder. Aborting.", abs))
 			return 1
 		}
 		if root := repoRootAt(abs); root != "" && samePath(root, abs) {
-			say("Yellow", fmt.Sprintf("%s is already a Git repository, so there's nothing to do.", abs))
+			ui.Say("Yellow", fmt.Sprintf("%s is already a Git repository, so there's nothing to do.", abs))
 			fmt.Println("To see where it's up to, run:")
-			say("Magenta", "ezgit status")
+			ui.Say("Magenta", "ezgit status")
 			return 0
 		}
 	}
 	if isHomeDir(abs) {
-		say("Yellow", fmt.Sprintf("Warning: %s is your home folder. A repository here would track everything you own.", abs))
+		ui.Say("Yellow", fmt.Sprintf("Warning: %s is your home folder. A repository here would track everything you own.", abs))
 		fmt.Println("Usually you want a folder just for the project, e.g. ezgit init my-project")
 		if !confirmYes("Make your home folder a repository anyway?") {
 			fmt.Println("Quit.")
@@ -173,31 +174,31 @@ func runInit(args []string) int {
 
 	// 2. the first branch's name, checked the way Git checks branch names
 	branch, source := firstBranchName(*branchFlag)
-	if _, c := gitCode("", "check-ref-format", "--branch", branch); c != 0 || strings.HasPrefix(branch, "-") {
+	if _, c := gitpkg.ExitCode("", "check-ref-format", "--branch", branch); c != 0 || strings.HasPrefix(branch, "-") {
 		return usageError(fmt.Sprintf("'%s' isn't a usable branch name, e.g. main", branch))
 	}
 
 	// 3. create it
 	req := initArgs(branch, folder)
-	say("DarkGray", "Creating the repository: "+displayCommand(req))
-	if !runGit("", req...) {
-		errBlock(fmt.Sprintf("Error: Git could not create a repository in %s. Aborting.", abs))
+	ui.Say("DarkGray", "Creating the repository: "+ui.DisplayCommand(req))
+	if !gitpkg.Run("", req...) {
+		ui.ErrBlock(fmt.Sprintf("Error: Git could not create a repository in %s. Aborting.", abs))
 		return 1
 	}
-	say("Green", fmt.Sprintf("%s is now a Git repository. Your first branch is '%s' (%s).", abs, branch, source))
+	ui.Say("Green", fmt.Sprintf("%s is now a Git repository. Your first branch is '%s' (%s).", abs, branch, source))
 
 	// 4. what next
 	warnMissingIdentity(abs)
 	fmt.Println()
 	fmt.Println("Next steps:")
 	if folder != "." {
-		say("Magenta", "cd "+quoteArgs([]string{folder}))
+		ui.Say("Magenta", "cd "+quoteArgs([]string{folder}))
 	}
 	fmt.Println("  Optionally add a .gitignore file listing what Git should never track (build output, secrets, .env files).")
-	say("Magenta", "ezgit add")
-	say("Magenta", "ezgit commit -m \"First commit\"")
+	ui.Say("Magenta", "ezgit add")
+	ui.Say("Magenta", "ezgit commit -m \"First commit\"")
 	fmt.Println("  To put it on a server (e.g. a new, empty GitHub repository), then:")
-	say("Magenta", "ezgit remote add origin <URL>")
-	say("Magenta", "ezgit push")
+	ui.Say("Magenta", "ezgit remote add origin <URL>")
+	ui.Say("Magenta", "ezgit push")
 	return 0
 }

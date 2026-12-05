@@ -45,6 +45,16 @@ func git(root string, args ...string) (string, bool) {
 	return out, code == 0
 }
 
+// Output runs git and returns its captured standard output and success state.
+func Output(root string, args ...string) (string, bool) {
+	return git(root, args...)
+}
+
+// ExitCode runs git and returns its captured standard output and exit code.
+func ExitCode(root string, args ...string) (string, int) {
+	return gitCode(root, args...)
+}
+
 // runGit runs a git command inside `root` and lets its output go straight to the terminal (use
 // this when the person should see what git says, e.g. for `git add` or `git commit`). Git also
 // inherits our keyboard, so anything that needs an editor can open one.
@@ -52,11 +62,21 @@ func runGit(root string, args ...string) bool {
 	return runGitEnv(root, nil, args...)
 }
 
+// Run runs git with its output connected to the terminal.
+func Run(root string, args ...string) bool {
+	return runGit(root, args...)
+}
+
 // runGitQuiet is runGit with git's normal output thrown away (error messages are still shown).
 func runGitQuiet(root string, args ...string) bool {
 	cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
 	cmd.Stdin, cmd.Stderr = os.Stdin, os.Stderr
 	return cmd.Run() == nil
+}
+
+// RunQuiet runs git while suppressing standard output.
+func RunQuiet(root string, args ...string) bool {
+	return runGitQuiet(root, args...)
 }
 
 // runGitEnv is runGit with extra environment variables (KEY=value) set for that one command.
@@ -67,6 +87,11 @@ func runGitEnv(root string, extraEnv []string, args ...string) bool {
 		cmd.Env = append(os.Environ(), extraEnv...) // for duplicate names, the last one wins
 	}
 	return cmd.Run() == nil
+}
+
+// RunEnv runs git with extra environment variables and terminal I/O.
+func RunEnv(root string, extraEnv []string, args ...string) bool {
+	return runGitEnv(root, extraEnv, args...)
 }
 
 // errors returned by RepoRoot so the caller can explain the actual error
@@ -102,12 +127,36 @@ func gitInput(root, input string, args ...string) (string, bool) {
 	return string(out), err == nil
 }
 
+// Input runs git with input supplied on standard input.
+func Input(root, input string, args ...string) (string, bool) {
+	return gitInput(root, input, args...)
+}
+
+// Combined runs git and returns standard output and standard error together.
+func Combined(root string, args ...string) (string, int) {
+	cmd := gitCommand(root, args...)
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return string(out), 0
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return string(out), exitErr.ExitCode()
+	}
+	return string(out), -1
+}
+
 // nonEmptyLines splits git output into lines and drops any blank lines
 func nonEmptyLines(s string) []string {
 	var out []string
 	for _, l := range strings.Split(s, "\n") {
 		if l = strings.TrimRight(l, "\r"); strings.TrimSpace(l) != "" {
 			out = append(out, l)
+		}
+
+		// NonEmptyLines splits git output into non-blank lines.
+		func NonEmptyLines(s string) []string {
+			return nonEmptyLines(s)
 		}
 	}
 	return out
