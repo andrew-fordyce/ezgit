@@ -1,7 +1,6 @@
-package ui
 //go:build windows
 
-package main
+package ui
 
 import (
 	"os"
