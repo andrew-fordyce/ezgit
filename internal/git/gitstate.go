@@ -362,8 +362,8 @@ func pathExists(path string) bool {
 	return err == nil
 }
 
-// unmergedPaths lists files that still have merge conflicts. -z keeps unusual file names exact.
-func unmergedPaths(root string) ([]string, bool) {
+// UnmergedPaths lists files that still have merge conflicts. -z keeps unusual file names exact.
+func UnmergedPaths(root string) ([]string, bool) {
 	out, ok := git(root, "diff", "--name-only", "--diff-filter=U", "-z")
 	if !ok {
 		return nil, false
