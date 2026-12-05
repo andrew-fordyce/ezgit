@@ -1,4 +1,3 @@
-
 // gitpatch.go - staging (or unstaging) only part of a file, as `git add -p` does.
 //
 // A patch is the text `git diff` prints. For each changed file it has a few header lines, then one
@@ -19,12 +18,16 @@
 package git
 
 import (
+	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
 
 // ---------- patches ----------
+
+const noNewlineMarker = `\ No newline at end of file`
 
 // patchFormatArgs pins down the parts of `git diff`/`git show` patch output that personal Git
 // settings could otherwise change, so parseUnifiedDiff can rely on them.
@@ -80,8 +83,8 @@ func parseUnifiedDiff(raw string) []FilePatch {
 	for _, line := range strings.Split(raw, "\n") {
 		// This marker follows the line it describes, even when that was the hunk's last line.
 		if hunk != nil && strings.HasPrefix(line, `\`) {
-			if n := len(hunk.lines); n > 0 {
-				hunk.lines[n-1].noNewline = true
+			if n := len(hunk.Lines); n > 0 {
+				hunk.Lines[n-1].NoNewline = true
 			}
 			continue
 		}
@@ -91,12 +94,12 @@ func parseUnifiedDiff(raw string) []FilePatch {
 		if hunk != nil && (oldLeft > 0 || newLeft > 0) {
 			switch {
 			case strings.HasPrefix(line, "+"):
-				hunk.lines = append(hunk.lines, diffLine{kind: lineAdded, text: line[1:], newNo: newNo})
+				hunk.Lines = append(hunk.Lines, DiffLine{Kind: LineAdded, Text: line[1:], newNo: newNo})
 				newNo++
 				newLeft--
 				continue
 			case strings.HasPrefix(line, "-"):
-				hunk.lines = append(hunk.lines, diffLine{kind: lineRemoved, text: line[1:], oldNo: oldNo})
+				hunk.Lines = append(hunk.Lines, DiffLine{Kind: LineRemoved, Text: line[1:], oldNo: oldNo})
 				oldNo++
 				oldLeft--
 				continue
@@ -105,7 +108,7 @@ func parseUnifiedDiff(raw string) []FilePatch {
 				if line != "" {
 					text = line[1:]
 				}
-				hunk.lines = append(hunk.lines, diffLine{kind: lineContext, text: text, oldNo: oldNo, newNo: newNo})
+				hunk.Lines = append(hunk.Lines, DiffLine{Kind: LineContext, Text: text, oldNo: oldNo, newNo: newNo})
 				oldNo++
 				newNo++
 				oldLeft--
@@ -119,39 +122,39 @@ func parseUnifiedDiff(raw string) []FilePatch {
 		// Header lines are kept as they are, so a patch for some of the hunks can be written back.
 		if file != nil && hunk == nil && line != "" && !strings.HasPrefix(line, "diff --git ") &&
 			!strings.HasPrefix(line, "@@ ") {
-			file.header = append(file.header, line)
+			file.Header = append(file.Header, line)
 		}
 
 		switch {
 		case strings.HasPrefix(line, "diff --git "):
-			files = append(files, FilePatch{header: []string{line}})
+			files = append(files, FilePatch{Header: []string{line}})
 			file, hunk, minusPath = &files[len(files)-1], nil, ""
-			file.path = pathFromDiffGitLine(strings.TrimPrefix(line, "diff --git "))
+			file.Path = pathFromDiffGitLine(strings.TrimPrefix(line, "diff --git "))
 		case file == nil:
 			// Text before the first file (e.g. `git show`'s commit header) is not part of a patch.
 		case strings.HasPrefix(line, "new file mode "):
-			file.isNew = true
+			file.IsNew = true
 		case strings.HasPrefix(line, "deleted file mode "):
-			file.isDeleted = true
+			file.IsDeleted = true
 		case strings.HasPrefix(line, "old mode "), strings.HasPrefix(line, "new mode "):
-			file.modeChange = true
+			file.ModeChange = true
 		case strings.HasPrefix(line, "rename from "), strings.HasPrefix(line, "copy from "):
 			_, p, _ := strings.Cut(line, " from ")
-			file.orig = unquoteGitPath(p)
+			file.Orig = unquoteGitPath(p)
 		case strings.HasPrefix(line, "rename to "), strings.HasPrefix(line, "copy to "):
 			_, p, _ := strings.Cut(line, " to ")
-			file.path = unquoteGitPath(p)
+			file.Path = unquoteGitPath(p)
 		case strings.HasPrefix(line, "--- "):
 			minusPath = patchHeaderPath(line[4:], "a/")
 		case strings.HasPrefix(line, "+++ "):
 			// A deleted file has "+++ /dev/null"; its name is on the "---" line.
 			if p := patchHeaderPath(line[4:], "b/"); p != "" {
-				file.path = p
+				file.Path = p
 			} else if minusPath != "" {
-				file.path = minusPath
+				file.Path = minusPath
 			}
 		case strings.HasPrefix(line, "Binary files ") || line == "GIT binary patch":
-			file.binary = true
+			file.Binary = true
 		case strings.HasPrefix(line, "@@ "):
 			m := hunkHeader.FindStringSubmatch(line)
 			if m == nil {
@@ -167,8 +170,8 @@ func parseUnifiedDiff(raw string) []FilePatch {
 			if m[4] != "" {
 				h.newCount, _ = strconv.Atoi(m[4])
 			}
-			file.hunks = append(file.hunks, h)
-			hunk = &file.hunks[len(file.hunks)-1]
+			file.Hunks = append(file.Hunks, h)
+			hunk = &file.Hunks[len(file.Hunks)-1]
 			oldLeft, newLeft = h.oldCount, h.newCount
 			oldNo, newNo = h.oldStart, h.newStart
 		}
@@ -219,11 +222,11 @@ func (f FilePatch) CanPickHunks() bool {
 
 // changes counts the added and removed lines in a hunk.
 func (h DiffHunk) Changes() (added, removed int) {
-	for _, l := range h.lines {
-		switch l.kind {
-		case lineAdded:
+	for _, l := range h.Lines {
+		switch l.Kind {
+		case LineAdded:
 			added++
-		case lineRemoved:
+		case LineRemoved:
 			removed++
 		}
 	}
@@ -234,7 +237,7 @@ func (h DiffHunk) Changes() (added, removed int) {
 // and in the new version (unchanged and added lines), straight from its lines.
 func (h DiffHunk) counts() (oldCount, newCount int) {
 	added, removed := h.Changes()
-	unchanged := len(h.lines) - added - removed
+	unchanged := len(h.Lines) - added - removed
 	return unchanged + removed, unchanged + added
 }
 
@@ -245,16 +248,16 @@ func (h DiffHunk) counts() (oldCount, newCount int) {
 // between two groups appear in both pieces; withHunks joins pieces back together when both are kept.
 // A hunk with only one group of changes can't be split and is returned as it is.
 func SplitHunk(h DiffHunk) []DiffHunk {
-	// find each group of changes as [start, end) positions in h.lines
+	// find each group of changes as [start, end) positions in h.Lines
 	type span struct{ start, end int }
 	var groups []span
-	for i := 0; i < len(h.lines); {
-		if h.lines[i].kind == lineContext {
+	for i := 0; i < len(h.Lines); {
+		if h.Lines[i].Kind == LineContext {
 			i++
 			continue
 		}
 		start := i
-		for i < len(h.lines) && h.lines[i].kind != lineContext {
+		for i < len(h.Lines) && h.Lines[i].Kind != LineContext {
 			i++
 		}
 		groups = append(groups, span{start, i})
@@ -266,16 +269,16 @@ func SplitHunk(h DiffHunk) []DiffHunk {
 	pieces := make([]DiffHunk, 0, len(groups))
 	for g := range groups {
 		// the piece reaches back to the end of the previous group and forward to the next one
-		from, to := 0, len(h.lines)
+		from, to := 0, len(h.Lines)
 		if g > 0 {
 			from = groups[g-1].end
 		}
 		if g < len(groups)-1 {
 			to = groups[g+1].start
 		}
-		piece := DiffHunk{section: h.section, lines: append([]DiffLine(nil), h.lines[from:to]...)}
+		piece := DiffHunk{section: h.section, Lines: append([]DiffLine(nil), h.Lines[from:to]...)}
 		// each line knows its own line numbers (0 = not on that side); the piece starts at the first
-		for _, l := range piece.lines {
+		for _, l := range piece.Lines {
 			if piece.oldStart == 0 && l.oldNo > 0 {
 				piece.oldStart = l.oldNo
 			}
@@ -294,7 +297,7 @@ func SplitHunk(h DiffHunk) []DiffHunk {
 
 // ---------- building ----------
 
-// withHunks builds a patch for this file holding only the chosen hunks (positions in f.hunks),
+// withHunks builds a patch for this file holding only the chosen hunks (positions in f.Hunks),
 // ready to give to `git apply --cached`.
 //
 // Leaving a hunk out moves the lines below it, so the line numbers of later hunks are worked out
@@ -304,23 +307,23 @@ func SplitHunk(h DiffHunk) []DiffHunk {
 //   - unstaging (reverse true, for `git apply --cached --reverse`): the staging area holds the new
 //     version, so the new numbers are kept and the old ones are recalculated.
 func (f FilePatch) withHunks(keep []int, reverse bool) (string, error) {
-	if !f.canPickHunks() {
-		return "", fmt.Errorf("'%s' can only be staged as a whole file", f.path)
+	if !f.CanPickHunks() {
+		return "", fmt.Errorf("'%s' can only be staged as a whole file", f.Path)
 	}
 	chosen := append([]int(nil), keep...)
 	sort.Ints(chosen)
 	var kept []DiffHunk
 	for i, k := range chosen {
-		if k < 0 || k >= len(f.hunks) {
-			return "", fmt.Errorf("hunk %d doesn't exist; '%s' has %d", k+1, f.path, len(f.hunks))
+		if k < 0 || k >= len(f.Hunks) {
+			return "", fmt.Errorf("hunk %d doesn't exist; '%s' has %d", k+1, f.Path, len(f.Hunks))
 		}
 		if i > 0 && k == chosen[i-1] {
 			continue // the same hunk chosen twice
 		}
-		kept = append(kept, f.hunks[k])
+		kept = append(kept, f.Hunks[k])
 	}
 	if len(kept) == 0 {
-		return "", fmt.Errorf("no hunks were chosen for '%s'", f.path)
+		return "", fmt.Errorf("no hunks were chosen for '%s'", f.Path)
 	}
 	kept, err := joinOverlappingHunks(kept, reverse)
 	if err != nil {
@@ -328,7 +331,7 @@ func (f FilePatch) withHunks(keep []int, reverse bool) (string, error) {
 	}
 
 	var b strings.Builder
-	for _, line := range f.header {
+	for _, line := range f.Header {
 		b.WriteString(line + "\n")
 	}
 	offset := 0 // how far the recalculated side has moved, from the hunks written so far
@@ -347,9 +350,9 @@ func (f FilePatch) withHunks(keep []int, reverse bool) (string, error) {
 			b.WriteString(" " + h.section)
 		}
 		b.WriteString("\n")
-		for _, l := range h.lines {
-			b.WriteString(string(l.kind) + l.text + "\n")
-			if l.noNewline {
+		for _, l := range h.Lines {
+			b.WriteString(string(l.Kind) + l.Text + "\n")
+			if l.NoNewline {
 				b.WriteString(noNewlineMarker + "\n")
 			}
 		}
@@ -400,9 +403,9 @@ func joinOverlappingHunks(hunks []DiffHunk, reverse bool) ([]DiffHunk, error) {
 	}
 	onFixedSide := func(l DiffLine) bool {
 		if reverse {
-			return l.kind != lineRemoved
+			return l.Kind != LineRemoved
 		}
-		return l.kind != lineAdded
+		return l.Kind != LineAdded
 	}
 
 	out := []DiffHunk{hunks[0]}
@@ -415,17 +418,17 @@ func joinOverlappingHunks(hunks []DiffHunk, reverse bool) ([]DiffHunk, error) {
 		}
 		// drop the shared lines from the start of next; they must all be unchanged lines
 		skip, dropped := 0, 0
-		for skip < len(next.lines) && dropped < overlap {
-			if next.lines[skip].kind != lineContext {
+		for skip < len(next.Lines) && dropped < overlap {
+			if next.Lines[skip].Kind != LineContext {
 				return nil, fmt.Errorf("hunks starting at lines %d and %d overlap", fixedStart(*last), fixedStart(next))
 			}
-			if onFixedSide(next.lines[skip]) {
+			if onFixedSide(next.Lines[skip]) {
 				dropped++
 			}
 			skip++
 		}
 		// copy first, so appending can't write into memory shared with the original hunk's lines
-		last.lines = append(append([]diffLine(nil), last.lines...), next.lines[skip:]...)
+		last.Lines = append(append([]DiffLine(nil), last.Lines...), next.Lines[skip:]...)
 		last.oldCount, last.newCount = last.counts()
 	}
 	return out, nil
