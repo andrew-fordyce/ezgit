@@ -11,8 +11,6 @@
 package commands
 
 import (
-	gitpkg "ezgit/internal/git"
-	"ezgit/internal/ui"
 	"fmt"
 	"slices"
 	"strconv"
@@ -61,8 +59,8 @@ func (p pushRequest) args() []string {
 // visible. It returns whether the push succeeded.
 func runPush(root, purpose string, p pushRequest) bool {
 	args := p.args()
-	ui.Say("DarkGray", purpose+": "+ui.DisplayCommand(args))
-	return gitpkg.Run(root, args...)
+	say("DarkGray", purpose+": "+displayCommand(args))
+	return runGit(root, args...)
 }
 
 // ---------- helpers ----------
@@ -78,7 +76,7 @@ func remoteBranchExists(root, remote, branch string) bool {
 func warnUncommitted(root string) {
 	if dirty, ok := readStatus(root); ok && len(dirty) > 0 {
 		fmt.Println()
-		ui.Say("Yellow", fmt.Sprintf("Note: you have %d file(s) with uncommitted changes. Only commits are pushed, so these stay on your computer.", len(dirty)))
+		say("Yellow", fmt.Sprintf("Note: you have %d file(s) with uncommitted changes. Only commits are pushed, so these stay on your computer.", len(dirty)))
 		fmt.Println("If they should go too, commit them first (ezgit commit) and run this again.")
 	}
 }
@@ -103,12 +101,12 @@ func runPushCommand(args []string) int {
 	head := readHead(root)
 	switch {
 	case head.detached:
-		ui.ErrBlock("Error: you are not on a branch (detached HEAD), so there is no branch to push.")
+		errBlock("Error: you are not on a branch (detached HEAD), so there is no branch to push.")
 		fmt.Println("Create a branch for this work with `ezgit branch`, or go back to one with `ezgit switch`.")
 		fmt.Println()
 		return 1
 	case head.unborn:
-		ui.ErrBlock("Error: this branch has no commits yet, so there is nothing to push. Make a first commit with `ezgit commit`.")
+		errBlock("Error: this branch has no commits yet, so there is nothing to push. Make a first commit with `ezgit commit`.")
 		return 1
 	}
 	branch := head.branch
@@ -116,13 +114,13 @@ func runPushCommand(args []string) int {
 	// 2. which remote? the one named, else the one the branch tracks, else the default remote
 	remotes, ok := listRemotes(root)
 	if !ok {
-		ui.ErrBlock("Error: could not list the configured remotes. Aborting.")
+		errBlock("Error: could not list the configured remotes. Aborting.")
 		return 1
 	}
 	if len(remotes) == 0 {
-		ui.ErrBlock("Error: this repository has no remotes, so there is nowhere to push to.")
+		errBlock("Error: this repository has no remotes, so there is nowhere to push to.")
 		fmt.Println("To connect it to a repository on a server, run:")
-		ui.Say("Magenta", "git remote add origin <repository-url>")
+		say("Magenta", "git remote add origin <repository-url>")
 		fmt.Println()
 		return 1
 	}
@@ -131,7 +129,7 @@ func runPushCommand(args []string) int {
 	if len(pos) > 0 {
 		remote = pos[0]
 		if !slices.Contains(remoteNames(remotes), remote) {
-			ui.ErrBlock(fmt.Sprintf("Error: there is no remote called '%s'. Configured remotes: %s.",
+			errBlock(fmt.Sprintf("Error: there is no remote called '%s'. Configured remotes: %s.",
 				remote, strings.Join(remoteNames(remotes), ", ")))
 			return 1
 		}
@@ -149,7 +147,7 @@ func runPushCommand(args []string) int {
 			}
 			return 1
 		}
-		option, got := ui.Prompt("Input 'n' for a normal push, 't' to push tags too, 'f' to force with lease, 'b' for force with lease plus tags, or 'q' to quit, and press enter")
+		option, got := prompt("Input 'n' for a normal push, 't' to push tags too, 'f' to force with lease, 'b' for force with lease plus tags, or 'q' to quit, and press enter")
 		if !got || strings.EqualFold(strings.TrimSpace(option), "q") {
 			fmt.Println("Quit.")
 			return 0
@@ -163,11 +161,11 @@ func runPushCommand(args []string) int {
 		case "b":
 			*force, *tags = true, true
 		default:
-			ui.ErrBlock(fmt.Sprintf("Error: Invalid push option '%s'. Aborting.", option))
+			errBlock(fmt.Sprintf("Error: Invalid push option '%s'. Aborting.", option))
 			return 1
 		}
 	} else if remote = chooseFetchRemote(remotes, tracking.remote()); remote == "" {
-		ui.ErrBlock(fmt.Sprintf("Error: there are several remotes and none is called origin, so name the one to push to, e.g. `ezgit push %s`.", remotes[0].name))
+		errBlock(fmt.Sprintf("Error: there are several remotes and none is called origin, so name the one to push to, e.g. `ezgit push %s`.", remotes[0].name))
 		return 1
 	}
 	target := remote + "/" + branch
@@ -175,7 +173,7 @@ func runPushCommand(args []string) int {
 	// 3. fetch first, so the comparison below uses what is on the remote right now
 	fmt.Println()
 	if !runFetch(root, "Checking "+remote+" for new commits", fetchRequest{remote: remote, quiet: true}) {
-		ui.Say("Yellow", "Warning: the fetch failed, so the comparison below may be out of date. Git will still refuse an unsafe push.")
+		say("Yellow", "Warning: the fetch failed, so the comparison below may be out of date. Git will still refuse an unsafe push.")
 	}
 	_, tracking = currentBranchTracking(root)
 
@@ -190,7 +188,7 @@ func runPushCommand(args []string) int {
 	}
 	if tracking.hasUpstream() && !tracking.gone && tracking.upstream != target {
 		fmt.Println()
-		ui.Say("Yellow", fmt.Sprintf("Note: '%s' tracks '%s', but this pushes to '%s' (Git pushes to a branch with the same name). Its upstream won't change.",
+		say("Yellow", fmt.Sprintf("Note: '%s' tracks '%s', but this pushes to '%s' (Git pushes to a branch with the same name). Its upstream won't change.",
 			branch, tracking.upstream, target))
 	}
 
@@ -199,7 +197,7 @@ func runPushCommand(args []string) int {
 	if !remoteBranchExists(root, remote, branch) {
 		// A brand-new branch: everything not already on the remote goes up.
 		newCommits := "HEAD --not --remotes=" + remote
-		out, _ := gitpkg.Output(root, "rev-list", "--count", "HEAD", "--not", "--remotes="+remote)
+		out, _ := git(root, "rev-list", "--count", "HEAD", "--not", "--remotes="+remote)
 		count, _ := strconv.Atoi(strings.TrimSpace(out)) // 0 if git failed: the preview is only a courtesy
 		if count > 0 {
 			shown := min(count, pushPreviewLimit)
@@ -207,31 +205,31 @@ func runPushCommand(args []string) int {
 				return 1
 			}
 		}
-		ui.Say("Gray", fmt.Sprintf("'%s' isn't on %s yet. Pushing will create '%s' there and set it as this branch's upstream, so later pushes and pulls know where to go.",
+		say("Gray", fmt.Sprintf("'%s' isn't on %s yet. Pushing will create '%s' there and set it as this branch's upstream, so later pushes and pulls know where to go.",
 			branch, remote, target))
 		req.forceWithLease = false // nothing on the remote to overwrite
 	} else {
 		ahead, behind, ok := aheadBehind(root, "HEAD", target)
 		if !ok {
-			ui.ErrBlock(fmt.Sprintf("Error: could not compare '%s' with '%s'. Aborting.", branch, target))
+			errBlock(fmt.Sprintf("Error: could not compare '%s' with '%s'. Aborting.", branch, target))
 			return 1
 		}
 		if behind > 0 && !*force {
-			ui.Say("Yellow", fmt.Sprintf("Push blocked: '%s' has %d commit(s) that you don't have yet.", target, behind))
+			say("Yellow", fmt.Sprintf("Push blocked: '%s' has %d commit(s) that you don't have yet.", target, behind))
 			fmt.Println("Git would reject the push, because it would throw those commits away. Bring them in first by running:")
-			ui.Say("Magenta", "ezgit pull")
+			say("Magenta", "ezgit pull")
 			fmt.Println("Then push again. (If you really mean to replace them, use --force.)")
 			fmt.Println()
 			return 1
 		}
 		if ahead == 0 && behind == 0 {
 			if !req.setUpstream && !req.tags {
-				ui.Say("Green", fmt.Sprintf("Nothing to push: '%s' is up to date with '%s'.", branch, target))
+				say("Green", fmt.Sprintf("Nothing to push: '%s' is up to date with '%s'.", branch, target))
 				fmt.Println()
 				return 0
 			}
 			if req.setUpstream {
-				ui.Say("Gray", fmt.Sprintf("Your commits are already on '%s'. Pushing will set it as this branch's upstream, so later pushes and pulls know where to go.", target))
+				say("Gray", fmt.Sprintf("Your commits are already on '%s'. Pushing will set it as this branch's upstream, so later pushes and pulls know where to go.", target))
 			}
 		} else if ahead > 0 {
 			shown := min(ahead, pushPreviewLimit)
@@ -250,10 +248,10 @@ func runPushCommand(args []string) int {
 				fmt.Sprintf("Commits on %s that the force push will DISCARD (%d):", target, behind), "HEAD.."+target, nil); !ok {
 				return 1
 			}
-			ui.Say("Red", fmt.Sprintf("Warning: force pushing replaces '%s' with your branch. The %d commit(s) above will be removed from it, for everyone.", target, behind))
-			ui.Say("Gray", "--force-with-lease is used, so Git still refuses if someone pushes again before you do.")
+			say("Red", fmt.Sprintf("Warning: force pushing replaces '%s' with your branch. The %d commit(s) above will be removed from it, for everyone.", target, behind))
+			say("Gray", "--force-with-lease is used, so Git still refuses if someone pushes again before you do.")
 		} else if *force {
-			ui.Say("DarkGray", "--force isn't needed here: nothing on the remote would be lost, so this is a normal push.")
+			say("DarkGray", "--force isn't needed here: nothing on the remote would be lost, so this is a normal push.")
 			req.forceWithLease = false
 		}
 	}
@@ -272,7 +270,7 @@ func runPushCommand(args []string) int {
 	}
 	if !runPush(root, "Pushing "+branch+" to "+remote, req) {
 		fmt.Println()
-		ui.Say("Red", "Error: the push failed (Git's message above says why).")
+		say("Red", "Error: the push failed (Git's message above says why).")
 		fmt.Println("If the remote has new commits you don't have, bring them in with `ezgit pull`, then push again.")
 		fmt.Println("Otherwise check your network connection and that you have permission to push to this repository.")
 		fmt.Println()
@@ -280,7 +278,7 @@ func runPushCommand(args []string) int {
 	}
 
 	fmt.Println()
-	ui.Say("Green", fmt.Sprintf("Pushed '%s' to '%s'.", branch, target))
+	say("Green", fmt.Sprintf("Pushed '%s' to '%s'.", branch, target))
 	if req.setUpstream {
 		fmt.Printf("'%s' now tracks '%s', so `ezgit push` and `ezgit pull` will use it from now on.\n", branch, target)
 	}

@@ -1,7 +1,6 @@
 package commands
 
 import (
-	gitpkg "ezgit/internal/git"
 	"strings"
 	"testing"
 	"time"
@@ -65,17 +64,17 @@ func TestStripRemoteAndQuoteName(t *testing.T) {
 func TestRunSwitch_SwitchesToLocalBranch(t *testing.T) {
 	dir := initTempRepo(t)
 
-	if _, ok := gitpkg.Output(dir, "switch", "-c", "feature/test"); !ok {
+	if _, ok := git(dir, "switch", "-c", "feature/test"); !ok {
 		t.Fatal("git switch -c feature/test failed")
 	}
 	writeRepoFile(t, dir, "feature.txt", "feature\n")
-	if _, ok := gitpkg.Output(dir, "add", "feature.txt"); !ok {
+	if _, ok := git(dir, "add", "feature.txt"); !ok {
 		t.Fatal("git add failed")
 	}
-	if _, ok := gitpkg.Output(dir, "commit", "-m", "feature commit"); !ok {
+	if _, ok := git(dir, "commit", "-m", "feature commit"); !ok {
 		t.Fatal("git commit failed")
 	}
-	if _, ok := gitpkg.Output(dir, "switch", "main"); !ok {
+	if _, ok := git(dir, "switch", "main"); !ok {
 		t.Fatal("git switch main failed")
 	}
 
@@ -88,7 +87,7 @@ func TestRunSwitch_SwitchesToLocalBranch(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("runSwitch() = %d, want 0\n%s", code, out)
 	}
-	branch, ok := gitpkg.Output(dir, "branch", "--show-current")
+	branch, ok := git(dir, "branch", "--show-current")
 	if !ok || strings.TrimSpace(branch) != "feature/test" {
 		t.Fatalf("current branch = %q, want feature/test", strings.TrimSpace(branch))
 	}

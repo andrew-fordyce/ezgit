@@ -17,8 +17,6 @@
 package commands
 
 import (
-	gitpkg "ezgit/internal/git"
-	"ezgit/internal/ui"
 	"fmt"
 	"math"
 	"os"
@@ -77,7 +75,7 @@ func diffHunks(raw string) {
 // diffSuggestions lists comparison points that actually resolve in this repo, as "ref (why)" strings.
 func diffSuggestions(root string) []string {
 	abbrev := func(ref string) string {
-		out, ok := gitpkg.Output(root, "rev-parse", "--abbrev-ref", ref)
+		out, ok := git(root, "rev-parse", "--abbrev-ref", ref)
 		if !ok {
 			return ""
 		}
@@ -91,7 +89,7 @@ func diffSuggestions(root string) []string {
 	if refExists(root, "HEAD~1") {
 		parent = "HEAD~1"
 	}
-	tag, _ := gitpkg.Output(root, "describe", "--tags", "--abbrev=0")
+	tag, _ := git(root, "describe", "--tags", "--abbrev=0")
 	candidates := []struct{ ref, why string }{
 		{trunk, "trunk"},
 		{abbrev("@{u}"), "upstream"},
@@ -144,7 +142,7 @@ func diffShortName(root, rev string) string {
 	if !isHash {
 		return rev
 	}
-	if out, ok := gitpkg.Output(root, "rev-parse", "--short", rev); ok && strings.TrimSpace(out) != "" {
+	if out, ok := git(root, "rev-parse", "--short", rev); ok && strings.TrimSpace(out) != "" {
 		return strings.TrimSpace(out)
 	}
 	return rev
@@ -184,15 +182,15 @@ func diffPickCommits(root string, count int) (from, to string, code int, ok bool
 		return "", "", 0, false
 	}
 	// the table lists newest first, so the default "from" is the second row and "to" the first
-	fromIndex, reason, picked := ui.PickIndex(ui.PickerConfig{
-		Prompt:       "Input the ID of the older commit to compare from, [blank] = 2, or 'q' to quit",
-		DefaultIndex: 1, Count: len(commits)})
+	fromIndex, reason, picked := pickIndex(pickerConfig{
+		prompt:       "Input the ID of the older commit to compare from, [blank] = 2, or 'q' to quit",
+		defaultIndex: 1, count: len(commits)})
 	if !picked {
 		return "", "", diffPickQuit(reason), false
 	}
-	toIndex, reason, picked := ui.PickIndex(ui.PickerConfig{
-		Prompt:       "Input the ID of the newer commit to compare to, [blank] = 1, or 'q' to quit",
-		DefaultIndex: 0, Count: len(commits)})
+	toIndex, reason, picked := pickIndex(pickerConfig{
+		prompt:       "Input the ID of the newer commit to compare to, [blank] = 1, or 'q' to quit",
+		defaultIndex: 0, count: len(commits)})
 	fmt.Println()
 	if !picked {
 		return "", "", diffPickQuit(reason), false
@@ -208,7 +206,7 @@ func diffPickQuit(reason string) int {
 		fmt.Println()
 		return 0
 	}
-	ui.ErrBlock("Error: " + reason + " Aborting.")
+	errBlock("Error: " + reason + " Aborting.")
 	return 1
 }
 
@@ -238,12 +236,12 @@ func diffComparisonFor(working, direct bool, target string) diffComparison {
 // diffDiscover lists the tracked changes for the comparison and the untracked files. A branch comparison
 // also overlays local changes (vs HEAD); as in the PowerShell version the later (local) status wins.
 func diffDiscover(root string, cmp diffComparison, working bool) (tracked []fileDelta, untracked []string) {
-	ui.Say("DarkGray", "Discovering changed files: git diff "+cmp.text+" --name-status")
-	raw, _ := gitpkg.Output(root, append([]string{"diff", "--name-status", "-z"}, cmp.scope...)...)
+	say("DarkGray", "Discovering changed files: git diff "+cmp.text+" --name-status")
+	raw, _ := git(root, append([]string{"diff", "--name-status", "-z"}, cmp.scope...)...)
 	files := parseGitNameStatusZ(raw)
 	if !working && !cmp.commits {
-		ui.Say("DarkGray", "Discovering local changes: git diff HEAD --name-status")
-		local, _ := gitpkg.Output(root, "diff", "--name-status", "-z", "HEAD")
+		say("DarkGray", "Discovering local changes: git diff HEAD --name-status")
+		local, _ := git(root, "diff", "--name-status", "-z", "HEAD")
 		files = append(files, parseGitNameStatusZ(local)...)
 	}
 	index := map[string]int{}
@@ -260,8 +258,8 @@ func diffDiscover(root string, cmp diffComparison, working bool) (tracked []file
 	if cmp.staged || cmp.commits {
 		return tracked, nil
 	}
-	ui.Say("DarkGray", "Discovering untracked files: git ls-files --others --exclude-standard")
-	out, _ := gitpkg.Output(root, "ls-files", "--others", "--exclude-standard", "-z")
+	say("DarkGray", "Discovering untracked files: git ls-files --others --exclude-standard")
+	out, _ := git(root, "ls-files", "--others", "--exclude-standard", "-z")
 	for _, p := range strings.Split(out, "\x00") {
 		if strings.TrimSpace(p) != "" {
 			untracked = append(untracked, p)
@@ -302,18 +300,18 @@ func diffLatestDates(raw string) map[string]time.Time {
 func diffDecorate(root string, files []fileDelta, untracked []string, cmp diffComparison, working, quiet bool) {
 	note := func(s string) {
 		if !quiet {
-			ui.Say("DarkGray", s)
+			say("DarkGray", s)
 		}
 	}
 	stats := map[string]fileDelta{}
 	note("Retrieving line-change volume: git diff " + cmp.text + " --numstat")
-	raw, _ := gitpkg.Output(root, append([]string{"diff", "--numstat", "-z"}, cmp.scope...)...)
+	raw, _ := git(root, append([]string{"diff", "--numstat", "-z"}, cmp.scope...)...)
 	for _, d := range parseGitNumstatZ(raw) {
 		stats[norm(d.path)] = d
 	}
 	if !working && !cmp.commits {
 		note("Retrieving local line-change volume: git diff HEAD --numstat")
-		local, _ := gitpkg.Output(root, "diff", "--numstat", "-z", "HEAD")
+		local, _ := git(root, "diff", "--numstat", "-z", "HEAD")
 		for _, d := range parseGitNumstatZ(local) {
 			stats[norm(d.path)] = d
 		}
@@ -336,7 +334,7 @@ func diffDecorate(root string, files []fileDelta, untracked []string, cmp diffCo
 	if !working {
 		note("Retrieving commit history: git log " + strings.Join(cmp.logArgs, " ") + ` --format="__DATE__%aI" --name-only`)
 		logArgs := append([]string{"-c", "core.quotePath=false", "log"}, cmp.logArgs...)
-		out, _ := gitpkg.Output(root, append(logArgs, "--format=__DATE__%aI", "--name-only")...)
+		out, _ := git(root, append(logArgs, "--format=__DATE__%aI", "--name-only")...)
 		dates = diffLatestDates(out)
 	}
 	for i := range files {
@@ -447,32 +445,32 @@ func diffPathTable(files []fileDelta, cmp diffComparison) {
 	}
 	overall := diffLatest(files)
 
-	header := ui.Pad(cmp.dateHeader, dateW) + "   " + ui.Pad("Path", pathW) + "   " + ui.Pad("Files", 8) + "   " + ui.Pad("Volume", barW)
+	header := pad(cmp.dateHeader, dateW) + "   " + pad("Path", pathW) + "   " + pad("Files", 8) + "   " + pad("Volume", barW)
 	sep := strings.Repeat("-", utf8.RuneCountInString(header))
 	fmt.Println()
 	fmt.Println(cmp.title + " by path:")
-	ui.Say("DarkGray", sep)
-	ui.Say("DarkGray", header)
-	ui.Say("DarkGray", sep)
+	say("DarkGray", sep)
+	say("DarkGray", header)
+	say("DarkGray", sep)
 	for _, g := range groups {
 		color := "Gray"
 		if g.latest.Equal(overall) {
 			color = "Cyan"
 		}
-		ui.SayInline(color, ui.Pad(g.latest.Format(logDateLayout), dateW)+"   ")
-		fmt.Print(ui.Pad(g.name, pathW) + "   " + ui.Pad(strconv.Itoa(g.count), 8) + "   ")
+		sayInline(color, pad(g.latest.Format(logDateLayout), dateW)+"   ")
+		fmt.Print(pad(g.name, pathW) + "   " + pad(strconv.Itoa(g.count), 8) + "   ")
 		insLen, delLen, binLen := diffVolumeBar(g.ins, g.del, g.binary, maxVolume, barW)
-		ui.SayInline("Green", strings.Repeat("█", insLen+binLen))
-		ui.SayInline("Red", strings.Repeat("█", delLen))
+		sayInline("Green", strings.Repeat("█", insLen+binLen))
+		sayInline("Red", strings.Repeat("█", delLen))
 		fmt.Println()
 	}
-	ui.Say("DarkGray", sep)
+	say("DarkGray", sep)
 }
 
 // diffFileTable prints additions, deletions, and status for each changed file.
 func diffFileTable(files []fileDelta, cmp diffComparison) {
 	overall := diffLatest(files)
-	rows := make([][]ui.Cell, len(files))
+	rows := make([][]cell, len(files))
 	for i, f := range files {
 		dateColor := "Gray"
 		if f.date.Equal(overall) {
@@ -482,17 +480,17 @@ func diffFileTable(files []fileDelta, cmp diffComparison) {
 		if f.binary {
 			plus, minus = "-", "-"
 		}
-		rows[i] = []ui.Cell{{f.status, f.statusColor}, {f.date.Format(logDateLayout), dateColor}, {f.fileName, ""},
+		rows[i] = []cell{{f.status, f.statusColor}, {f.date.Format(logDateLayout), dateColor}, {f.fileName, ""},
 			{plus, "DarkGray"}, {minus, "DarkGray"}, {f.dir, ""}}
 	}
-	ui.Table(cmp.title+" by file:", []string{"Status", cmp.dateHeader, "File Name", "+", "-", "Path"}, rows, true)
+	table(cmp.title+" by file:", []string{"Status", cmp.dateHeader, "File Name", "+", "-", "Path"}, rows, true)
 }
 
 // diffReadComparison asks for a new comparison point. status is keep, change, quit or error; HEAD means
 // "my uncommitted work" (a HEAD...HEAD range would be empty).
 func diffReadComparison(root string, suggestions []string) (status string, working bool, target string) {
-	ui.Say("DarkGray", "Suggestions: "+strings.Join(suggestions, ", "))
-	choice, ok := ui.Prompt("Input a branch or revision to compare against, [blank] = keep the current comparison, or 'q' to quit, and press enter")
+	say("DarkGray", "Suggestions: "+strings.Join(suggestions, ", "))
+	choice, ok := prompt("Input a branch or revision to compare against, [blank] = keep the current comparison, or 'q' to quit, and press enter")
 	choice = strings.TrimSpace(choice)
 	switch {
 	case !ok || strings.EqualFold(choice, "q"):
@@ -505,7 +503,7 @@ func diffReadComparison(root string, suggestions []string) (status string, worki
 		return "change", true, ""
 	}
 	if !isCommit(root, choice) {
-		ui.ErrBlock(fmt.Sprintf("Error: '%s' does not resolve to a commit. Aborting.", choice))
+		errBlock(fmt.Sprintf("Error: '%s' does not resolve to a commit. Aborting.", choice))
 		return "error", false, ""
 	}
 	return "change", false, choice
@@ -524,8 +522,8 @@ func diffReview(root string, files []fileDelta, cmp diffComparison, working bool
 		// local edits only matter when one end of the comparison is your working folder
 		local := ""
 		if !cmp.commits {
-			ui.Say("DarkGray", fmt.Sprintf("Checking for unsaved/staged changes in file %d of %d: git status -- \"%s\"", i+1, len(files), f.path))
-			local, _ = gitpkg.Output(root, "status", "--porcelain", "--", f.path)
+			say("DarkGray", fmt.Sprintf("Checking for unsaved/staged changes in file %d of %d: git status -- \"%s\"", i+1, len(files), f.path))
+			local, _ = git(root, "status", "--porcelain", "--", f.path)
 		}
 		var args []string
 		var note string
@@ -544,31 +542,31 @@ func diffReview(root string, files []fileDelta, cmp diffComparison, working bool
 			args = []string{"diff", "HEAD", "--", f.path}
 			note = "Showing local modifications vs last commit"
 			if !working {
-				ui.Say("Yellow", "Warning: Unsaved/staged changes detected, falling back to diff vs HEAD instead of vs the branch target")
+				say("Yellow", "Warning: Unsaved/staged changes detected, falling back to diff vs HEAD instead of vs the branch target")
 			}
 		default:
 			args = append(append([]string{"diff"}, cmp.scope...), "--", f.path)
 			note = "No unsaved/staged changes, showing comparison"
 		}
-		ui.Say("DarkGray", note+": git "+strings.Join(args[:len(args)-1], " ")+" \""+f.path+"\"")
-		ui.Say("DarkGray", bar)
+		say("DarkGray", note+": git "+strings.Join(args[:len(args)-1], " ")+" \""+f.path+"\"")
+		say("DarkGray", bar)
 		fmt.Println(label)
-		ui.Say("DarkGray", bar)
-		out, exit := gitpkg.ExitCode(root, append([]string{"-c", "color.diff=always"}, args...)...)
+		say("DarkGray", bar)
+		out, exit := gitCode(root, append([]string{"-c", "color.diff=always"}, args...)...)
 		// --no-index exits 1 when the files differ, which is the expected result for an untracked file
 		if exit != 0 && !(args[1] == "--no-index" && exit == 1) {
 			failed++
-			ui.Say("Red", fmt.Sprintf("Error: git diff failed for '%s'.", f.path))
+			say("Red", fmt.Sprintf("Error: git diff failed for '%s'.", f.path))
 		}
 		diffHunks(out)
-		ui.Say("DarkGray", bar)
+		say("DarkGray", bar)
 		if i < len(files)-1 {
 			fmt.Println()
 		}
 	}
 	fmt.Println()
 	if failed > 0 {
-		ui.ErrBlock(fmt.Sprintf("Error: git diff failed for %d of %d file(s).", failed, len(files)))
+		errBlock(fmt.Sprintf("Error: git diff failed for %d of %d file(s).", failed, len(files)))
 		return 1
 	}
 	return 0
@@ -632,7 +630,7 @@ func runDiff(args []string) int {
 		// ^{commit} accepts anything that leads to a commit (a hash, branch, tag, HEAD~2) and nothing else
 		for _, rev := range []string{fromCommit, toCommit} {
 			if !isCommit(root, rev) {
-				ui.ErrBlock(fmt.Sprintf("Error: could not find a commit called '%s'. Check the hash, branch or tag name (ezgit log lists commits). Aborting.", rev))
+				errBlock(fmt.Sprintf("Error: could not find a commit called '%s'. Check the hash, branch or tag name (ezgit log lists commits). Aborting.", rev))
 				return 1
 			}
 		}
@@ -647,15 +645,15 @@ func runDiff(args []string) int {
 	explicit := target != "" || *fetch || *direct || staged || commitsMode
 	working := staged // staged mode is a kind of "uncommitted changes" view: compared with HEAD
 	if !explicit {
-		ui.Say("DarkGray", "Checking working tree status: git status --porcelain")
-		if s, _ := gitpkg.Output(root, "status", "--porcelain"); strings.TrimSpace(s) != "" {
+		say("DarkGray", "Checking working tree status: git status --porcelain")
+		if s, _ := git(root, "status", "--porcelain"); strings.TrimSpace(s) != "" {
 			working, includeUntracked = true, true
 		}
 	}
 	if !working && target == "" && !commitsMode {
 		t := resolveTrunk(root)
 		if !t.ok {
-			ui.ErrBlock("Error: could not determine a trunk branch. " + t.err + " Specify a branch target and try again. Aborting.")
+			errBlock("Error: could not determine a trunk branch. " + t.err + " Specify a branch target and try again. Aborting.")
 			return 1
 		}
 		target = t.remoteName
@@ -676,7 +674,7 @@ func runDiff(args []string) int {
 			}
 			if !working && !commitsMode {
 				if !isCommit(root, target) {
-					ui.ErrBlock(fmt.Sprintf("Error: Branch target '%s' does not exist. Aborting.", target))
+					errBlock(fmt.Sprintf("Error: Branch target '%s' does not exist. Aborting.", target))
 					return 1
 				}
 			}
@@ -696,8 +694,8 @@ func runDiff(args []string) int {
 				reason = "No uncommitted changes, defaulting to a comparison against the trunk, " + target
 			}
 			fmt.Println()
-			ui.Say("Gray", reason+".")
-			ui.Say("DarkGray", "Comparing "+cmp.headline+": git diff "+cmp.text)
+			say("Gray", reason+".")
+			say("DarkGray", "Comparing "+cmp.headline+": git diff "+cmp.text)
 			tracked, untracked = diffDiscover(root, cmp, working)
 		}
 
@@ -717,7 +715,7 @@ func runDiff(args []string) int {
 			if strings.TrimSpace(filter) != "" {
 				files = filterDiffFiles(files, filter)
 				if len(files) == 0 {
-					ui.Say("Yellow", fmt.Sprintf("No changes found matching text filter: '%s'", filter))
+					say("Yellow", fmt.Sprintf("No changes found matching text filter: '%s'", filter))
 					if !includeUntracked {
 						matching := 0
 						for _, p := range untracked {
@@ -727,19 +725,19 @@ func runDiff(args []string) int {
 							}
 						}
 						if matching > 0 {
-							ui.Say("Yellow", fmt.Sprintf("%d untracked file(s) match but aren't shown by default.", matching))
-							ui.Say("Magenta", "Re-run to include them: ezgit diff --untracked")
+							say("Yellow", fmt.Sprintf("%d untracked file(s) match but aren't shown by default.", matching))
+							say("Magenta", "Re-run to include them: ezgit diff --untracked")
 						}
 					}
 					fmt.Println()
 					return 0
 				}
-				ui.Say("DarkGray", fmt.Sprintf("Filtering results by: '%s'", filter))
+				say("DarkGray", fmt.Sprintf("Filtering results by: '%s'", filter))
 			}
 			diffSortFiles(files)
 			if hidden {
 				fmt.Println()
-				ui.Say("Yellow", fmt.Sprintf("Warning: %d untracked file(s) are not being shown, git diff ignores untracked files by default.", len(untracked)))
+				say("Yellow", fmt.Sprintf("Warning: %d untracked file(s) are not being shown, git diff ignores untracked files by default.", len(untracked)))
 			}
 			if *noList {
 				return diffReview(root, files, cmp, working)
@@ -752,15 +750,15 @@ func runDiff(args []string) int {
 				hints = append(hints, "'u' to include untracked files")
 			}
 			hints = append(hints, "'c' to change the comparison")
-			ui.Say("DarkGray", "Syntax: separate by spaces for the listed IDs, hyphenate for the IDs in a range, prefix IDs with ^ to exclude them e.g. 1-3 5 ^2")
-			ui.Say("DarkGray", "Switches: you can input "+strings.Join(hints, ", "))
+			say("DarkGray", "Syntax: separate by spaces for the listed IDs, hyphenate for the IDs in a range, prefix IDs with ^ to exclude them e.g. 1-3 5 ^2")
+			say("DarkGray", "Switches: you can input "+strings.Join(hints, ", "))
 			promptText = "Input ID(s) of files to diff, [blank] = default: " + strings.Join(defaults, " ") +
 				", 'a' for all, a switch, or 'q' to quit, and press enter"
 		} else {
 			if *noList {
 				if hidden {
-					ui.Say("Yellow", fmt.Sprintf("No tracked changes vs '%s', but %d untracked file(s) exist and aren't shown by default.", cmp.label, len(untracked)))
-					ui.Say("Magenta", "Re-run to include them: ezgit diff --untracked")
+					say("Yellow", fmt.Sprintf("No tracked changes vs '%s', but %d untracked file(s) exist and aren't shown by default.", cmp.label, len(untracked)))
+					say("Magenta", "Re-run to include them: ezgit diff --untracked")
 				} else {
 					fmt.Println("No file changes detected for this comparison. Quitting.")
 					fmt.Println()
@@ -770,15 +768,15 @@ func runDiff(args []string) int {
 			fmt.Println()
 			uOption := ""
 			if hidden {
-				ui.Say("Yellow", fmt.Sprintf("No tracked changes vs '%s', but %d untracked file(s) exist.", cmp.label, len(untracked)))
+				say("Yellow", fmt.Sprintf("No tracked changes vs '%s', but %d untracked file(s) exist.", cmp.label, len(untracked)))
 				uOption = "'u' to include untracked files, "
 			} else {
-				ui.Say("Yellow", fmt.Sprintf("No file changes found vs '%s'.", cmp.label))
+				say("Yellow", fmt.Sprintf("No file changes found vs '%s'.", cmp.label))
 			}
 			promptText = "Input " + uOption + "'c' to change the comparison, or 'q' to quit, and press enter"
 		}
 
-		selection, gotInput := ui.Prompt(promptText)
+		selection, gotInput := prompt(promptText)
 		fmt.Println()
 		command := strings.ToLower(strings.TrimSpace(selection))
 		if !gotInput || command == "q" {
@@ -787,7 +785,7 @@ func runDiff(args []string) int {
 			return 0
 		}
 		if command == "u" && hidden {
-			ui.Say("DarkGray", "Including untracked files.")
+			say("DarkGray", "Including untracked files.")
 			includeUntracked = true
 			continue
 		}
@@ -811,7 +809,7 @@ func runDiff(args []string) int {
 			continue
 		}
 		if !hasFiles {
-			ui.Say("Red", fmt.Sprintf("Error: Invalid input '%s'. Aborting.", selection))
+			say("Red", fmt.Sprintf("Error: Invalid input '%s'. Aborting.", selection))
 			fmt.Println()
 			return 1
 		}
@@ -828,12 +826,12 @@ func runDiff(args []string) int {
 		default:
 			ids, reason := resolveSelection(selection, len(files))
 			if reason != "" {
-				ui.Say("Red", "Error: "+reason+" Aborting.")
+				say("Red", "Error: "+reason+" Aborting.")
 				fmt.Println()
 				return 1
 			}
 			if len(ids) == 0 {
-				ui.Say("Yellow", "No files remain after exclusions. Quitting.")
+				say("Yellow", "No files remain after exclusions. Quitting.")
 				fmt.Println()
 				return 0
 			}
@@ -842,7 +840,7 @@ func runDiff(args []string) int {
 			}
 		}
 		if len(selected) == 0 {
-			ui.Say("Yellow", "No files selected. Aborting.")
+			say("Yellow", "No files selected. Aborting.")
 			fmt.Println()
 			return 0
 		}

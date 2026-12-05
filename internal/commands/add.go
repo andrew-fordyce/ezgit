@@ -7,8 +7,6 @@
 package commands
 
 import (
-	gitpkg "ezgit/internal/git"
-	"ezgit/internal/ui"
 	"fmt"
 	"math"
 	"os"
@@ -75,7 +73,7 @@ func toNumstat(added, removed string) numstat {
 // untrackedStat measures a new file against an empty file, because untracked files aren't part of
 // a normal `git diff`.
 func untrackedStat(root, fullPath string) (numstat, bool) {
-	out, _ := gitpkg.Output(root, "diff", "--no-index", "--numstat", "--", "/dev/null", fullPath)
+	out, _ := git(root, "diff", "--no-index", "--numstat", "--", "/dev/null", fullPath)
 	first := strings.TrimRight(strings.SplitN(out, "\n", 2)[0], "\r")
 	parts := strings.SplitN(first, "\t", 3)
 	if len(parts) < 3 {
@@ -94,18 +92,18 @@ func stashPush(root string, includeUntracked, quiet bool, message string) bool {
 	if message != "" {
 		args = append(args, "-m", message)
 	}
-	ui.Say("DarkGray", "Stashing changes: "+ui.DisplayCommand(args))
-	run := gitpkg.Run
+	say("DarkGray", "Stashing changes: "+displayCommand(args))
+	run := runGit
 	if quiet {
-		run = gitpkg.RunQuiet
+		run = runGitQuiet
 	}
 	if !run(root, args...) {
 		fmt.Println()
-		ui.Say("Red", "Error: Failed to create stash. Aborting.")
+		say("Red", "Error: Failed to create stash. Aborting.")
 		fmt.Println()
 		return false
 	}
-	ui.Say("Green", "Stash created successfully.")
+	say("Green", "Stash created successfully.")
 	return true
 }
 
@@ -128,11 +126,11 @@ func runAdd(args []string) int {
 		"To take staged files back out instead (your edits stay on disk), use gitunstage.")
 
 	// 2. changed files
-	ui.Say("DarkGray", "Checking working tree status: git status")
-	raw, ok := gitpkg.Output(root, "status", "--porcelain=v1", "-z")
+	say("DarkGray", "Checking working tree status: git status")
+	raw, ok := git(root, "status", "--porcelain=v1", "-z")
 	if !ok {
 		fmt.Println()
-		ui.Say("Red", "Error: could not retrieve Git status. Aborting.")
+		say("Red", "Error: could not retrieve Git status. Aborting.")
 		fmt.Println()
 		return 1
 	}
@@ -146,8 +144,8 @@ func runAdd(args []string) int {
 		}
 	}
 
-	ui.Say("DarkGray", "Retrieving line-change volume: git diff --numstat")
-	numOut, _ := gitpkg.Output(root, "-c", "core.quotepath=off", "diff", "--numstat")
+	say("DarkGray", "Retrieving line-change volume: git diff --numstat")
+	numOut, _ := git(root, "-c", "core.quotepath=off", "diff", "--numstat")
 	stats := parseNumstat(numOut)
 
 	var files []changedFile
@@ -196,7 +194,7 @@ func runAdd(args []string) int {
 		fmt.Println("No unstaged changes found. Any remaining changes are already staged.")
 		if stagedExists {
 			fmt.Print("To take files back out of the index, run: ")
-			ui.Say("Magenta", "gitunstage")
+			say("Magenta", "gitunstage")
 		}
 		fmt.Println()
 		return 0
@@ -220,7 +218,7 @@ func runAdd(args []string) int {
 	latestStamp := latest.Format(timeLayout)
 
 	var defaultIDs []string
-	rows := make([][]ui.Cell, len(files))
+	rows := make([][]cell, len(files))
 	for i, f := range files {
 		stamp := f.modified.Format(timeLayout)
 		stampColor := "DarkGray"
@@ -233,7 +231,7 @@ func runAdd(args []string) int {
 			plus, minus = "-", "-"
 		}
 		_, stateColor := describe(f.raw)
-		rows[i] = []ui.Cell{
+		rows[i] = []cell{
 			{f.state, stateColor},
 			{stamp, stampColor},
 			{f.fileName, ""},
@@ -242,13 +240,13 @@ func runAdd(args []string) int {
 			{f.dir, ""},
 		}
 	}
-	ui.Table("Unstaged changes ready to stage:",
+	table("Unstaged changes ready to stage:",
 		[]string{"Status", "Modified", "File Name", "+", "-", "Path"}, rows, true)
 
 	// explain the "staged and then edited again" case without complicating the table
 	for _, f := range files {
 		if f.raw[0] != ' ' && f.raw[0] != '?' && f.raw[1] != ' ' {
-			ui.Say("DarkGray", "Note: files with both staged and unstaged changes are shown because they still have changes available to stage.")
+			say("DarkGray", "Note: files with both staged and unstaged changes are shown because they still have changes available to stage.")
 			break
 		}
 	}
@@ -256,14 +254,14 @@ func runAdd(args []string) int {
 	// 4. file selection
 	defaultStr := strings.Join(defaultIDs, " ")
 
-	ui.Say("DarkGray", "Syntax: separate by spaces for the listed IDs, hyphenate for the IDs in a range, prefix IDs with ^ to exclude them e.g. 1-3 5 ^2")
+	say("DarkGray", "Syntax: separate by spaces for the listed IDs, hyphenate for the IDs in a range, prefix IDs with ^ to exclude them e.g. 1-3 5 ^2")
 	switchText := "Switches: you can input 's' to stash your changes instead"
 	if stagedExists {
 		switchText += ", 'u' to unstage files instead (hands over to gitunstage)"
 	}
-	ui.Say("DarkGray", switchText)
+	say("DarkGray", switchText)
 
-	line, gotInput := ui.Prompt(fmt.Sprintf("Input ID(s) of files to stage, [blank] = default: %s, 'a' for all, 'n' for none, "+
+	line, gotInput := prompt(fmt.Sprintf("Input ID(s) of files to stage, [blank] = default: %s, 'a' for all, 'n' for none, "+
 		"a switch, or 'q' to quit, and press enter", defaultStr))
 	selection := strings.TrimSpace(line)
 	if !gotInput {
@@ -283,9 +281,9 @@ func runAdd(args []string) int {
 	// one-way hand-off to unstage: it reads status fresh, and this list would be stale afterwards.
 	if is("u") && stagedExists {
 		fmt.Println()
-		ui.Say("DarkGray", "Handing over to: gitunstage")
+		say("DarkGray", "Handing over to: gitunstage")
 		// TODO: `ezgit unstage` hasn't been ported yet; call it here once it exists.
-		ui.Say("Yellow", "ezgit unstage isn't available yet. For now run: gitunstage (PowerShell), or: git restore --staged -- <path>")
+		say("Yellow", "ezgit unstage isn't available yet. For now run: gitunstage (PowerShell), or: git restore --staged -- <path>")
 		fmt.Println()
 		return 1
 	}
@@ -293,13 +291,13 @@ func runAdd(args []string) int {
 	if is("s") {
 		if !stashPush(root, true, false, "gitadd stash") {
 			fmt.Println()
-			ui.Say("Red", "Error: Failed to stash local changes. Aborting.")
+			say("Red", "Error: Failed to stash local changes. Aborting.")
 			fmt.Println()
 			return 1
 		}
 		fmt.Println()
 		fmt.Println("Local changes stashed, if you want these changes back, run:")
-		ui.Say("Magenta", "git stash pop")
+		say("Magenta", "git stash pop")
 		return 0
 	}
 
@@ -317,13 +315,13 @@ func runAdd(args []string) int {
 		ids, reason := resolveSelection(selection, len(files))
 		if reason != "" {
 			fmt.Println()
-			ui.Say("Red", "Error: "+reason+" Aborting.")
+			say("Red", "Error: "+reason+" Aborting.")
 			fmt.Println()
 			return 1
 		}
 		if len(ids) == 0 {
 			fmt.Println()
-			ui.Say("Yellow", "No files remain after exclusions. Aborting.")
+			say("Yellow", "No files remain after exclusions. Aborting.")
 			fmt.Println()
 			return 1
 		}
@@ -348,20 +346,20 @@ func runAdd(args []string) int {
 		onDisk := filepath.Join(root, filepath.FromSlash(clean))
 
 		if item.state == "Deleted" {
-			ui.Say("DarkGray", fmt.Sprintf("Staging file %d of %d: git rm --quiet --ignore-unmatch -- \"%s\"", i+1, len(valid), clean))
+			say("DarkGray", fmt.Sprintf("Staging file %d of %d: git rm --quiet --ignore-unmatch -- \"%s\"", i+1, len(valid), clean))
 			// PowerShell also adds each command to up-arrow history. A standalone program can't touch
 			// the shell's history, so the exact command is printed above instead, ready to copy.
-			if !gitpkg.Run(root, "rm", "--quiet", "--ignore-unmatch", "--", clean) {
+			if !runGit(root, "rm", "--quiet", "--ignore-unmatch", "--", clean) {
 				fmt.Println()
-				ui.Say("Red", fmt.Sprintf("Error: Git rm failed while staging '%s'. Aborting.", clean))
+				say("Red", fmt.Sprintf("Error: Git rm failed while staging '%s'. Aborting.", clean))
 				fmt.Println()
 				return 1
 			}
 		} else if _, err := os.Lstat(onDisk); err == nil {
-			ui.Say("DarkGray", fmt.Sprintf("Staging file %d of %d: git add -- \"%s\"", i+1, len(valid), clean))
-			if !gitpkg.Run(root, "add", "--", clean) {
+			say("DarkGray", fmt.Sprintf("Staging file %d of %d: git add -- \"%s\"", i+1, len(valid), clean))
+			if !runGit(root, "add", "--", clean) {
 				fmt.Println()
-				ui.Say("Red", fmt.Sprintf("Error: Git add failed while staging '%s'. Check for locked files. Aborting.", clean))
+				say("Red", fmt.Sprintf("Error: Git add failed while staging '%s'. Check for locked files. Aborting.", clean))
 				fmt.Println()
 				return 1
 			}
@@ -373,9 +371,9 @@ func runAdd(args []string) int {
 
 	// 6. check results: staging is done for a file when nothing is left unstaged
 	fmt.Println()
-	ui.Say("DarkGray", "Checking staging result: git status")
+	say("DarkGray", "Checking staging result: git status")
 	notDone := 0
-	afterRaw, afterOK := gitpkg.Output(root, "status", "--porcelain=v1", "-z")
+	afterRaw, afterOK := git(root, "status", "--porcelain=v1", "-z")
 	if afterOK {
 		after := parseStatus(afterRaw)
 		for _, item := range valid {
@@ -393,9 +391,9 @@ func runAdd(args []string) int {
 	}
 
 	if afterOK && notDone == 0 {
-		ui.Say("Green", fmt.Sprintf("Staging complete: all %d selected file(s) staged successfully.", len(valid)))
+		say("Green", fmt.Sprintf("Staging complete: all %d selected file(s) staged successfully.", len(valid)))
 	} else {
-		ui.Say("Yellow", fmt.Sprintf("Staging complete. Warning: %d of %d selected file(s) were not fully staged.", notDone, len(valid)))
+		say("Yellow", fmt.Sprintf("Staging complete. Warning: %d of %d selected file(s) were not fully staged.", notDone, len(valid)))
 	}
 	fmt.Println()
 	return 0

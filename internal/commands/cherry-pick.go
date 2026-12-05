@@ -14,8 +14,6 @@
 package commands
 
 import (
-	gitpkg "ezgit/internal/git"
-	"ezgit/internal/ui"
 	"fmt"
 	"strconv"
 	"strings"
@@ -87,7 +85,7 @@ func parseGitCherry(raw string) []cherryCommit {
 // listCherries lists the commits on head that aren't on upstream, oldest first, marking the
 // ones whose change upstream already has. ok is false when git failed (e.g. a name doesn't exist).
 func listCherries(root, upstream, head string) (commits []cherryCommit, ok bool) {
-	out, ok := gitpkg.Output(root, "cherry", "-v", upstream, head)
+	out, ok := git(root, "cherry", "-v", upstream, head)
 	if !ok {
 		return nil, false
 	}
@@ -130,7 +128,7 @@ func resolveCherryPicks(root string, specs []string) (targets []pickTarget, ok b
 		}
 	}
 	// the final "--" tells git these are all commits, even if one looks like a file name
-	out, ok := gitpkg.Output(root, append(append(args, specs...), "--")...)
+	out, ok := git(root, append(append(args, specs...), "--")...)
 	if !ok {
 		return nil, false
 	}
@@ -153,16 +151,16 @@ func chooseCherries(root, into, from string, limit int) (hashes []string, code i
 		remotes, _ := listRemotes(root)
 		resolved, found := resolveMergeTarget(root, from, remotes, false)
 		if !found {
-			ui.ErrBlock(fmt.Sprintf("Error: could not find a branch called '%s'. Check the name (ezgit switch lists your branches). Aborting.", from))
+			errBlock(fmt.Sprintf("Error: could not find a branch called '%s'. Check the name (ezgit switch lists your branches). Aborting.", from))
 			return nil, 1, false
 		}
 		from = resolved
 	}
 
-	ui.Say("DarkGray", fmt.Sprintf("Finding the commits on %s that %s doesn't have: git cherry -v HEAD %s", from, into, from))
+	say("DarkGray", fmt.Sprintf("Finding the commits on %s that %s doesn't have: git cherry -v HEAD %s", from, into, from))
 	cherries, listed := listCherries(root, "HEAD", from)
 	if !listed {
-		ui.ErrBlock(fmt.Sprintf("Error: could not compare %s with %s. Aborting.", into, from))
+		errBlock(fmt.Sprintf("Error: could not compare %s with %s. Aborting.", into, from))
 		return nil, 1, false
 	}
 	available := 0
@@ -173,7 +171,7 @@ func chooseCherries(root, into, from string, limit int) (hashes []string, code i
 	}
 	if available == 0 {
 		fmt.Println()
-		ui.Say("Green", fmt.Sprintf("Nothing to cherry-pick: every commit on %s is already on %s.", from, into))
+		say("Green", fmt.Sprintf("Nothing to cherry-pick: every commit on %s is already on %s.", from, into))
 		fmt.Println()
 		return nil, 0, false
 	}
@@ -181,21 +179,21 @@ func chooseCherries(root, into, from string, limit int) (hashes []string, code i
 	// list the newest `limit` of them, still oldest first, which is the order they'd be copied in
 	skipped := max(0, len(cherries)-limit)
 	shown := cherries[skipped:]
-	rows := make([][]ui.Cell, len(shown))
+	rows := make([][]cell, len(shown))
 	for i, c := range shown {
 		color, note := "", ""
 		if c.applied {
 			// git cherry compares the changes themselves, so this also catches earlier copies
 			color, note = "DarkGray", "already on "+into
 		}
-		rows[i] = []ui.Cell{{shortHash(c.hash), color}, {ui.Truncate(c.subject, 70), color}, {note, "DarkGray"}}
+		rows[i] = []cell{{shortHash(c.hash), color}, {truncate(c.subject, 70), color}, {note, "DarkGray"}}
 	}
-	ui.Table(fmt.Sprintf("Commits on %s that %s doesn't have, oldest first:", from, into), []string{"Hash", "Message", "Note"}, rows, true)
+	table(fmt.Sprintf("Commits on %s that %s doesn't have, oldest first:", from, into), []string{"Hash", "Message", "Note"}, rows, true)
 	if skipped > 0 {
-		ui.Say("DarkGray", fmt.Sprintf("(%d older commit(s) aren't listed; use -n to list more.)", skipped))
+		say("DarkGray", fmt.Sprintf("(%d older commit(s) aren't listed; use -n to list more.)", skipped))
 	}
 
-	line, got := ui.Prompt("Input the IDs of the commits to copy (e.g. 2 or 1-3 5), 'a' for all of them, or 'q' to quit, and press enter")
+	line, got := prompt("Input the IDs of the commits to copy (e.g. 2 or 1-3 5), 'a' for all of them, or 'q' to quit, and press enter")
 	answer := strings.TrimSpace(line)
 	if !got || strings.EqualFold(answer, "q") {
 		fmt.Println("Quit. Nothing was copied.")
@@ -205,7 +203,7 @@ func chooseCherries(root, into, from string, limit int) (hashes []string, code i
 	all := strings.EqualFold(answer, "a")
 	ids, reason := resolveSelection(expandAllSelection(answer, len(shown)), len(shown))
 	if reason != "" {
-		ui.ErrBlock("Error: " + reason + " Aborting.")
+		errBlock("Error: " + reason + " Aborting.")
 		return nil, 1, false
 	}
 	for _, id := range ids {
@@ -214,13 +212,13 @@ func chooseCherries(root, into, from string, limit int) (hashes []string, code i
 			if all {
 				continue // 'a' means every commit that isn't already there
 			}
-			ui.ErrBlock(fmt.Sprintf("Error: ID %d (%s) is already on %s, so copying it would change nothing. Leave it out. Aborting.", id, shortHash(c.hash), into))
+			errBlock(fmt.Sprintf("Error: ID %d (%s) is already on %s, so copying it would change nothing. Leave it out. Aborting.", id, shortHash(c.hash), into))
 			return nil, 1, false
 		}
 		hashes = append(hashes, c.hash)
 	}
 	if len(hashes) == 0 {
-		ui.ErrBlock("Error: no commits were chosen. Aborting.")
+		errBlock("Error: no commits were chosen. Aborting.")
 		return nil, 1, false
 	}
 	fmt.Println()
@@ -239,7 +237,7 @@ func cherryPick(o options, root string, req cherryPickRequest, from string, limi
 	// 1. there must be a commit to copy onto, and no other operation half-finished
 	head := readHead(root)
 	if head.unborn {
-		ui.ErrBlock("Error: this branch has no commits yet, so there is nothing to copy onto. Make a first commit, then try again.")
+		errBlock("Error: this branch has no commits yet, so there is nothing to copy onto. Make a first commit, then try again.")
 		return 1
 	}
 	if !refuseDuringOperation(root, "starting a cherry-pick") {
@@ -263,19 +261,19 @@ func cherryPick(o options, root string, req cherryPickRequest, from string, limi
 	}
 	targets, ok := resolveCherryPicks(root, req.commits)
 	if !ok {
-		ui.ErrBlock(fmt.Sprintf("Error: could not find the commit(s) '%s'. Check the hashes or branch names (ezgit log shows them). Aborting.", strings.Join(req.commits, " ")))
+		errBlock(fmt.Sprintf("Error: could not find the commit(s) '%s'. Check the hashes or branch names (ezgit log shows them). Aborting.", strings.Join(req.commits, " ")))
 		return 1
 	}
 	if len(targets) == 0 {
 		fmt.Println()
-		ui.Say("Green", "Nothing to cherry-pick: that range has no commits in it.")
+		say("Green", "Nothing to cherry-pick: that range has no commits in it.")
 		fmt.Println()
 		return 0
 	}
 	if req.mainline == 0 {
 		for _, t := range targets {
 			if t.isMerge() {
-				ui.ErrBlock(fmt.Sprintf("Error: %s is a merge commit, which joins two lines of history, so Git needs to know which side counts as 'before'.\n"+
+				errBlock(fmt.Sprintf("Error: %s is a merge commit, which joins two lines of history, so Git needs to know which side counts as 'before'.\n"+
 					"To copy the changes the merge brought in, run this again with --mainline 1 (compare it with its first parent: the branch it was merged into). Aborting.", shortHash(t.hash)))
 				return 1
 			}
@@ -299,7 +297,7 @@ func cherryPick(o options, root string, req cherryPickRequest, from string, limi
 	// 4. uncommitted changes could get mixed up with the copies, so they must be put aside first
 	dirty, ok := readStatus(root)
 	if !ok {
-		ui.ErrBlock("Error: failed to read git status. Aborting.")
+		errBlock("Error: failed to read git status. Aborting.")
 		return 1
 	}
 	tracked := 0
@@ -310,7 +308,7 @@ func cherryPick(o options, root string, req cherryPickRequest, from string, limi
 	}
 	if tracked > 0 {
 		fmt.Println()
-		ui.Say("Yellow", fmt.Sprintf("Cherry-pick blocked: you have uncommitted changes in %d file(s).", tracked))
+		say("Yellow", fmt.Sprintf("Cherry-pick blocked: you have uncommitted changes in %d file(s).", tracked))
 		fmt.Println("Commit them (ezgit commit) or put them aside (ezgit stash), so they can't get mixed up with the copied commits, then run this again.")
 		fmt.Println()
 		return 1
@@ -320,12 +318,12 @@ func cherryPick(o options, root string, req cherryPickRequest, from string, limi
 	fmt.Println()
 	switch {
 	case req.noCommit:
-		ui.Say("Gray", fmt.Sprintf("--no-commit: the changes will be applied to %s and staged, but not committed, so you can edit or combine them first.", into))
+		say("Gray", fmt.Sprintf("--no-commit: the changes will be applied to %s and staged, but not committed, so you can edit or combine them first.", into))
 	default:
-		ui.Say("Gray", fmt.Sprintf("Each commit will be copied onto %s as a new commit with the same changes and message.", into))
+		say("Gray", fmt.Sprintf("Each commit will be copied onto %s as a new commit with the same changes and message.", into))
 	}
 	if req.recordOrigin {
-		ui.Say("Gray", "-x: each copy's message will end with \"(cherry picked from commit ...)\" naming the original.")
+		say("Gray", "-x: each copy's message will end with \"(cherry picked from commit ...)\" naming the original.")
 	}
 	fmt.Println()
 	if !confirmYes(fmt.Sprintf("Copy %d commit(s) onto %s?", len(targets), into)) {
@@ -334,22 +332,22 @@ func cherryPick(o options, root string, req cherryPickRequest, from string, limi
 		return 0
 	}
 	args := req.args()
-	ui.Say("DarkGray", "Cherry-picking: "+ui.DisplayCommand(args))
-	if !gitpkg.Run(root, args...) {
+	say("DarkGray", "Cherry-picking: "+displayCommand(args))
+	if !runGit(root, args...) {
 		return explainCherryPickStop(root)
 	}
 
 	fmt.Println()
 	if req.noCommit {
-		ui.Say("Green", fmt.Sprintf("Applied the changes from %d commit(s) to %s, without committing them.", len(targets), into))
+		say("Green", fmt.Sprintf("Applied the changes from %d commit(s) to %s, without committing them.", len(targets), into))
 		fmt.Println("Review them (ezgit diff), then commit them by running:")
-		ui.Say("Magenta", "ezgit commit")
+		say("Magenta", "ezgit commit")
 		fmt.Println("Or throw them away by running:")
-		ui.Say("Magenta", "git reset --merge")
+		say("Magenta", "git reset --merge")
 		fmt.Println()
 		return 0
 	}
-	ui.Say("Green", fmt.Sprintf("Copied %d commit(s) onto %s.", len(targets), into))
+	say("Green", fmt.Sprintf("Copied %d commit(s) onto %s.", len(targets), into))
 	fmt.Println()
 	if _, ok := recentCommits(root, min(len(targets), cherryPickPreviewLimit), "The newest commits on "+into+":", "", nil); !ok {
 		return 1
@@ -373,19 +371,19 @@ func explainCherryPickStop(root string) int {
 		return 1
 	}
 	if op == opNone {
-		ui.ErrBlock("Error: Git could not carry out the cherry-pick (its message above says why).")
+		errBlock("Error: Git could not carry out the cherry-pick (its message above says why).")
 		return 1
 	}
 	// stopped with nothing to resolve: usually a commit whose changes are already on this branch
 	steps := op.steps()
 	fmt.Println()
-	ui.Say("Yellow", "The cherry-pick stopped part-way (Git's message above says why).")
+	say("Yellow", "The cherry-pick stopped part-way (Git's message above says why).")
 	fmt.Println("If the commit it stopped on has nothing left to copy, leave it out and carry on with the rest by running:")
-	ui.Say("Magenta", steps.skipHint())
+	say("Magenta", steps.skipHint())
 	fmt.Println("Once you've sorted it out yourself, carry on by running:")
-	ui.Say("Magenta", steps.continueHint())
+	say("Magenta", steps.continueHint())
 	fmt.Println("Or cancel the whole cherry-pick, putting everything back as it was, by running:")
-	ui.Say("Magenta", steps.abortHint())
+	say("Magenta", steps.abortHint())
 	fmt.Println()
 	return 1
 }
@@ -397,12 +395,12 @@ func explainCherryPickStop(root string) int {
 func cherryPickInProgress(root, doing string) bool {
 	state, ok := readRepoState(root)
 	if !ok {
-		ui.ErrBlock("Error: could not read the repository state. Aborting.")
+		errBlock("Error: could not read the repository state. Aborting.")
 		return false
 	}
 	if state.operation() != opCherryPick {
 		fmt.Println()
-		ui.Say("Yellow", fmt.Sprintf("There is no cherry-pick in progress, so there is nothing to %s.", doing))
+		say("Yellow", fmt.Sprintf("There is no cherry-pick in progress, so there is nothing to %s.", doing))
 		fmt.Println()
 		return false
 	}
@@ -413,8 +411,8 @@ func cherryPickInProgress(root, doing string) bool {
 // or stopped again on a later commit.
 func runCherryPickStep(root, purpose string, args []string) int {
 	fmt.Println()
-	ui.Say("DarkGray", purpose+": "+ui.DisplayCommand(args))
-	if !gitpkg.Run(root, args...) {
+	say("DarkGray", purpose+": "+displayCommand(args))
+	if !runGit(root, args...) {
 		return explainCherryPickStop(root)
 	}
 	if state, _ := readRepoState(root); state.operation() == opCherryPick {
@@ -422,7 +420,7 @@ func runCherryPickStep(root, purpose string, args []string) int {
 		return explainCherryPickStop(root)
 	}
 	fmt.Println()
-	ui.Say("Green", "Cherry-pick complete.")
+	say("Green", "Cherry-pick complete.")
 	fmt.Println()
 	return 0
 }
@@ -453,12 +451,12 @@ func abortCherryPick(root string) int {
 	}
 	args := opCherryPick.steps().abortArgs
 	fmt.Println()
-	ui.Say("DarkGray", "Cancelling the cherry-pick: "+ui.DisplayCommand(args))
-	if !gitpkg.Run(root, args...) {
-		ui.ErrBlock("Error: git could not abort the cherry-pick. Aborting.")
+	say("DarkGray", "Cancelling the cherry-pick: "+displayCommand(args))
+	if !runGit(root, args...) {
+		errBlock("Error: git could not abort the cherry-pick. Aborting.")
 		return 1
 	}
-	ui.Say("Green", "Cherry-pick cancelled. Your branch is back to how it was before it started.")
+	say("Green", "Cherry-pick cancelled. Your branch is back to how it was before it started.")
 	fmt.Println()
 	return 0
 }
