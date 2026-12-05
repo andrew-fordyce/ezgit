@@ -1363,78 +1363,24 @@ func (s *logSession) showFileHistory(f logFileRow, rangeArgs []string, rangeText
 	return "", 0
 }
 
-// recentCommits lists recent commits, optionally limited to a revision range or to commits that
-// touched given paths, and prints them as a table when a title is given. An empty repository is
-// not an error: it returns no commits. ok is false only if git failed (an error is printed).
-// to do: split the terminal presentation from this repo query out to the ui package
-func recentCommits(root string, count int, title, revRange string, paths []string) (commits []commitInfo, ok bool) {
-	if !hasCommits(root) {
-		return nil, true
-	}
-	remoteList, _ := listRemotes(root)
-	remotes := remoteNames(remoteList)
-
-	args := append([]string{"log", "-n", strconv.Itoa(count)}, commitLogArgs()...)
-	if revRange != "" {
-		// split on spaces so a caller can pass several revisions, e.g. "HEAD --not --remotes=origin";
-		// Git never allows spaces in branch or tag names, so this can't split a name in two
-		args = append(args, strings.Fields(revRange)...)
-	}
-	if len(paths) > 0 {
-		args = append(args, "--")
-		args = append(args, paths...)
-	}
-
-	echo := fmt.Sprintf("git log -n %d --format=%s %s --decorate=short", count, commitLogFormat, commitLogDateEcho)
-	if revRange != "" {
-		echo += " " + revRange
-	}
-	if len(paths) > 0 {
-		var shown []string
-		for _, p := range paths[:min(3, len(paths))] {
-			shown = append(shown, `"`+p+`"`)
-		}
-		more := ""
-		if len(paths) > 3 {
-			more = fmt.Sprintf(" ... (+%d more)", len(paths)-3)
-		}
-		echo += " -- " + strings.Join(shown, " ") + more
-	}
-	say("DarkGray", "Retrieving recent commits: "+echo)
-
-	out, gitOK := git(root, args...)
-	if !gitOK {
-		fmt.Println()
-		say("Red", "Error: could not retrieve recent commits. Aborting.")
-		fmt.Println()
+func showRecentCommits(root string, count int, title string, revRange string, paths []string) (commits []CommitInfo, gitOk bool) {
+	ui.Say("Dark Gray", "Retrieving recent commits: "+recentCommitsEcho(count, revRange, paths))
+	commits, err := git.RecentCommits(root, count, revRange, paths)
+	if err != nil (
+		ui.ErrBlock("Error: could not retrieve recent commits. Aborting.")
 		return nil, false
-	}
-	commits = parseLogLines(nonEmptyLines(out), remotes)
-
+	)
 	if title != "" && len(commits) > 0 {
-		// Decorations are coloured by where the commit is referenced; the displayed
-		// decoration has already been simplified by parseLogLines.
-		say("Gray", title)
-		rows := make([][]cell, len(commits))
+		ui.Say("DarkGray", title)
 		for i, c := range commits {
-			raw := strings.ToLower(c.rawDecoration)
-			color := "Gray"
-			switch {
-			case strings.Contains(raw, "head ->") && strings.Contains(raw, "origin/"):
-				color = "Green"
-			case strings.Contains(raw, "head ->"):
-				color = "Cyan"
-			case strings.Contains(raw, "origin/"):
-				color = "Blue"
-			}
-			rows[i] = []cell{
-				{c.hash, ""},
-				{c.date.Format(logDateLayout), "DarkGray"},
-				{truncate(c.message, 50), ""},
-				{c.decoration, color},
+			rows[i] := make([][]ui.Cell, len(commits))
+				{Text: c.Hash},
+				{Text: c.Date.Format(git.LogDateLayout), Color: "DarkGray"},
+				{Text: ui.Truncate(c.Message, 50)},
+				{Text: c.Decoration, Color: decorationColor(c.RawDecoration)},
 			}
 		}
-		table("", []string{"Hash", "Date", "Message", "Status"}, rows, true)
+		ui.Table("", []string{"Hash", "Date", "Message", "Status"}, rows, true)
 	}
 	return commits, true
 }

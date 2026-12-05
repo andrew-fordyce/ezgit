@@ -82,14 +82,14 @@ func parseCommitDetail(raw string) (commitDetail, bool) {
 func (c commitDetail) isMerge() bool { return len(c.parents) > 1 }
 
 // summary converts to the commitInfo used by commit tables and pickers.
-func (c commitDetail) summary() commitInfo {
-	return commitInfo{
-		hash:          c.shortHash,
-		date:          c.author.when,
-		author:        c.author.name,
-		decoration:    c.decoration,
-		rawDecoration: c.decoration,
-		message:       c.subject,
+func (c commitDetail) summary() Commit {
+	return Commit{
+		Hash:          c.shortHash,
+		Date:          c.author.when,
+		Author:        c.author.name,
+		Decoration:    c.decoration,
+		RawDecoration: c.decoration,
+		Message:       c.subject,
 	}
 }
 

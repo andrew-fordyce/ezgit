@@ -154,53 +154,56 @@ const (
 
 // operationSteps is how to move an operation on once it has stopped. A nil args slice means the
 // operation has no such step (a merge can't skip a commit; a bisect has nothing to continue).
-type operationSteps struct {
-	continueArgs []string // finish (or move on to the next commit) once conflicts are resolved and staged
-	abortArgs    []string // cancel everything and go back to how things were before it started
-	skipArgs     []string // leave out the commit that stopped and carry on with the rest
+type OperationSteps struct {
+	ContinueArgs []string // finish (or move on to the next commit) once conflicts are resolved and staged
+	AbortArgs    []string // cancel everything and go back to how things were before it started
+	SkipArgs     []string // leave out the commit that stopped and carry on with the rest
 	// ezgit's own command for each step, when it has one; otherwise the git command is suggested.
-	ezgitContinue, ezgitAbort, ezgitSkip string
+	EzgitContinue, EzgitAbort, EzgitSkip string
 }
 
 // operationStepTable lists the steps for every operation. When an ezgit command takes over an
 // operation (e.g. `ezgit rebase --continue`), fill in its ezgit commands here and every message
 // that gives advice about it updates automatically.
-var operationStepTable = map[gitOperation]operationSteps{
+var operationStepTable = map[gitOperation]OperationSteps{
 	opMerge: {
 		// `git merge --continue` opens an editor for the message; committing with --no-edit
 		// finishes the merge with the message Git has already prepared.
-		continueArgs:  []string{"commit", "--no-edit"},
-		abortArgs:     []string{"merge", "--abort"},
-		ezgitContinue: "ezgit merge --continue",
-		ezgitAbort:    "ezgit merge --abort",
+		ContinueArgs:  []string{"commit", "--no-edit"},
+		AbortArgs:     []string{"merge", "--abort"},
+		EzgitContinue: "ezgit merge --continue",
+		EzgitAbort:    "ezgit merge --abort",
 	},
 	opRebase: {
-		continueArgs:  []string{"rebase", "--continue"},
-		abortArgs:     []string{"rebase", "--abort"},
-		skipArgs:      []string{"rebase", "--skip"},
-		ezgitContinue: "ezgit rebase --continue",
-		ezgitAbort:    "ezgit rebase --abort",
-		ezgitSkip:     "ezgit rebase --skip",
+		ContinueArgs:  []string{"rebase", "--continue"},
+		AbortArgs:     []string{"rebase", "--abort"},
+		SkipArgs:      []string{"rebase", "--skip"},
+		EzgitContinue: "ezgit rebase --continue",
+		EzgitAbort:    "ezgit rebase --abort",
+		EzgitSkip:     "ezgit rebase --skip",
 	},
 	opCherryPick: {
 		// --no-edit keeps the copied commit's message; otherwise Git opens an editor after a conflict.
-		continueArgs:  []string{"cherry-pick", "--no-edit", "--continue"},
-		abortArgs:     []string{"cherry-pick", "--abort"},
-		skipArgs:      []string{"cherry-pick", "--skip"},
-		ezgitContinue: "ezgit cherry-pick --continue",
-		ezgitAbort:    "ezgit cherry-pick --abort",
-		ezgitSkip:     "ezgit cherry-pick --skip",
+		ContinueArgs:  []string{"cherry-pick", "--no-edit", "--continue"},
+		AbortArgs:     []string{"cherry-pick", "--abort"},
+		SkipArgs:      []string{"cherry-pick", "--skip"},
+		EzgitContinue: "ezgit cherry-pick --continue",
+		EzgitAbort:    "ezgit cherry-pick --abort",
+		EzgitSkip:     "ezgit cherry-pick --skip",
 	},
 	opRevert: {
 		// --no-edit keeps the "Revert ..." message Git prepared; otherwise Git opens an editor after a conflict.
-		continueArgs: []string{"revert", "--no-edit", "--continue"},
-		abortArgs:    []string{"revert", "--abort"},
-		skipArgs:     []string{"revert", "--skip"},
+		ContinueArgs: []string{"revert", "--no-edit", "--continue"},
+		AbortArgs:    []string{"revert", "--abort"},
+		SkipArgs:     []string{"revert", "--skip"},
 	},
 	opBisect: {
-		abortArgs: []string{"bisect", "reset"},
+		AbortArgs: []string{"bisect", "reset"},
 	},
 }
+
+// Steps returns how to continue cancel or skip the current operation, all empty for opNone
+func (op gitOperation) Steps() OperationSteps { return operationStepTable[op] }
 
 // ---------- repository operation state ----------
 
