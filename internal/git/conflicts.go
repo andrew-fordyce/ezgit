@@ -1,9 +1,4 @@
-// conflicts.go - shared advice for when a merge, rebase, cherry-pick or revert stops part-way.
-//
-// Every one of those operations stops the same way: some files are left "unmerged" with conflict
-// markers in them, and Git waits for you to fix them and tell it to carry on (or to cancel). The
-// only differences are the wording, what the markers mean, and the commands to continue, skip or
-// cancel, which come from gitOperation.steps() in gitstate.go.
+// conflicts.go - repo queries used when git operations encounter conflicts
 package git
 
 import (
@@ -35,7 +30,7 @@ func StagedPaths(root string) ([]string, bool) {
 }
 
 // fileHasConflictMarkers reports if a repository relative file contains conflict markers
-func fileHasConflictMarkers(root, path string) (bool, error) {
+func FileHasConflictMarkers(root, path string) (bool, error) {
 	full := filepath.Join(root, filepath.FromSlash(path))
 	data, err := os.ReadFile(full)
 	if err != nil {
@@ -63,30 +58,12 @@ func splitNullPaths(raw string) []string {
 	return paths
 }
 
-// // stoppedCommitLabel describes the commit an operation stopped on the way Git labels it at the
-// // end of a conflict (">>>>>>> 1a2b3c4 (Fix typo)"), or "" when there isn't one to describe.
-// func stoppedCommitLabel(root string, op gitOperation) string {
-// 	ref := map[gitOperation]string{opRebase: "REBASE_HEAD", opCherryPick: "CHERRY_PICK_HEAD", opRevert: "REVERT_HEAD"}[op]
-// 	if ref == "" {
-// 		return ""
-// 	}
-// 	out, ok := git(root, "log", "-1", "--format=%h (%s)", ref)
-// 	if label := strings.TrimSpace(out); ok && label != "" {
-// 		if op == opRevert {
-// 			// a revert compares against the commit before the one being undone
-// 			return "parent of " + label
-// 		}
-// 		return label
-// 	}
-// 	return ""
-// }
-
 // ---------- the working tree ----------
 
 // incomingMergeFiles lists the files changed on `branch` since it diverged from HEAD. Those are the
 // only files a merge could overwrite; diffing against HEAD would also list everything your own
 // branch has changed.
-func incomingMergeFiles(root, branch string) (files []string, problem string) {
+func incomingMergeFiles(root, branch string) ([]string, string) {
 	base, ok := mergeBase(root, "HEAD", branch)
 	var raw string
 	if ok {
@@ -98,12 +75,7 @@ func incomingMergeFiles(root, branch string) (files []string, problem string) {
 	if !ok {
 		return nil, fmt.Sprintf("Could not determine files changed on '%s'.", branch)
 	}
-	for _, f := range strings.Split(raw, "\x00") {
-		if f != "" {
-			files = append(files, f)
-		}
-	}
-	return files, ""
+	return splitNullPaths(raw), ""
 }
 
 // overlapping returns the dirty files that the incoming files would also change.
