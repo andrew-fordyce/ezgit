@@ -48,9 +48,9 @@ func fail(msg string, guidance ...string) {
 	os.Exit(1)
 }
 
-// displayCommand renders a git command the way it is shown to the person: arguments containing
+// DisplayCommand renders a git command the way it is shown to the person: arguments containing
 // whitespace are wrapped in single quotes (PowerShell style) so it can be copied and re-run.
-func displayCommand(args []string) string {
+func DisplayCommand(args []string) string {
 	parts := make([]string, len(args))
 	for i, a := range args {
 		if strings.ContainsAny(a, " \t\r\n") {

@@ -68,8 +68,8 @@ func showHunkRow(id int, file git.FilePatch, row git.HunkRow) {
 
 // hunkTableRows turns the rows into table cells: file, lines, and how many lines were added and
 // removed.
-func hunkTableRows(files []git.FilePatch, rows []git.HunkRow) [][]cell {
-	cells := make([][]cell, len(rows))
+func hunkTableRows(files []git.FilePatch, rows []git.HunkRow) [][]Cell {
+	cells := make([][]Cell, len(rows))
 	for i, row := range rows {
 		file := files[row.File]
 		var added, removed int
@@ -87,7 +87,7 @@ func hunkTableRows(files []git.FilePatch, rows []git.HunkRow) [][]cell {
 		if file.Binary {
 			plus, minus = "-", "-"
 		}
-		cells[i] = []cell{{file.Path, ""}, {lines, "Cyan"}, {plus, "Green"}, {minus, "Red"}}
+		cells[i] = []Cell{{file.Path, ""}, {lines, "Cyan"}, {plus, "Green"}, {minus, "Red"}}
 	}
 	return cells
 }
@@ -150,7 +150,7 @@ func pickHunks(files []git.FilePatch, action string) (choices []git.HunkChoice, 
 		for i, row := range rows {
 			showHunkRow(i+1, files[row.File], row)
 		}
-		table(fmt.Sprintf("Hunks you can %s:", action), []string{"File", "Lines", "+", "-"},
+		Table(fmt.Sprintf("Hunks you can %s:", action), []string{"File", "Lines", "+", "-"},
 			hunkTableRows(files, rows), true)
 
 		splittable := canSplitAny(files, rows)
