@@ -12,8 +12,8 @@
 //
 // parseUnifiedDiff (gitcommit.go) reads a patch into filePatch, diffHunk and diffLine values. This
 // file adds what's needed to stage some hunks but not others: splitting a hunk into smaller ones
-// (splitHunk), building a patch from just the chosen hunks with fixed-up line numbers
-// (filePatch.withHunks), and giving it to `git apply --cached`, which changes only the staging area
+// (SplitHunk), building a patch from just the chosen hunks with fixed-up line numbers
+// (FilePatch.withHunks), and giving it to `git apply --cached`, which changes only the staging area
 // and never your files (applyPatch).
 package git
 
@@ -24,17 +24,14 @@ import (
 	"strings"
 )
 
-// noNewlineMarker is the line git writes after a line that has no newline at the end of the file.
-const noNewlineMarker = `\ No newline at end of file`
-
-// canPickHunks reports whether parts of this file can be staged separately. Binary, deleted,
+// CanPickHunks reports whether parts of this file can be staged separately. Binary, deleted,
 // renamed and copied files and permission changes are all-or-nothing, so they are staged whole.
-func (f filePatch) canPickHunks() bool {
-	return !f.binary && !f.isDeleted && f.orig == "" && !f.modeChange && len(f.hunks) > 0
+func (f FilePatch) CanPickHunks() bool {
+	return !f.Binary && !f.IsDeleted && f.Orig == "" && !f.ModeChange && len(f.Hunks) > 0
 }
 
 // changes counts the added and removed lines in a hunk.
-func (h diffHunk) changes() (added, removed int) {
+func (h DiffHunk) Changes() (added, removed int) {
 	for _, l := range h.lines {
 		switch l.kind {
 		case lineAdded:
@@ -48,19 +45,19 @@ func (h diffHunk) changes() (added, removed int) {
 
 // counts works out how many lines the hunk covers in the old version (unchanged and removed lines)
 // and in the new version (unchanged and added lines), straight from its lines.
-func (h diffHunk) counts() (oldCount, newCount int) {
-	added, removed := h.changes()
+func (h DiffHunk) counts() (oldCount, newCount int) {
+	added, removed := h.Changes()
 	unchanged := len(h.lines) - added - removed
 	return unchanged + removed, unchanged + added
 }
 
 // ---------- splitting ----------
 
-// splitHunk breaks a hunk into smaller ones, one for each group of changes, like the 's' answer in
+// SplitHunk breaks a hunk into smaller ones, one for each group of changes, like the 's' answer in
 // `git add -p`. Each piece keeps the unchanged lines on both sides of its changes, so the lines
 // between two groups appear in both pieces; withHunks joins pieces back together when both are kept.
 // A hunk with only one group of changes can't be split and is returned as it is.
-func splitHunk(h diffHunk) []diffHunk {
+func SplitHunk(h DiffHunk) []DiffHunk {
 	// find each group of changes as [start, end) positions in h.lines
 	type span struct{ start, end int }
 	var groups []span
@@ -76,10 +73,10 @@ func splitHunk(h diffHunk) []diffHunk {
 		groups = append(groups, span{start, i})
 	}
 	if len(groups) < 2 {
-		return []diffHunk{h}
+		return []DiffHunk{h}
 	}
 
-	pieces := make([]diffHunk, 0, len(groups))
+	pieces := make([]DiffHunk, 0, len(groups))
 	for g := range groups {
 		// the piece reaches back to the end of the previous group and forward to the next one
 		from, to := 0, len(h.lines)
@@ -89,7 +86,7 @@ func splitHunk(h diffHunk) []diffHunk {
 		if g < len(groups)-1 {
 			to = groups[g+1].start
 		}
-		piece := diffHunk{section: h.section, lines: append([]diffLine(nil), h.lines[from:to]...)}
+		piece := DiffHunk{section: h.section, lines: append([]DiffLine(nil), h.lines[from:to]...)}
 		// each line knows its own line numbers (0 = not on that side); the piece starts at the first
 		for _, l := range piece.lines {
 			if piece.oldStart == 0 && l.oldNo > 0 {
@@ -100,7 +97,7 @@ func splitHunk(h diffHunk) []diffHunk {
 			}
 		}
 		if piece.oldStart == 0 || piece.newStart == 0 {
-			return []diffHunk{h} // can't happen: a piece always has unchanged lines next to it
+			return []DiffHunk{h} // can't happen: a piece always has unchanged lines next to it
 		}
 		piece.oldCount, piece.newCount = piece.counts()
 		pieces = append(pieces, piece)
@@ -119,13 +116,13 @@ func splitHunk(h diffHunk) []diffHunk {
 //     and the new ones are recalculated;
 //   - unstaging (reverse true, for `git apply --cached --reverse`): the staging area holds the new
 //     version, so the new numbers are kept and the old ones are recalculated.
-func (f filePatch) withHunks(keep []int, reverse bool) (string, error) {
+func (f FilePatch) withHunks(keep []int, reverse bool) (string, error) {
 	if !f.canPickHunks() {
 		return "", fmt.Errorf("'%s' can only be staged as a whole file", f.path)
 	}
 	chosen := append([]int(nil), keep...)
 	sort.Ints(chosen)
-	var kept []diffHunk
+	var kept []DiffHunk
 	for i, k := range chosen {
 		if k < 0 || k >= len(f.hunks) {
 			return "", fmt.Errorf("hunk %d doesn't exist; '%s' has %d", k+1, f.path, len(f.hunks))
@@ -198,30 +195,30 @@ func hunkRange(start, count int) string {
 // joinOverlappingHunks merges kept hunks that share lines, which happens when two pieces of a split
 // hunk are both kept: the unchanged lines between them appear in both, and git apply needs them once.
 // Positions are compared on the side that stays fixed (see withHunks).
-func joinOverlappingHunks(hunks []diffHunk, reverse bool) ([]diffHunk, error) {
+func joinOverlappingHunks(hunks []DiffHunk, reverse bool) ([]DiffHunk, error) {
 	// fixedStart and fixedCount give a hunk's position on the fixed side; onFixedSide says
 	// whether a line is part of that side
-	fixedStart := func(h diffHunk) int {
+	fixedStart := func(h DiffHunk) int {
 		if reverse {
 			return h.newStart
 		}
 		return h.oldStart
 	}
-	fixedCount := func(h diffHunk) int {
+	fixedCount := func(h DiffHunk) int {
 		oldCount, newCount := h.counts()
 		if reverse {
 			return newCount
 		}
 		return oldCount
 	}
-	onFixedSide := func(l diffLine) bool {
+	onFixedSide := func(l DiffLine) bool {
 		if reverse {
 			return l.kind != lineRemoved
 		}
 		return l.kind != lineAdded
 	}
 
-	out := []diffHunk{hunks[0]}
+	out := []DiffHunk{hunks[0]}
 	for _, next := range hunks[1:] {
 		last := &out[len(out)-1]
 		overlap := fixedStart(*last) + fixedCount(*last) - fixedStart(next)
@@ -284,7 +281,7 @@ func intentToAddArgs(paths []string) []string {
 // fileHunks reads the patches of some files (a folder covers every file in it): their unstaged
 // changes, or with staged their staged ones. Files with nothing to show are left out. ok is false
 // if git failed.
-func fileHunks(root string, paths []string, staged bool) ([]filePatch, bool) {
+func fileHunks(root string, paths []string, staged bool) ([]FilePatch, bool) {
 	out, ok := git(root, hunkDiffArgs(paths, staged)...)
 	if !ok {
 		return nil, false
