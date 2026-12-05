@@ -279,7 +279,7 @@ func (s repoState) operation() gitOperation {
 }
 
 // readRepoState inspects the .git directory. ok is false only if git could not locate it.
-func readRepoState(root string) (state repoState, ok bool) {
+func ReadRepoState(root string) (state repoState, ok bool) {
 	out, ok := git(root, "rev-parse", "--absolute-git-dir")
 	if !ok {
 		return repoState{}, false

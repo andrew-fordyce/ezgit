@@ -46,8 +46,8 @@ type entry struct {
 // gitPath is the path information shared by file-oriented Git workflows.
 // Git reports the current path in path and, for renames/copies, the previous
 // path in orig. Both values use Git's slash-separated path format.
-type gitPath struct {
-	path, orig string
+type GitPath struct {
+	Path, Orig string
 }
 
 // fileStats contains line-count information returned by Git's numstat output.
@@ -61,7 +61,7 @@ type fileStats struct {
 // unstaging, and stash workflows. Commands can embed it and add their own
 // display or action-specific fields without duplicating this core data.
 type fileChange struct {
-	gitPath
+	GitPath
 	code, state string
 	untracked   bool
 	modified    time.Time

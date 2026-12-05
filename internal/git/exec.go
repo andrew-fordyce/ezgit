@@ -61,19 +61,6 @@ func runGitEnv(root string, extraEnv []string, args ...string) bool {
 	return cmd.Run() == nil
 }
 
-// displayCommand renders a git command the way it is shown to the person: arguments containing
-// whitespace are wrapped in single quotes (PowerShell style) so it can be copied and re-run.
-func displayCommand(args []string) string {
-	parts := make([]string, len(args))
-	for i, a := range args {
-		if strings.ContainsAny(a, " \t\r\n") {
-			a = "'" + strings.ReplaceAll(a, "'", "''") + "'"
-		}
-		parts[i] = a
-	}
-	return "git " + strings.Join(parts, " ")
-}
-
 // preflight checks git is installed and we're inside a working tree, and returns the repo root.
 func preflight() string {
 	if _, err := LookPath("git"); err != nil {
