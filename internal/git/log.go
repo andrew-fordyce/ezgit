@@ -8,7 +8,6 @@ import (
 	"time"
 )
 
-
 // commitInfo contains the Git data needed by commit pickers and tables.
 // decoration is the cleaned display form; rawDecoration preserves all refs
 // for colouring and other presentation decisions.
@@ -43,7 +42,6 @@ const (
 	// logDateLayout is how ezgit asks git to write dates (--date=format:%Y-%m-%d %H:%M:%S and
 	// %(committerdate:format:...)), in Go's layout notation.
 	logDateLayout = "2006-01-02 15:04:05"
-	
 )
 
 // commitLogArgs returns the `git log` options that produce commitLogFormat
@@ -52,14 +50,12 @@ func commitLogArgs() []string {
 	return []string{"--format=" + commitLogFormat, commitLogDateArg, "--decorate=short"}
 }
 
-
 // ---------- recent commits ----------
 
 var (
 	logLine       = regexp.MustCompile(`^(.*?)([a-f0-9]{4,40})::(.*)$`)
 	decorationCap = regexp.MustCompile(`^\s*\(|\)$`)
 )
-
 
 // noDate stands in for a missing or unreadable date; it sorts after every real date in a newest-first
 // list.
@@ -151,7 +147,6 @@ func parseLogLines(lines []string, remotes []string) []commitInfo {
 	}
 	return commits
 }
-
 
 // recentCommits lists recent commits, optionally limited to a revision range or to commits that
 // touched given paths, and prints them as a table when a title is given. An empty repository is
