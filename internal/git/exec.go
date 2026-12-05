@@ -1,4 +1,11 @@
 package git
+
+import (
+	"errors"
+	"os"
+	"strings"
+)
+
 // ---------- running git ----------
 
 // gitCommand creates an exec.Cmd for Git, optionally rooted at a repository.

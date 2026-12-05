@@ -1,7 +1,6 @@
 package git
 
 import (
-	"regexp"
 	"strconv"
 	"strings"
 	"time"

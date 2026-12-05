@@ -8,16 +8,17 @@ package git
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
-	"strings"
 	"regexp"
+	"strings"
 )
 
 var conflictMarker = regexp.MustCompile(`(?m)^(<<<<<<<|\|\|\|\|\|\|\||=======|>>>>>>>)`)
 
 // CommitLabel describes ref the way git labels the incoming side of a conflict or returns "" when the ref can't be resolved
 func CommitLabel(root, ref string) string {
-	out, ok : git(root, "log", "-1", "--format=%h (%s)", ref)
+	out, ok := git(root, "log", "-1", "--format=%h (%s)", ref)
 	if label := strings.TrimSpace(out); ok && label != "" {
 		return label
 	}
