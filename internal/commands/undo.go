@@ -622,6 +622,7 @@ func runUndoFileRollbackFlow(root, filter, explicit string, max int, forcePick b
 func runUndoFileRollbackAt(root, filter, explicit string, max int) int {
 	return runUndoFileRollbackFlow(root, filter, explicit, max, false).code
 }
+
 // runUndoFileRollback runs the interactive file-history rollback mode.
 func runUndoFileRollback(root, filter string, max int) int {
 	return runUndoFileRollbackAt(root, filter, "", max)
