@@ -1,25 +1,20 @@
 package ui
 
-import (
-	"regexp"
-	"strings"
-)
-
 // ---------- small text helpers ----------
 
-// nonEmptyLines splits text into lines and drops blank ones.
-func nonEmptyLines(s string) []string {
-	var out []string
-	for _, l := range strings.Split(s, "\n") {
-		if l = strings.TrimRight(l, "\r"); strings.TrimSpace(l) != "" {
-			out = append(out, l)
-		}
-	}
-	return out
-}
+// // nonEmptyLines splits text into lines and drops blank ones.
+// func nonEmptyLines(s string) []string {
+// 	var out []string
+// 	for _, l := range strings.Split(s, "\n") {
+// 		if l = strings.TrimRight(l, "\r"); strings.TrimSpace(l) != "" {
+// 			out = append(out, l)
+// 		}
+// 	}
+// 	return out
+// }
 
-// truncate shortens text to at most `limit` characters, ending in "..." (like a table MaxWidth).
-func truncate(s string, limit int) string {
+// Truncate shortens text to at most `limit` characters, ending in "..." (like a table MaxWidth).
+func Truncate(s string, limit int) string {
 	r := []rune(s)
 	switch {
 	case len(r) <= limit:

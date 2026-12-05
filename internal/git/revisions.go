@@ -47,7 +47,6 @@ func refExists(root, ref string) bool {
 }
 
 // hasCommits is false in a brand-new repository (or on an unborn branch), where HEAD names no commit yet.
-func hasCommits(root string) bool {
+func HasCommits(root string) bool {
 	return refExists(root, "HEAD")
 }
-
