@@ -1,47 +1,10 @@
 package git
 
 import (
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 )
-
-// branchItem is the shared Git branch/ref model used by branch and switch.
-// ref is the name passed back to Git; name is the user-facing local name.
-// For a remote branch, ref may be "origin/feature/x" while name is
-// "feature/x".
-type branchItem struct {
-	ref, name, kind string
-	date           time.Time
-	current        bool
-}
-
-// latestBranchDate returns the newest commit date in a branch list.
-func latestBranchDate(branches []branchItem) time.Time {
-	var latest time.Time
-	for _, branch := range branches {
-		if branch.date.After(latest) {
-			latest = branch.date
-		}
-	}
-	return latest
-}
-
-// sortBranchItems orders branches newest-first while keeping equal dates
-// stable, matching the ordering used by both branch and switch.
-func sortBranchItems(branches []branchItem) {
-	sort.SliceStable(branches, func(i, j int) bool {
-		return branches[i].date.After(branches[j].date)
-	})
-}
-
-// entry is one record from Git's porcelain status output.
-// code contains Git's two status columns; path is the current path.
-type entry struct {
-	code string
-	path string
-}
 
 // gitPath is the path information shared by file-oriented Git workflows.
 // Git reports the current path in path and, for renames/copies, the previous
@@ -88,37 +51,6 @@ type fileDelta struct {
 // stats returns just the line counts, for callers that keep fileStats.
 func (d fileDelta) stats() fileStats {
 	return fileStats{insertions: d.ins, deletions: d.del, binary: d.binary}
-}
-
-// statusRecord is one record from Git's porcelain status output, including
-// the original path Git supplies for renames and copies.
-type statusRecord struct {
-	code, path, orig string
-}
-
-// parseGitStatusZ parses NUL-delimited `git status --porcelain=v1 -z` output.
-// Keeping this parser separate from table rows lets add, unstage, stash, and
-// status all agree on rename and copy handling.
-func parseGitStatusZ(raw string) []statusRecord {
-	fields := strings.Split(raw, "\x00")
-	var out []statusRecord
-	for i := 0; i < len(fields); i++ {
-		field := fields[i]
-		if len(field) < 4 {
-			continue
-		}
-		code, path := field[:2], field[3:]
-		orig := ""
-		if strings.ContainsAny(code, "RC") && i+1 < len(fields) {
-			orig = path
-			i++
-			path = fields[i]
-		}
-		if path != "" {
-			out = append(out, statusRecord{code: code, path: path, orig: orig})
-		}
-	}
-	return out
 }
 
 // parseGitNameStatusZ parses NUL-delimited diff/log name-status output into
@@ -237,70 +169,3 @@ func untrackedNumstat(root, path string) (fileDelta, bool) {
 	out, _ := gitCode(root, "diff", "--no-index", "--numstat", "--", "/dev/null", path)
 	return parseGitNumstatLine(strings.SplitN(out, "\n", 2)[0])
 }
-
-// commitInfo contains the Git data needed by commit pickers and tables.
-// decoration is the cleaned display form; rawDecoration preserves all refs
-// for colouring and other presentation decisions.
-type commitInfo struct {
-	hash          string
-	date          time.Time
-	author        string
-	decoration    string
-	rawDecoration string
-	message       string
-}
-
-// shortHash shortens a full commit hash to the 7 characters people usually see. Git itself may use
-// more when 7 would be ambiguous, so use this for display, not for naming a commit to git.
-func shortHash(hash string) string {
-	if len(hash) > 7 {
-		return hash[:7]
-	}
-	return hash
-}
-
-// remoteInfo is one configured Git remote, such as "origin". A remote can
-// have different fetch and push URLs; a URL is empty if none is configured.
-type remoteInfo struct {
-	name, fetchURL, pushURL string
-}
-
-// parseGitRemotes reads `git remote -v` output. Git prints each remote twice,
-// once per direction, e.g. "origin<TAB>https://host/repo.git (fetch)".
-// Remotes keep the order Git lists them in.
-func parseGitRemotes(raw string) []remoteInfo {
-	var out []remoteInfo
-	index := map[string]int{}
-	for _, line := range strings.Split(raw, "\n") {
-		name, rest, _ := strings.Cut(strings.TrimRight(line, "\r"), "\t")
-		name = strings.TrimSpace(name)
-		if name == "" {
-			continue
-		}
-		i, seen := index[name]
-		if !seen {
-			i = len(out)
-			index[name] = i
-			out = append(out, remoteInfo{name: name})
-		}
-		// Cut (rather than TrimSuffix) also handles partial clones, where Git
-		// appends a filter after the direction, e.g. "(fetch) [blob:none]".
-		if url, _, ok := strings.Cut(rest, " (fetch)"); ok {
-			out[i].fetchURL = url
-		} else if url, _, ok := strings.Cut(rest, " (push)"); ok {
-			out[i].pushURL = url
-		}
-	}
-	return out
-}
-
-// remoteNames returns just the names, for code that only needs to recognise
-// remote-tracking refs such as "origin/main".
-func remoteNames(remotes []remoteInfo) []string {
-	names := make([]string, len(remotes))
-	for i, r := range remotes {
-		names[i] = r.name
-	}
-	return names
-}
-
