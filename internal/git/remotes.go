@@ -2,8 +2,7 @@ package git
 
 import (
 	"strings"
-	"fmt"
-	"strconv"
+)
 
 // remoteInfo is one configured Git remote, such as "origin". A remote can
 // have different fetch and push URLs; a URL is empty if none is configured.
@@ -88,61 +87,4 @@ func defaultRemote(root string) (name string, ok bool) {
 		return "", false
 	}
 	return pickDefaultRemote(remotes), true
-}
-
-// chooseRemoteInteractively shows the configured remotes and returns the selected one. When
-// allowAll is true, 'a' and a blank answer with no suggested remote select every remote.
-// quit distinguishes a deliberate quit or end-of-input from invalid input.
-// to do: move this workflow to commands/ui after their exported apis are in place
-func chooseRemoteInteractively(remotes []remoteInfo, suggested, action string, allowAll bool) (name string, all, quit, ok bool) {
-	rows := make([][]cell, len(remotes))
-	defaultID := 0
-	for i, remote := range remotes {
-		fetchURL, pushURL := remote.fetchURL, remote.pushURL
-		if fetchURL == "" {
-			fetchURL = "-"
-		}
-		if pushURL == "" {
-			pushURL = "-"
-		}
-		rows[i] = []cell{{remote.name, ""}, {fetchURL, "DarkGray"}, {pushURL, "DarkGray"}}
-		if strings.EqualFold(remote.name, suggested) {
-			defaultID = i + 1
-		}
-	}
-	table("Configured remotes:", []string{"Remote", "Fetch URL", "Push URL"}, rows, true)
-	if allowAll {
-		say("DarkGray", "Switches: input 'a' to fetch from all remotes")
-	}
-
-	promptText := "Input the ID of the remote to " + action
-	if defaultID > 0 {
-		promptText += fmt.Sprintf(", [blank] = default: %d", defaultID)
-	} else if allowAll {
-		promptText += ", [blank] = all remotes"
-	}
-	promptText += ", or 'q' to quit, and press enter"
-	answer, got := prompt(promptText)
-	if !got || strings.EqualFold(strings.TrimSpace(answer), "q") {
-		return "", false, true, false
-	}
-	answer = strings.TrimSpace(answer)
-	if answer == "" {
-		if defaultID > 0 {
-			return remotes[defaultID-1].name, false, false, true
-		}
-		if allowAll {
-			return "", true, false, true
-		}
-		return "", false, true, false
-	}
-	if allowAll && strings.EqualFold(answer, "a") {
-		return "", true, false, true
-	}
-	id, err := strconv.Atoi(answer)
-	if err != nil || id < 1 || id > len(remotes) {
-		errBlock(fmt.Sprintf("Error: Invalid remote ID '%s'. Aborting.", answer))
-		return "", false, false, false
-	}
-	return remotes[id-1].name, false, false, true
 }
