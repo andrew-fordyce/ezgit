@@ -43,7 +43,7 @@ func parseGitZone(tz string) *time.Location {
 
 // ---------- commit details ----------
 
-// commitDetail is everything about one commit, as `show` needs it. commitInfo stays the lighter
+// commitDetail is everything about one commit, as `show` needs it. Commit stays the lighter
 // model for lists; summary converts between them.
 type commitDetail struct {
 	hash, shortHash   string
@@ -81,7 +81,7 @@ func parseCommitDetail(raw string) (commitDetail, bool) {
 // isMerge reports whether the commit has more than one parent.
 func (c commitDetail) isMerge() bool { return len(c.parents) > 1 }
 
-// summary converts to the commitInfo used by commit tables and pickers.
+// summary converts to the Commit used by commit tables and pickers.
 func (c commitDetail) summary() Commit {
 	return Commit{
 		Hash:          c.shortHash,

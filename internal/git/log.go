@@ -2,13 +2,13 @@ package git
 
 import (
 	"regexp"
-	"strings"
 	"strconv"
+	"strings"
 	"time"
 )
 
 // Commit contains the Git data needed by commit pickers and tables.
-// decoration is the cleaned display form; rawDecoration preserves all refs
+// Decoration is the cleaned display form; RawDecoration preserves all refs
 // for colouring and other presentation decisions.
 type Commit struct {
 	Hash          string
@@ -31,7 +31,7 @@ func shortHash(hash string) string {
 // ---------- commit log format ----------
 
 // Every commit list (recent commits, log mode, graphs, file history) asks Git
-// for this one layout so that parseLogLines can read all of them. The fields
+// for this one layout so that ParseLog can read all of them. The fields
 // are hash::date::author::decoration::subject; the subject comes last so it
 // may itself contain "::".
 const (
@@ -43,7 +43,7 @@ const (
 	LogDateLayout = "2006-01-02 15:04:05"
 )
 
-// CommitLogArgs returns the `git log` options that produce commitLogFormat
+// CommitLogArgs returns the `git log` options that produce CommitLogFormat
 // output. Callers add their own limits, ranges, and paths around them.
 func CommitLogArgs() []string {
 	return []string{"--format=" + CommitLogFormat, commitLogDateArg, "--decorate=short"}
@@ -78,7 +78,7 @@ func RecentCommits(root string, count int, revRange string, paths []string) (com
 	return ParseLog(out, remoteNames(remoteList)), true
 }
 
-// ---------- recent commits ----------
+// ---------- Parsing ----------
 
 var (
 	logLine       = regexp.MustCompile(`^(.*?)([a-f0-9]{4,40})::(.*)$`)
@@ -89,7 +89,7 @@ var (
 // list.
 var noDate = time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)
 
-// parseLogDate reads a date written in logDateLayout, or returns noDate when it can't, so a row with a
+// parseLogDate reads a date written in LogDateLayout, or returns noDate when it can't, so a row with a
 // malformed date is still shown instead of being dropped.
 func parseLogDate(s string) time.Time {
 	t, err := time.Parse(LogDateLayout, strings.TrimSpace(s))
@@ -99,7 +99,7 @@ func parseLogDate(s string) time.Time {
 	return t
 }
 
-// ParseLog reads git log output written with CommitLogArgs, one commit per line, remotes are the 
+// ParseLog reads git log output written with CommitLogArgs, one commit per line, remotes are the
 // remote names, use this to drop the origin/x from a decoration when a local x is there too
 func ParseLog(out string, remotes []string) []Commit {
 	var commits []Commit
@@ -114,13 +114,13 @@ func ParseLog(out string, remotes []string) []Commit {
 // ParseLogGraphLine reads one line of git log --graph output in the shared log output format, prefix
 // is the grpah art before the hash, which is empty without --graph, ok is false for a line that carries
 // only graph art
-func ParseLogGraphLine(line string, remotes []string) (refix string, c Commit, ok bool) {
+func ParseLogGraphLine(line string, remotes []string) (prefix string, c Commit, ok bool) {
 	m := logLine.FindStringSubmatch(strings.TrimRight(line, "\r"))
 	if m == nil {
 		return "", Commit{}, false
 	}
 	parts := strings.SplitN(m[3], "::", 4)
-	// keep malformed dates displayed instead of discarding commit 
+	// keep malformed dates displayed instead of discarding commit
 	c = Commit{Hash: m[2], Date: parseLogDate(parts[0])}
 	if len(parts) > 1 {
 		c.Author = strings.TrimSpace(parts[1])
@@ -133,32 +133,6 @@ func ParseLogGraphLine(line string, remotes []string) (refix string, c Commit, o
 		c.Message = strings.TrimSpace(parts[3])
 	}
 	return m[1], c, true
-}
-
-// parseLogLines reads lines in the shared log format "hash::date::author::decoration::subject".
-func parseLogLines(lines []string, remotes []string) []Commit {
-	var commits []Commit
-	for _, line := range lines {
-		m := logLine.FindStringSubmatch(line)
-		if m == nil {
-			continue
-		}
-		parts := strings.SplitN(m[3], "::", 4)
-		// Keep malformed dates displayable instead of discarding an otherwise useful commit.
-		c := commitInfo{hash: m[2], date: parseLogDate(parts[0])}
-		if len(parts) > 1 {
-			c.author = strings.TrimSpace(parts[1])
-		}
-		if len(parts) > 2 {
-			c.rawDecoration = decorationCap.ReplaceAllString(strings.TrimSpace(parts[2]), "")
-		}
-		c.decoration = dedupeDecoration(c.rawDecoration, remotes)
-		if len(parts) > 3 {
-			c.message = strings.TrimSpace(parts[3])
-		}
-		commits = append(commits, c)
-	}
-	return commits
 }
 
 // hasPrefixFold reports whether s starts with prefix, ignoring case (like PowerShell's -like).
@@ -215,47 +189,4 @@ func dedupeDecoration(raw string, remotes []string) string {
 		}
 	}
 	return strings.Join(kept, ", ")
-}
-
-func recentCommits(root string, count int, revRange string, paths []string) (Commits []Commit, ok bool) {
-if !HasCommits(root) {
-		return nil, true
-	}
-	remoteList, _ := listRemotes(root)
-	remotes := remoteNames(remoteList)
-
-	args := append([]string{"log", "-n", strconv.Itoa(count)}, CommitLogArgs()...)
-	if revRange != "" {
-		// split on spaces so a caller can pass several revisions, e.g. "HEAD --not --remotes=origin";
-		// Git never allows spaces in branch or tag names, so this can't split a name in two
-		args = append(args, strings.Fields(revRange)...)
-	}
-	if len(paths) > 0 {
-		args = append(args, "--")
-		args = append(args, paths...)
-	}
-
-	echo := fmt.Sprintf("git log -n %d --format=%s %s --decorate=short", count, CommitLogFormat, CommitLogDateEcho)
-	if revRange != "" {
-		echo += " " + revRange
-	}
-	if len(paths) > 0 {
-		var shown []string
-		for _, p := range paths[:min(3, len(paths))] {
-			shown = append(shown, `"`+p+`"`)
-		}
-		more := ""
-		if len(paths) > 3 {
-			more = fmt.Sprintf(" ... (+%d more)", len(paths)-3)
-		}
-		echo += " -- " + strings.Join(shown, " ") + more
-	}
-
-	out, gitOK := git(root, args...)
-	if !gitOK {
-		return nil, false
-	}
-	commits = parseLogLines(nonEmptyLines(out), remotes)
-
-	return commits, true
 }

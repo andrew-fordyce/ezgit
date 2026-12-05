@@ -10,20 +10,20 @@ import (
 // ---------- table ----------
 
 // A cell is one piece of text in a table, with an optional colour name ("" = default colour).
-type cell struct{ text, color string }
+type Cell struct{ Text, Color string }
 
 // table prints a table with dynamically sized columns, like Show-DynamicTable. Each row is a slice
 // of cells, one per header. With withIndex, a 1-based "ID" column is added on the left.
 // Prints nothing if there are no rows.
-func table(title string, headers []string, rows [][]cell, withIndex bool) {
+func Table(title string, headers []string, rows [][]Cell, withIndex bool) {
 	if len(rows) == 0 {
 		return
 	}
 	if withIndex {
 		headers = append([]string{"ID"}, headers...)
-		indexed := make([][]cell, len(rows))
+		indexed := make([][]Cell, len(rows))
 		for i, r := range rows {
-			indexed[i] = append([]cell{{text: strconv.Itoa(i + 1)}}, r...)
+			indexed[i] = append([]Cell{{Text: strconv.Itoa(i + 1)}}, r...)
 		}
 		rows = indexed
 	}
@@ -34,7 +34,7 @@ func table(title string, headers []string, rows [][]cell, withIndex bool) {
 	}
 	for _, r := range rows {
 		for c, ce := range r {
-			widths[c] = max(widths[c], utf8.RuneCountInString(ce.text))
+			widths[c] = max(widths[c], utf8.RuneCountInString(ce.Text))
 		}
 	}
 	total := 2 * (len(headers) - 1) // two spaces between columns
@@ -64,10 +64,9 @@ func table(title string, headers []string, rows [][]cell, withIndex bool) {
 	Say("DarkGray", sep)
 	for _, r := range rows {
 		for c, ce := range r {
-			SayInline(ce.color, fit(ce.text, c))
+			SayInline(ce.Color, fit(ce.Text, c))
 		}
 		fmt.Println()
 	}
 	Say("DarkGray", sep)
 }
-
