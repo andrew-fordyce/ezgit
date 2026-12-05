@@ -1,6 +1,7 @@
 package commands
 
 import (
+	gitpkg "ezgit/internal/git"
 	"strings"
 	"testing"
 )
@@ -34,17 +35,17 @@ func TestSortedUnique(t *testing.T) {
 func TestIncomingMergeFiles(t *testing.T) {
 	dir := initTempRepo(t)
 
-	if _, ok := git(dir, "switch", "-c", "incoming"); !ok {
+	if _, ok := gitpkg.Output(dir, "switch", "-c", "incoming"); !ok {
 		t.Fatal("git switch -c incoming failed")
 	}
 	writeRepoFile(t, dir, "incoming.txt", "incoming\n")
-	if _, ok := git(dir, "add", "incoming.txt"); !ok {
+	if _, ok := gitpkg.Output(dir, "add", "incoming.txt"); !ok {
 		t.Fatal("git add failed")
 	}
-	if _, ok := git(dir, "commit", "-m", "incoming commit"); !ok {
+	if _, ok := gitpkg.Output(dir, "commit", "-m", "incoming commit"); !ok {
 		t.Fatal("git commit failed")
 	}
-	if _, ok := git(dir, "switch", "main"); !ok {
+	if _, ok := gitpkg.Output(dir, "switch", "main"); !ok {
 		t.Fatal("git switch main failed")
 	}
 

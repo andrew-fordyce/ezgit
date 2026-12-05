@@ -3,6 +3,7 @@
 package commands
 
 import (
+	gitpkg "ezgit/internal/git"
 	"ezgit/internal/ui"
 	"fmt"
 	"os"
@@ -15,10 +16,10 @@ import (
 
 // statusTable prints one of the Status/Path tables used by `status`.
 func statusTable(title string, rows []entry) {
-	cells := make([][]cell, len(rows))
+	cells := make([][]ui.Cell, len(rows))
 	for i, r := range rows {
 		label, color := describe(r.code)
-		cells[i] = []cell{{label, color}, {r.path, ""}}
+		cells[i] = []ui.Cell{{label, color}, {r.path, ""}}
 	}
 	ui.Table(title, []string{"Status", "Path"}, cells, false)
 }
@@ -37,14 +38,14 @@ func runStatus(args []string) int {
 		"The tables below split files the same way 'git status' does. Run 'whatdo' to also list every command in this toolbox.")
 
 	// 2. gather state
-	branchOut, _ := git(root, "branch", "--show-current")
+	branchOut, _ := gitpkg.Output(root, "branch", "--show-current")
 	branch := strings.TrimSpace(branchOut)
 	detached := branch == ""
 
-	_, mergeInProgress := git(root, "rev-parse", "-q", "--verify", "MERGE_HEAD")
+	_, mergeInProgress := gitpkg.Output(root, "rev-parse", "-q", "--verify", "MERGE_HEAD")
 
-	say("DarkGray", "Checking working tree status: git status --porcelain=v1 -z")
-	raw, ok := git(root, "status", "--porcelain=v1", "-z")
+	ui.Say("DarkGray", "Checking working tree status: git status --porcelain=v1 -z")
+	raw, ok := gitpkg.Output(root, "status", "--porcelain=v1", "-z")
 	if !ok {
 		ui.Fail("Error: could not inspect working tree status. Aborting.")
 	}
@@ -81,14 +82,14 @@ func runStatus(args []string) int {
 	unstagedCount := len(notStaged) + len(untracked)
 	dirtyCount := len(entries)
 
-	upOut, upOK := git(root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
+	upOut, upOK := gitpkg.Output(root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
 	upstream := strings.TrimSpace(upOut)
 	hasUpstream := upOK && upstream != ""
 
 	ahead, behind := 0, 0
 	if hasUpstream {
-		say("DarkGray", fmt.Sprintf("Comparing with %s: git rev-list --left-right --count %s...HEAD", upstream, upstream))
-		if out, ok := git(root, "rev-list", "--left-right", "--count", upstream+"...HEAD"); ok {
+		ui.Say("DarkGray", fmt.Sprintf("Comparing with %s: git rev-list --left-right --count %s...HEAD", upstream, upstream))
+		if out, ok := gitpkg.Output(root, "rev-list", "--left-right", "--count", upstream+"...HEAD"); ok {
 			if p := strings.Fields(out); len(p) >= 2 {
 				behind, _ = strconv.Atoi(p[0])
 				ahead, _ = strconv.Atoi(p[1])
@@ -96,9 +97,9 @@ func runStatus(args []string) int {
 		}
 	}
 
-	say("DarkGray", "Counting stashes: git stash list")
+	ui.Say("DarkGray", "Counting stashes: git stash list")
 	stashCount := 0
-	stashOut, _ := git(root, "stash", "list")
+	stashOut, _ := gitpkg.Output(root, "stash", "list")
 	for _, line := range strings.Split(stashOut, "\n") {
 		if strings.TrimSpace(line) != "" {
 			stashCount++
@@ -108,13 +109,13 @@ func runStatus(args []string) int {
 	// prefer 'origin', else the sole remote, else guess 'origin'. As in the PowerShell original,
 	// "has a remote" only means that listing remotes worked.
 	remoteName := "origin"
-	remotesOut, hasRemote := git(root, "remote")
+	remotesOut, hasRemote := gitpkg.Output(root, "remote")
 	if names := strings.Fields(remotesOut); len(names) == 1 {
 		remoteName = names[0]
 	}
 
 	lastFetch := "never"
-	if p, ok := git(root, "rev-parse", "--git-path", "FETCH_HEAD"); ok {
+	if p, ok := gitpkg.Output(root, "rev-parse", "--git-path", "FETCH_HEAD"); ok {
 		if p = strings.TrimSpace(p); p != "" {
 			if !filepath.IsAbs(p) {
 				p = filepath.Join(root, p)
@@ -128,15 +129,15 @@ func runStatus(args []string) int {
 	// 3. status summary
 	fmt.Println()
 	if detached {
-		short, _ := git(root, "rev-parse", "--short", "HEAD")
-		say("Yellow", fmt.Sprintf("HEAD detached at %s (you're not on any branch).", strings.TrimSpace(short)))
+		short, _ := gitpkg.Output(root, "rev-parse", "--short", "HEAD")
+		ui.Say("Yellow", fmt.Sprintf("HEAD detached at %s (you're not on any branch).", strings.TrimSpace(short)))
 	} else {
 		fmt.Print("On branch ")
-		sayInline("Cyan", branch)
+		ui.SayInline("Cyan", branch)
 		fmt.Println(" last fetched: " + lastFetch)
 		switch {
 		case !hasUpstream:
-			say("Yellow", fmt.Sprintf("No upstream - this branch hasn't been pushed to %s yet.", remoteName))
+			ui.Say("Yellow", fmt.Sprintf("No upstream - this branch hasn't been pushed to %s yet.", remoteName))
 		case ahead == 0 && behind == 0:
 			fmt.Printf("Up to date with '%s'.\n", upstream)
 		default:
@@ -151,19 +152,19 @@ func runStatus(args []string) int {
 			if behind > 0 {
 				color = "Yellow"
 			}
-			say(color, fmt.Sprintf("Compared with '%s': %s.", upstream, strings.Join(drift, ", ")))
+			ui.Say(color, fmt.Sprintf("Compared with '%s': %s.", upstream, strings.Join(drift, ", ")))
 		}
 	}
 	if mergeInProgress {
-		say("Yellow", "A merge is in progress - resolve any conflicts, then commit to finish it.")
+		ui.Say("Yellow", "A merge is in progress - resolve any conflicts, then commit to finish it.")
 	}
 	if stashCount > 0 {
-		say("DarkGray", fmt.Sprintf("  %d stash(es) saved.", stashCount))
+		ui.Say("DarkGray", fmt.Sprintf("  %d stash(es) saved.", stashCount))
 	}
 
 	if dirtyCount == 0 {
 		fmt.Println()
-		say("Green", "Nothing to commit, working tree clean.")
+		ui.Say("Green", "Nothing to commit, working tree clean.")
 	} else {
 		for _, t := range []struct {
 			title string
@@ -184,7 +185,7 @@ func runStatus(args []string) int {
 		}
 		for _, r := range notStaged {
 			if stagedPaths[r.path] {
-				say("DarkGray", "Note: a file with both Staged changes and Unstaged changes has more edits since you staged it; only the staged version will be committed.")
+				ui.Say("DarkGray", "Note: a file with both Staged changes and Unstaged changes has more edits since you staged it; only the staged version will be committed.")
 				break
 			}
 		}
@@ -257,8 +258,8 @@ func runStatus(args []string) int {
 	}
 	for _, s := range sug {
 		fmt.Print("  ")
-		sayInline("Magenta", pad(s.cmd, width))
-		say("Gray", "  "+s.why)
+		ui.SayInline("Magenta", ui.Pad(s.cmd, width))
+		ui.Say("Gray", "  "+s.why)
 	}
 	fmt.Println()
 	return 0

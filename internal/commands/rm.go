@@ -11,6 +11,8 @@
 package commands
 
 import (
+	gitpkg "ezgit/internal/git"
+	"ezgit/internal/ui"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -68,14 +70,14 @@ func (r rmRequest) shownCommand(dryRun bool) string {
 	if r.force {
 		args = append(args, "-f")
 	}
-	return displayCommand(append(append(args, "--"), r.typed...))
+	return ui.DisplayCommand(append(append(args, "--"), r.typed...))
 }
 
 // explainRmRefusal turns git's refusal (from the dry run) into plain English and the ways forward.
 func explainRmRefusal(r rmRequest, gitSaid string) int {
-	errBlock("Error: Git refused to remove these files. Nothing was changed.")
-	for _, line := range nonEmptyLines(gitSaid) {
-		say("DarkGray", "  "+line)
+	ui.ErrBlock("Error: Git refused to remove these files. Nothing was changed.")
+	for _, line := range gitpkg.NonEmptyLines(gitSaid) {
+		ui.Say("DarkGray", "  "+line)
 	}
 	fmt.Println()
 	paths := quoteArgs(r.typed)
@@ -150,7 +152,7 @@ func offerGitignore(root string, paths []string) int {
 	var entries []string
 	for _, p := range paths {
 		// check-ignore exits 0 when the path is already ignored; --no-index checks the rules alone
-		if _, code := gitCode(root, "check-ignore", "-q", "--no-index", "--", p); code == 0 {
+		if _, code := gitpkg.ExitCode(root, "check-ignore", "-q", "--no-index", "--", p); code == 0 {
 			continue
 		}
 		// a path that exists as typed is a real name; one that doesn't is a pattern such as "*.log"
@@ -158,14 +160,14 @@ func offerGitignore(root string, paths []string) int {
 		entries = append(entries, gitignoreEntry(p, err == nil && info.IsDir(), err == nil))
 	}
 	if len(entries) == 0 {
-		say("DarkGray", ".gitignore already covers them, so Git won't suggest adding them again.")
+		ui.Say("DarkGray", ".gitignore already covers them, so Git won't suggest adding them again.")
 		return 0
 	}
 	fmt.Println()
 	fmt.Println("They now show up as untracked files, and could easily be added again by accident.")
 	fmt.Println("These .gitignore lines would make Git ignore them:")
 	for _, e := range entries {
-		say("Cyan", "  "+e)
+		ui.Say("Cyan", "  "+e)
 	}
 	fmt.Println()
 	if !confirmYes("Add these lines to .gitignore?") {
@@ -173,15 +175,15 @@ func offerGitignore(root string, paths []string) int {
 		return 0
 	}
 	if err := appendGitignore(root, entries); err != nil {
-		errBlock("Error: could not update .gitignore: " + err.Error())
+		ui.ErrBlock("Error: could not update .gitignore: " + err.Error())
 		return 1
 	}
-	say("DarkGray", "Staging .gitignore so it goes into the same commit: git add -- .gitignore")
-	if !runGit(root, "add", "--", ".gitignore") {
-		errBlock("Error: .gitignore was updated but Git could not stage it. Run: ezgit add")
+	ui.Say("DarkGray", "Staging .gitignore so it goes into the same commit: git add -- .gitignore")
+	if !gitpkg.Run(root, "add", "--", ".gitignore") {
+		ui.ErrBlock("Error: .gitignore was updated but Git could not stage it. Run: ezgit add")
 		return 1
 	}
-	say("Green", "Added to .gitignore and staged it.")
+	ui.Say("Green", "Added to .gitignore and staged it.")
 	return 0
 }
 
@@ -210,7 +212,7 @@ func runRm(args []string) int {
 	}
 
 	if len(typed) == 0 {
-		answer, got := prompt("Input the file or folder to remove (from the folder you're in), or 'q' to quit, and press enter")
+		answer, got := ui.Prompt("Input the file or folder to remove (from the folder you're in), or 'q' to quit, and press enter")
 		answer = strings.TrimSpace(answer)
 		if !got || answer == "" || strings.EqualFold(answer, "q") {
 			fmt.Println("Quit.")
@@ -228,7 +230,7 @@ func runRm(args []string) int {
 		}
 		p, inside := repoPathFromHere(root, prefix, t)
 		if !inside {
-			errBlock(fmt.Sprintf("Error: '%s' is outside this repository. Aborting.", t))
+			ui.ErrBlock(fmt.Sprintf("Error: '%s' is outside this repository. Aborting.", t))
 			return 1
 		}
 		// an exact name wins (so "a[1].txt" is just that file); otherwise it's treated as a pattern like "*.log"
@@ -237,7 +239,7 @@ func runRm(args []string) int {
 			files, listed = trackedFiles(root, "", p)
 		}
 		if !listed {
-			errBlock("Error: could not list the tracked files. Aborting.")
+			ui.ErrBlock("Error: could not list the tracked files. Aborting.")
 			return 1
 		}
 		if len(files) == 0 {
@@ -258,8 +260,8 @@ func runRm(args []string) int {
 	}
 
 	// the dry run makes Git do all its safety checks without touching anything
-	say("DarkGray", "Checking Git is happy to remove them: "+req.shownCommand(true))
-	if out, fine := gitInput(root, req.input(), req.args(true)...); !fine {
+	ui.Say("DarkGray", "Checking Git is happy to remove them: "+req.shownCommand(true))
+	if out, fine := gitpkg.Input(root, req.input(), req.args(true)...); !fine {
 		return explainRmRefusal(req, out)
 	}
 
@@ -273,7 +275,7 @@ func runRm(args []string) int {
 	if req.cached {
 		title = "Git will stop tracking these files (they stay on your computer):"
 	}
-	var rows [][]cell
+	var rows [][]ui.Cell
 	alreadyGone, withChanges := 0, 0
 	for i, f := range req.files {
 		label, color := "Unchanged", "DarkGray"
@@ -286,21 +288,21 @@ func runRm(args []string) int {
 			}
 		}
 		if i < rmListLimit {
-			rows = append(rows, []cell{{label, color}, {filepath.Base(filepath.FromSlash(f)), ""}, {filepath.Dir(filepath.FromSlash(f)), "DarkGray"}})
+			rows = append(rows, []ui.Cell{{label, color}, {filepath.Base(filepath.FromSlash(f)), ""}, {filepath.Dir(filepath.FromSlash(f)), "DarkGray"}})
 		}
 	}
 	fmt.Println()
-	table(title, []string{"Status", "File Name", "Path"}, rows, false)
+	ui.Table(title, []string{"Status", "File Name", "Path"}, rows, false)
 	if len(req.files) > rmListLimit {
-		say("DarkGray", fmt.Sprintf("... and %d more (%d files in total).", len(req.files)-rmListLimit, len(req.files)))
+		ui.Say("DarkGray", fmt.Sprintf("... and %d more (%d files in total).", len(req.files)-rmListLimit, len(req.files)))
 	}
 	if alreadyGone > 0 && !req.cached {
-		say("DarkGray", "Files marked Deleted are already gone from your computer; this just stages their deletion.")
+		ui.Say("DarkGray", "Files marked Deleted are already gone from your computer; this just stages their deletion.")
 	}
 	fmt.Println()
 
 	if req.cached {
-		say("Yellow", "Three things to know before you stop tracking files:")
+		ui.Say("Yellow", "Three things to know before you stop tracking files:")
 		fmt.Println("  1. When others pull this commit, Git deletes these files from their computers (it records them as deleted).")
 		fmt.Println("     Let your team know, so anyone who needs their copy can back it up first.")
 		fmt.Println("  2. Older commits still contain them. If one holds a password or key, change that password or key.")
@@ -314,11 +316,11 @@ func runRm(args []string) int {
 	}
 	if req.force && withChanges > 0 {
 		if req.cached {
-			say("Yellow", fmt.Sprintf("Warning: --force drops the staged changes in %d file(s). The files on your computer are kept.", withChanges))
+			ui.Say("Yellow", fmt.Sprintf("Warning: --force drops the staged changes in %d file(s). The files on your computer are kept.", withChanges))
 		} else {
-			say("Yellow", fmt.Sprintf("Warning: --force throws away the uncommitted changes in %d file(s) for good. They can't be brought back.", withChanges))
+			ui.Say("Yellow", fmt.Sprintf("Warning: --force throws away the uncommitted changes in %d file(s) for good. They can't be brought back.", withChanges))
 		}
-		answer, got := prompt("Type 'remove' exactly to go ahead, or anything else to cancel, and press enter")
+		answer, got := ui.Prompt("Type 'remove' exactly to go ahead, or anything else to cancel, and press enter")
 		fmt.Println()
 		if !got || !strings.EqualFold(strings.TrimSpace(answer), "remove") {
 			fmt.Println("Quit.")
@@ -329,32 +331,32 @@ func runRm(args []string) int {
 		return 0
 	}
 
-	say("DarkGray", "Removing: "+req.shownCommand(false))
-	if out, done := gitInput(root, req.input(), req.args(false)...); !done {
-		errBlock("Error: git rm failed. Aborting.")
-		for _, line := range nonEmptyLines(out) {
-			say("DarkGray", "  "+line)
+	ui.Say("DarkGray", "Removing: "+req.shownCommand(false))
+	if out, done := gitpkg.Input(root, req.input(), req.args(false)...); !done {
+		ui.ErrBlock("Error: git rm failed. Aborting.")
+		for _, line := range gitpkg.NonEmptyLines(out) {
+			ui.Say("DarkGray", "  "+line)
 		}
 		return 1
 	}
 
 	if req.cached {
-		say("Green", fmt.Sprintf("Git no longer tracks %d file(s); they're still on your computer.", len(req.files)))
+		ui.Say("Green", fmt.Sprintf("Git no longer tracks %d file(s); they're still on your computer.", len(req.files)))
 		if code := offerGitignore(root, req.paths); code != 0 {
 			return code
 		}
 	} else {
-		say("Green", fmt.Sprintf("Removed %d file(s) and staged the deletion.", len(req.files)))
+		ui.Say("Green", fmt.Sprintf("Removed %d file(s) and staged the deletion.", len(req.files)))
 	}
 	fmt.Print("It's staged, not committed yet. To commit it, run: ")
-	say("Magenta", "ezgit commit")
+	ui.Say("Magenta", "ezgit commit")
 	if hasCommits(root) {
 		restore := []string{"restore", "--staged"}
 		if !req.cached {
 			restore = []string{"restore", "--source=HEAD", "--staged", "--worktree"}
 		}
 		fmt.Println("Changed your mind? Until you commit, this puts them back as they were in your last commit:")
-		say("DarkGray", "  "+displayCommand(append(append(restore, "--"), req.typed...)))
+		ui.Say("DarkGray", "  "+ui.DisplayCommand(append(append(restore, "--"), req.typed...)))
 	}
 	return 0
 }
