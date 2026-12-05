@@ -1,12 +1,11 @@
 package ui
 
 import (
-	"fmt"
-	"strings"
-	"flag"
 	"errors"
+	"flag"
+	"fmt"
 	"os"
-	
+	"strings"
 )
 
 // ---------- commands ----------

@@ -1,4 +1,5 @@
 package commands
+
 // gitpatch.go - staging (or unstaging) only part of a file, as `git add -p` does.
 //
 // A patch is the text `git diff` prints. For each changed file it has a few header lines, then one
@@ -18,6 +19,9 @@ package commands
 // and never your files (applyPatch).
 
 import (
+	"errors"
+	"ezgit/internal/git"
+	"ezgit/internal/ui"
 	"fmt"
 	"sort"
 	"strconv"

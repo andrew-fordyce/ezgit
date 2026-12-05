@@ -645,7 +645,6 @@ func runRemote(args []string) int {
 	return remoteMenu(root, remotes)
 }
 
-
 // chooseRemoteInteractively shows the configured remotes and returns the selected one. When
 // allowAll is true, 'a' and a blank answer with no suggested remote select every remote.
 // quit distinguishes a deliberate quit or end-of-input from invalid input.
