@@ -37,8 +37,8 @@ func pad(s string, width int) string {
 	return s
 }
 
-// fail prints the standard red error (plus any guidance lines) and stops with exit code 1.
-func fail(msg string, guidance ...string) {
+// Fail prints the standard red error (plus any guidance lines) and stops with exit code 1.
+func Fail(msg string, guidance ...string) {
 	fmt.Println()
 	Say("Red", msg)
 	for _, line := range guidance {
