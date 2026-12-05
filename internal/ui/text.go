@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"regexp"
 	"strings"
 )
 
@@ -29,11 +30,6 @@ func truncate(s string, limit int) string {
 		return string(r[:limit])
 	}
 	return string(r[:limit-3]) + "..."
-}
-
-// hasPrefixFold reports whether s starts with prefix, ignoring case (like PowerShell's -like).
-func hasPrefixFold(s, prefix string) bool {
-	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
 }
 
 // nameStatus maps a `git diff --name-status` code (A, M, D, R100, ...) to a label and colour.

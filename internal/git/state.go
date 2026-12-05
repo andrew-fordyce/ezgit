@@ -202,29 +202,6 @@ var operationStepTable = map[gitOperation]operationSteps{
 	},
 }
 
-// steps returns how to continue, cancel or skip this operation (all empty for opNone).
-func (op gitOperation) steps() operationSteps { return operationStepTable[op] }
-
-// continueHint is the command to suggest for finishing the operation, or "" if there isn't one.
-func (s operationSteps) continueHint() string { return stepHint(s.ezgitContinue, s.continueArgs) }
-
-// abortHint is the command to suggest for cancelling the operation, or "" if there isn't one.
-func (s operationSteps) abortHint() string { return stepHint(s.ezgitAbort, s.abortArgs) }
-
-// skipHint is the command to suggest for skipping the commit that stopped, or "" if there isn't one.
-func (s operationSteps) skipHint() string { return stepHint(s.ezgitSkip, s.skipArgs) }
-
-// stepHint prefers ezgit's own command, falling back to the git command it would run.
-func stepHint(ezgitCommand string, args []string) string {
-	switch {
-	case ezgitCommand != "":
-		return ezgitCommand
-	case args != nil:
-		return displayCommand(args)
-	}
-	return ""
-}
-
 // ---------- repository operation state ----------
 
 // repoState says whether a multi-step Git operation is part-way through. Git records these as

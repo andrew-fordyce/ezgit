@@ -1,3 +1,21 @@
+
+// gitpatch.go - staging (or unstaging) only part of a file, as `git add -p` does.
+//
+// A patch is the text `git diff` prints. For each changed file it has a few header lines, then one
+// or more hunks. A hunk is one block of nearby changes:
+//
+//	@@ -10,4 +10,5 @@ func main() {     <- header: old lines 10-13 became new lines 10-14
+//	 unchanged line                     <- " " context: the same before and after
+//	-a removed line                     <- "-" only in the old version
+//	+an added line                      <- "+" only in the new version
+//	+another added line
+//	 unchanged line
+//
+// parseUnifiedDiff (gitcommit.go) reads a patch into filePatch, diffHunk and diffLine values. This
+// file adds what's needed to stage some hunks but not others: splitting a hunk into smaller ones
+// (SplitHunk), building a patch from just the chosen hunks with fixed-up line numbers
+// (FilePatch.withHunks), and giving it to `git apply --cached`, which changes only the staging area
+// and never your files (applyPatch).
 package git
 
 import (
@@ -192,32 +210,6 @@ func unquoteGitPath(p string) string {
 	}
 	return p
 }
-
-// gitpatch.go - staging (or unstaging) only part of a file, as `git add -p` does.
-//
-// A patch is the text `git diff` prints. For each changed file it has a few header lines, then one
-// or more hunks. A hunk is one block of nearby changes:
-//
-//	@@ -10,4 +10,5 @@ func main() {     <- header: old lines 10-13 became new lines 10-14
-//	 unchanged line                     <- " " context: the same before and after
-//	-a removed line                     <- "-" only in the old version
-//	+an added line                      <- "+" only in the new version
-//	+another added line
-//	 unchanged line
-//
-// parseUnifiedDiff (gitcommit.go) reads a patch into filePatch, diffHunk and diffLine values. This
-// file adds what's needed to stage some hunks but not others: splitting a hunk into smaller ones
-// (SplitHunk), building a patch from just the chosen hunks with fixed-up line numbers
-// (FilePatch.withHunks), and giving it to `git apply --cached`, which changes only the staging area
-// and never your files (applyPatch).
-package git
-
-import (
-	"fmt"
-	"sort"
-	"strconv"
-	"strings"
-)
 
 // CanPickHunks reports whether parts of this file can be staged separately. Binary, deleted,
 // renamed and copied files and permission changes are all-or-nothing, so they are staged whole.
