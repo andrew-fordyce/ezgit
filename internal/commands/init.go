@@ -16,12 +16,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"ezgit/internal/ui"
 )
 
 // requireGit stops with an explanation when git isn't installed (or isn't on the PATH).
 func requireGit() {
 	if _, err := exec.LookPath("git"); err != nil {
-		fail("Error: 'git' command not found in this session PATH. Aborting.",
+		ui.Fail("Error: 'git' command not found in this session PATH. Aborting.",
 			"Install Git and/or restart your terminal so 'git' is available, then try again.")
 	}
 }

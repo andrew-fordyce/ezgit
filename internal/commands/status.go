@@ -3,6 +3,7 @@
 package commands
 
 import (
+	"ezgit/internal/ui"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,7 +20,7 @@ func statusTable(title string, rows []entry) {
 		label, color := describe(r.code)
 		cells[i] = []cell{{label, color}, {r.path, ""}}
 	}
-	table(title, []string{"Status", "Path"}, cells, false)
+	ui.Table(title, []string{"Status", "Path"}, cells, false)
 }
 
 func runStatus(args []string) int {
@@ -45,7 +46,7 @@ func runStatus(args []string) int {
 	say("DarkGray", "Checking working tree status: git status --porcelain=v1 -z")
 	raw, ok := git(root, "status", "--porcelain=v1", "-z")
 	if !ok {
-		fail("Error: could not inspect working tree status. Aborting.")
+		ui.Fail("Error: could not inspect working tree status. Aborting.")
 	}
 	entries := parseStatus(raw)
 	sort.SliceStable(entries, func(i, j int) bool {
