@@ -49,7 +49,7 @@ func Git(root string, args ...string) (string, bool) {
 // this when the person should see what git says, e.g. for `git add` or `git commit`). Git also
 // inherits our keyboard, so anything that needs an editor can open one.
 func RunGit(root string, args ...string) bool {
-	return runGitEnv(root, nil, args...)
+	return RunGitEnv(root, nil, args...)
 }
 
 // runGitQuiet is runGit with git's normal output thrown away (error messages are still shown).
@@ -60,7 +60,7 @@ func RunGitQuiet(root string, args ...string) bool {
 }
 
 // runGitEnv is runGit with extra environment variables (KEY=value) set for that one command.
-func runGitEnv(root string, extraEnv []string, args ...string) bool {
+func RunGitEnv(root string, extraEnv []string, args ...string) bool {
 	cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if len(extraEnv) > 0 {

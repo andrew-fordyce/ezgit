@@ -7,14 +7,14 @@ import "strings"
 // commitPushed checks whether a commit is already on the current branch's upstream. Having no
 // upstream is normal and counts as "not pushed". It relies on your last fetch, so a stale remote
 // ref can give a false "not pushed". ok is false only if git itself failed.
-func commitPushed(root, revision string) (ok, pushed bool, upstream string) {
-	upstream = upstreamOf(root, "")
+func CommitPushed(root, revision string) (ok, pushed bool, upstream string) {
+	upstream = UpstreamOf(root, "")
 	if upstream == "" {
 		return true, false, ""
 	}
 	// merge-base --is-ancestor communicates its answer through exit status:
 	// zero means the revision is reachable from the upstream branch.
-	switch _, code := gitCode(root, "merge-base", "--is-ancestor", revision, upstream); code {
+	switch _, code := GitCode(root, "merge-base", "--is-ancestor", revision, upstream); code {
 	case 0:
 		return true, true, upstream
 	case 1:

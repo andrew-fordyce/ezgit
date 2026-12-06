@@ -29,7 +29,7 @@ func Truncate(s string, limit int) string {
 
 // nameStatus maps a `git diff --name-status` code (A, M, D, R100, ...) to a label and colour.
 // Unlike the two-letter status code, this describes a diff, so colour shows the kind of change.
-func nameStatus(code string) (label, color string) {
+func NameStatus(code string) (label, color string) {
 	if code == "" {
 		return "Changed", "Gray"
 	}
