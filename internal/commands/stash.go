@@ -1,7 +1,7 @@
 package commands
 
 import (
-	gitpkg "ezgit/internal/git"
+	"ezgit/internal/git"
 	"ezgit/internal/ui"
 	"fmt"
 	"os"
@@ -13,7 +13,7 @@ import (
 
 // workChange is kept as a named alias so stash code stays descriptive while
 // sharing the common file-change representation with other workflows.
-type workChange = fileChange
+type workChange = git.FileChange
 
 type stashRow struct {
 	ref, message string
@@ -24,21 +24,21 @@ type stashRow struct {
 func listStashes(root string) ([]stashRow, bool) {
 	// keep the ref and message together; stash indexes change after every push or drop
 	ui.Say("DarkGray", `Listing stash entries: git stash list --date=format:"%Y-%m-%d %H:%M:%S" --pretty=format:"%gd|%cd|%gs"`)
-	out, ok := gitpkg.Output(root, "stash", "list", "--date=format:%Y-%m-%d %H:%M:%S", "--pretty=format:%gd%x00%cd%x00%gs")
+	out, ok := git.Git(root, "stash", "list", "--date=format:%Y-%m-%d %H:%M:%S", "--pretty=format:%gd%x00%cd%x00%gs")
 	if !ok {
 		return nil, false
 	}
 	var rows []stashRow
-	for _, l := range gitpkg.NonEmptyLines(out) {
+	for _, l := range git.NonEmptyLines(out) {
 		p := strings.SplitN(l, "\x00", 3)
 		if len(p) < 3 {
 			continue
 		}
-		t, _ := time.Parse(logDateLayout, p[1]) // zero time (shown blank) if unreadable
+		t, _ := time.Parse(git.LogDateLayout, p[1]) // zero time (shown blank) if unreadable
 		count := -1
 		// a failed stash show shouldn't hide the stash; -1 means the file count is unknown
-		if files, good := gitpkg.Output(root, "stash", "show", "--name-only", "--include-untracked", p[0]); good {
-			count = len(gitpkg.NonEmptyLines(files))
+		if files, good := git.Git(root, "stash", "show", "--name-only", "--include-untracked", p[0]); good {
+			count = len(git.NonEmptyLines(files))
 		}
 		rows = append(rows, stashRow{p[0], p[2], t, count})
 	}
@@ -90,7 +90,7 @@ func buildStashPushArgs(include, keep bool, message string, paths []string, incl
 func stashCreate(root string, include, keep bool, message string, paths []string) bool {
 	args := buildStashPushArgs(include, keep, message, paths, true, true)
 	ui.Say("DarkGray", "Creating stash: "+ui.DisplayCommand(args))
-	if !gitpkg.Run(root, args...) {
+	if !git.RunGit(root, args...) {
 		return false
 	}
 	ui.Say("Green", "Stash created successfully.")
@@ -104,7 +104,7 @@ func stashShowChanges(title string, changes []workChange) {
 func pushStash(root string, include bool, keep bool, message string, paths []string) bool {
 	args := stashPushArgs(include, keep, message, paths)
 	ui.Say("DarkGray", "Stashing changes: "+ui.DisplayCommand(args))
-	if !gitpkg.Run(root, args...) {
+	if !git.RunGit(root, args...) {
 		return false
 	}
 	ui.Say("Green", "Stash created successfully")
@@ -114,13 +114,13 @@ func pushStash(root string, include bool, keep bool, message string, paths []str
 func workingChanges(root string) ([]workChange, bool) {
 	// -z matters because git paths can contain spaces or unusual characters
 	ui.Say("DarkGray", "Checking working tree: git status --untracked-files=all")
-	raw, ok := gitpkg.Output(root, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	raw, ok := git.Git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all")
 	if !ok {
 		return nil, false
 	}
 	var out []workChange
-	for _, record := range parseGitStatusZ(raw) {
-		code, path, orig := record.code, record.path, record.orig
+	for _, record := range git.ParseGitStatusZ(raw) {
+		code, path, orig := record.Code, record.Path, record.Orig
 		t := time.Time{}
 		if code[1] != 'D' { // a file deleted in the working tree has nothing to stat
 			if s, e := os.Stat(filepath.Join(root, filepath.FromSlash(path))); e == nil {
@@ -128,11 +128,11 @@ func workingChanges(root string) ([]workChange, bool) {
 			}
 		}
 		out = append(out, workChange{
-			gitPath:   gitPath{path: path, orig: orig},
-			code:      code,
-			state:     code,
-			untracked: code == "??",
-			modified:  t,
+			GitPath:   git.GitPath{Path: path, Orig: orig},
+			Code:      code,
+			State:     code,
+			Untracked: code == "??",
+			Modified:  t,
 		})
 	}
 	return out, true
@@ -142,22 +142,22 @@ func stashChangeRows(changes []workChange) [][]ui.Cell {
 	rows := make([][]ui.Cell, len(changes))
 	latest := time.Time{}
 	for _, change := range changes {
-		if change.modified.After(latest) {
-			latest = change.modified
+		if change.Modified.After(latest) {
+			latest = change.Modified
 		}
 	}
 	for i, change := range changes {
 		modified := ""
-		if !change.modified.IsZero() {
-			modified = change.modified.Format("2006-01-02 15:04")
+		if !change.Modified.IsZero() {
+			modified = change.Modified.Format("2006-01-02 15:04")
 		}
-		label, colour := describe(change.state)
+		label, colour := ui.Describe(change.State)
 		modifiedColour := "DarkGray"
 		if modified != "" && modified == latest.Format("2006-01-02 15:04") {
 			modifiedColour = "Cyan"
 		}
-		dir := filepath.Dir(filepath.FromSlash(change.path))
-		rows[i] = []ui.Cell{{modified, modifiedColour}, {label, colour}, {filepath.Base(filepath.FromSlash(change.path)), ""}, {dir, ""}}
+		dir := filepath.Dir(filepath.FromSlash(change.Path))
+		rows[i] = []ui.Cell{{modified, modifiedColour}, {label, colour}, {filepath.Base(filepath.FromSlash(change.Path)), ""}, {dir, ""}}
 	}
 	return rows
 }
@@ -194,7 +194,7 @@ func createInteractiveStash(root string) int {
 	case "s":
 		ui.Say("DarkGray", "Syntax: separate by spaces for the listed IDs, hyphenate for the IDs in a range, prefix IDs with ^ to exclude them e.g. 1-3 5 ^2")
 		sel, _ := ui.Prompt("Input ID(s) of files to stash, and press enter")
-		ids, reason := resolveSelection(strings.TrimSpace(sel), len(changes))
+		ids, reason := ui.ResolveSelection(strings.TrimSpace(sel), len(changes))
 		if reason != "" {
 			ui.ErrBlock("Error: " + reason + " Aborting.")
 			return 1
@@ -204,8 +204,8 @@ func createInteractiveStash(root string) int {
 			return 0
 		}
 		for _, id := range ids {
-			paths = append(paths, changes[id-1].path)
-			if changes[id-1].untracked {
+			paths = append(paths, changes[id-1].Path)
+			if changes[id-1].Untracked {
 				include = true // an untracked file is only stashed with -u
 			}
 		}
@@ -336,21 +336,21 @@ func runStash(args []string) int {
 	case "f":
 		cmd := []string{"stash", "show", "--name-only", "--include-untracked", r.ref}
 		ui.Say("DarkGray", "Showing files: "+ui.DisplayCommand(cmd))
-		if !gitpkg.Run(root, cmd...) {
+		if !git.RunGit(root, cmd...) {
 			ui.ErrBlock(fmt.Sprintf("Error: Failed to show files for stash '%s'. Aborting.", r.ref))
 			return 1
 		}
 	case "v":
 		cmd := []string{"stash", "show", "-p", r.ref}
 		ui.Say("DarkGray", "Showing patch: "+ui.DisplayCommand(cmd))
-		if !gitpkg.Run(root, cmd...) {
+		if !git.RunGit(root, cmd...) {
 			ui.ErrBlock(fmt.Sprintf("Error: Failed to show patch for stash '%s'. Aborting.", r.ref))
 			return 1
 		}
 	case "a":
 		cmd := []string{"stash", "apply", r.ref}
 		ui.Say("DarkGray", "Applying stash: "+ui.DisplayCommand(cmd))
-		if !gitpkg.Run(root, cmd...) {
+		if !git.RunGit(root, cmd...) {
 			ui.ErrBlock(fmt.Sprintf("Error: Failed to apply stash '%s'. Aborting.", r.ref))
 			return 1
 		}
@@ -363,7 +363,7 @@ func runStash(args []string) int {
 		}
 		cmd := []string{"stash", "pop", r.ref}
 		ui.Say("DarkGray", "Popping stash: "+ui.DisplayCommand(cmd))
-		if !gitpkg.Run(root, cmd...) {
+		if !git.RunGit(root, cmd...) {
 			ui.ErrBlock(fmt.Sprintf("Error: Failed to pop stash '%s'. Changes may have been applied with conflicts while the stash remains saved. Aborting.", r.ref))
 			return 1
 		}
@@ -376,7 +376,7 @@ func runStash(args []string) int {
 		}
 		cmd := []string{"stash", "drop", r.ref}
 		ui.Say("DarkGray", "Dropping stash: "+ui.DisplayCommand(cmd))
-		if !gitpkg.Run(root, cmd...) {
+		if !git.RunGit(root, cmd...) {
 			ui.ErrBlock(fmt.Sprintf("Error: Failed to drop stash '%s'. Aborting.", r.ref))
 			return 1
 		}
@@ -388,13 +388,13 @@ func runStash(args []string) int {
 			ui.ErrBlock("Error: Branch name is required. Aborting.")
 			return 1
 		}
-		if _, code := gitpkg.ExitCode(root, "check-ref-format", "--branch", name); code != 0 {
+		if _, code := git.GitCode(root, "check-ref-format", "--branch", name); code != 0 {
 			ui.ErrBlock(fmt.Sprintf("Error: Invalid branch name '%s'. Aborting.", name))
 			return 1
 		}
 		cmd := []string{"stash", "branch", name, r.ref}
 		ui.Say("DarkGray", "Creating branch from stash: "+ui.DisplayCommand(cmd))
-		if !gitpkg.Run(root, cmd...) {
+		if !git.RunGit(root, cmd...) {
 			ui.ErrBlock(fmt.Sprintf("Error: Failed to create branch from stash '%s'. Aborting.", r.ref))
 			return 1
 		}
