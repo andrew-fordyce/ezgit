@@ -15,7 +15,7 @@ import (
 //   - Unborn: a brand-new repository whose branch has no commits yet, so hash is empty.
 type HeadState struct {
 	Branch   string
-	hash     string // full hash of the checked-out commit
+	Hash     string // full hash of the checked-out commit
 	Detached bool
 	Unborn   bool
 }

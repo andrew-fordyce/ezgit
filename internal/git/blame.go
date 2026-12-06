@@ -100,7 +100,7 @@ func parseBlamePorcelain(raw string) []blameLine {
 }
 
 // unixTime reads seconds since 1970, as blame reports times.
-func unixTime(seconds string) time.Time {
+func UnixTime(seconds string) time.Time {
 	n, err := strconv.ParseInt(seconds, 10, 64)
 	if err != nil {
 		return time.Time{}
