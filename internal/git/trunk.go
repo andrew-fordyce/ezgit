@@ -10,10 +10,10 @@ import (
 // ---------- trunk branch ----------
 
 type trunkInfo struct {
-	ok         bool
-	name       string // bare branch name, e.g. "main"
-	remoteName string // "origin/main", or just "main" when there is no remote
-	err        string // why no trunk was found
+	Ok         bool
+	Name       string // bare branch name, e.g. "main"
+	RemoteName string // "origin/main", or just "main" when there is no remote
+	Err        string // why no trunk was found
 }
 
 var remoteHeadRef = regexp.MustCompile(`^refs/remotes/[^/]+/(.+)$`)
@@ -21,7 +21,7 @@ var remoteHeadRef = regexp.MustCompile(`^refs/remotes/[^/]+/(.+)$`)
 // resolveTrunk finds the repository's conventional trunk branch. It trusts a remote's advertised
 // HEAD first, then looks for main, master, develop or trunk (remote copies before local ones). It
 // reports failure rather than inventing a target.
-func resolveTrunk(root string) trunkInfo {
+func ResolveTrunk(root string) trunkInfo {
 	candidates := []string{"main", "master", "develop", "trunk"}
 
 	listed, ok := listRemotes(root)

@@ -81,7 +81,7 @@ func pickDefaultRemote(remotes []remoteInfo) string {
 
 // defaultRemote lists the remotes and picks the default one. ok is false when
 // git couldn't list the remotes at all.
-func defaultRemote(root string) (name string, ok bool) {
+func DefaultRemote(root string) (name string, ok bool) {
 	remotes, ok := listRemotes(root)
 	if !ok {
 		return "", false

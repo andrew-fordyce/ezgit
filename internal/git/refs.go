@@ -10,17 +10,17 @@ type refKind string
 
 const (
 	refLocal  refKind = "Local"  // refs/heads/...
-	refRemote refKind = "Remote" // refs/remotes/...
+	RefRemote refKind = "Remote" // refs/remotes/...
 	refTag    refKind = "Tag"    // refs/tags/...
 	refOther  refKind = "Other"  // anything else, e.g. refs/stash
 )
 
 // gitRef is one named pointer into history: a local branch, a remote-tracking branch, or a tag.
-type gitRef struct {
+type GitRef struct {
 	fullName string // e.g. "refs/remotes/origin/main"
-	name     string // short form, e.g. "origin/main"
-	kind     refKind
-	remote   string // remote branches only, e.g. "origin"
+	Name     string // short form, e.g. "origin/main"
+	Kind     refKind
+	Remote   string // remote branches only, e.g. "origin"
 
 	hash    string    // the object the ref points at (a tag object for annotated tags)
 	target  string    // the commit it ultimately points at
@@ -28,11 +28,11 @@ type gitRef struct {
 	subject string    // commit subject, or the tag message's first line
 
 	current  bool         // HEAD is this branch
-	symref   string       // set when the ref is an alias, e.g. origin/HEAD -> refs/remotes/origin/main
+	Symref   string       // set when the ref is an alias, e.g. origin/HEAD -> refs/remotes/origin/main
 	tracking trackingInfo // local branches only
 
 	annotated bool   // annotated tags carry their own author and message
-	tagger    person // annotated tags only
+	tagger    Person // annotated tags only
 }
 
 // gitRefFields is the for-each-ref layout read by parseGitRefs, one ref per line with NUL
@@ -47,21 +47,21 @@ var gitRefFields = []string{
 var gitRefFormat = strings.Join(gitRefFields, "%00")
 
 // parseGitRefs reads for-each-ref output produced with gitRefFormat.
-func parseGitRefs(raw string) []gitRef {
-	var refs []gitRef
+func parseGitRefs(raw string) []GitRef {
+	var refs []GitRef
 	for _, line := range strings.Split(raw, "\n") {
 		p := strings.SplitN(strings.TrimRight(line, "\r"), "\x00", len(gitRefFields))
 		if len(p) < len(gitRefFields) || p[0] == "" {
 			continue
 		}
-		r := gitRef{
+		r := GitRef{
 			fullName:  p[0],
-			name:      p[1],
+			Name:      p[1],
 			hash:      p[2],
 			target:    p[2],
 			date:      parseGitTime(p[5]),
 			current:   p[6] == "*",
-			symref:    p[7],
+			Symref:    p[7],
 			annotated: p[3] == "tag",
 			subject:   p[13],
 		}
@@ -71,19 +71,19 @@ func parseGitRefs(raw string) []gitRef {
 		}
 		switch {
 		case strings.HasPrefix(r.fullName, "refs/heads/"):
-			r.kind = refLocal
+			r.Kind = refLocal
 			r.tracking.upstream = p[8]
 			r.tracking.ahead, r.tracking.behind, r.tracking.gone = parseUpstreamTrack(p[9])
 		case strings.HasPrefix(r.fullName, "refs/remotes/"):
-			r.kind = refRemote
-			r.remote, _, _ = strings.Cut(strings.TrimPrefix(r.fullName, "refs/remotes/"), "/")
+			r.Kind = RefRemote
+			r.Remote, _, _ = strings.Cut(strings.TrimPrefix(r.fullName, "refs/Remotes/"), "/")
 		case strings.HasPrefix(r.fullName, "refs/tags/"):
-			r.kind = refTag
+			r.Kind = refTag
 		default:
-			r.kind = refOther
+			r.Kind = refOther
 		}
 		if r.annotated {
-			r.tagger = person{name: p[10], email: strings.Trim(p[11], "<>"), when: parseGitTime(p[12])}
+			r.tagger = Person{Name: p[10], Email: strings.Trim(p[11], "<>"), When: parseGitTime(p[12])}
 		}
 		refs = append(refs, r)
 	}
@@ -92,9 +92,9 @@ func parseGitRefs(raw string) []gitRef {
 
 // listRefs lists refs matching the given patterns (e.g. "refs/heads", "refs/tags"; none means
 // all refs), newest first.
-func listRefs(root string, patterns ...string) ([]gitRef, bool) {
+func ListRefs(root string, patterns ...string) ([]GitRef, bool) {
 	args := append([]string{"for-each-ref", "--sort=-creatordate", "--format=" + gitRefFormat}, patterns...)
-	out, ok := git(root, args...)
+	out, ok := Git(root, args...)
 	if !ok {
 		return nil, false
 	}
@@ -102,19 +102,19 @@ func listRefs(root string, patterns ...string) ([]gitRef, bool) {
 }
 
 // listTags lists tags, newest first.
-func listTags(root string) ([]gitRef, bool) {
-	return listRefs(root, "refs/tags")
+func listTags(root string) ([]GitRef, bool) {
+	return ListRefs(root, "refs/tags")
 }
 
-// branchName is the name without the remote, e.g. "feature/x" for "origin/feature/x".
-func (r gitRef) branchName() string {
-	if r.kind == refRemote && r.remote != "" {
-		return strings.TrimPrefix(r.name, r.remote+"/")
+// branchName is the name without the Remote, e.g. "feature/x" for "origin/feature/x".
+func (r GitRef) branchName() string {
+	if r.Kind == RefRemote && r.Remote != "" {
+		return strings.TrimPrefix(r.Name, r.Remote+"/")
 	}
-	return r.name
+	return r.Name
 }
 
 // toBranchItem converts a branch ref into the model the branch and switch pickers use.
-func (r gitRef) toBranchItem() branchItem {
-	return branchItem{ref: r.name, name: r.branchName(), kind: string(r.kind), date: r.date, current: r.current}
+func (r GitRef) ToBranchItem() BranchItem {
+	return BranchItem{ref: r.Name, Name: r.branchName(), Kind: string(r.Kind), date: r.date, current: r.current}
 }

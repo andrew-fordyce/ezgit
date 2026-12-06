@@ -9,27 +9,27 @@ import (
 // ref is the name passed back to Git; name is the user-facing local name.
 // For a remote branch, ref may be "origin/feature/x" while name is
 // "feature/x".
-type branchItem struct {
-	ref, name, kind string
-	date            time.Time
-	current         bool
+type BranchItem struct {
+	Ref, Name, Kind string
+	Date            time.Time
+	Current         bool
 }
 
 // latestBranchDate returns the newest commit date in a branch list.
-func latestBranchDate(branches []branchItem) time.Time {
+func LatestBranchDate(branches []BranchItem) time.Time {
 	var latest time.Time
 	for _, branch := range branches {
-		if branch.date.After(latest) {
-			latest = branch.date
+		if branch.Date.After(latest) {
+			latest = branch.Date
 		}
 	}
 	return latest
 }
 
-// sortBranchItems orders branches newest-first while keeping equal dates
+// sortBranchItems orders branches newest-first while keeping equal Dates
 // stable, matching the ordering used by both branch and switch.
-func sortBranchItems(branches []branchItem) {
+func SortBranchItems(branches []BranchItem) {
 	sort.SliceStable(branches, func(i, j int) bool {
-		return branches[i].date.After(branches[j].date)
+		return branches[i].Date.After(branches[j].Date)
 	})
 }
