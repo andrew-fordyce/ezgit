@@ -24,12 +24,12 @@ var remoteHeadRef = regexp.MustCompile(`^refs/remotes/[^/]+/(.+)$`)
 func ResolveTrunk(root string) trunkInfo {
 	candidates := []string{"main", "master", "develop", "trunk"}
 
-	listed, ok := listRemotes(root)
+	listed, ok := ListRemotes(root)
 	if !ok {
-		return trunkInfo{err: "Could not list configured Git remotes."}
+		return trunkInfo{Err: "Could not list configured Git remotes."}
 	}
 	var remotes []string // 'origin' first, then the rest in order
-	for _, r := range remoteNames(listed) {
+	for _, r := range RemoteNames(listed) {
 		if strings.EqualFold(r, "origin") {
 			remotes = append([]string{r}, remotes...)
 		} else {
@@ -42,7 +42,7 @@ func ResolveTrunk(root string) trunkInfo {
 		if ref, ok := Git(root, "symbolic-ref", "--quiet", "refs/remotes/"+remote+"/HEAD"); ok {
 			if m := remoteHeadRef.FindStringSubmatch(strings.TrimSpace(ref)); m != nil {
 				if branch := strings.TrimSpace(m[1]); branch != "" {
-					return trunkInfo{ok: true, name: branch, remoteName: remote + "/" + branch}
+					return trunkInfo{Ok: true, Name: branch, RemoteName: remote + "/" + branch}
 				}
 			}
 		}
@@ -50,15 +50,15 @@ func ResolveTrunk(root string) trunkInfo {
 	for _, remote := range remotes {
 		for _, c := range candidates {
 			if _, ok := Git(root, "show-ref", "--verify", "--quiet", "refs/remotes/"+remote+"/"+c); ok {
-				return trunkInfo{ok: true, name: c, remoteName: remote + "/" + c}
+				return trunkInfo{Ok: true, Name: c, RemoteName: remote + "/" + c}
 			}
 		}
 	}
 	// A local-only repository has no remote ref to prefer.
 	for _, c := range candidates {
 		if _, ok := Git(root, "show-ref", "--verify", "--quiet", "refs/heads/"+c); ok {
-			return trunkInfo{ok: true, name: c, remoteName: c}
+			return trunkInfo{Ok: true, Name: c, RemoteName: c}
 		}
 	}
-	return trunkInfo{err: "No trunk branch was found. Checked remote HEADs and main, master, develop, and trunk."}
+	return trunkInfo{Err: "No trunk branch was found. Checked remote HEADs and main, master, develop, and trunk."}
 }

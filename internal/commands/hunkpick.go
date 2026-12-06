@@ -5,13 +5,14 @@
 // can't be taken apart (a binary file, a deleted file, a permissions change) gets one row of its
 // own and is staged or unstaged as a whole. 's' splits hunks into smaller pieces, like the 's'
 // answer in `git add -p`.
-package ui
+package commands
 
 import (
+	"ezgit/internal/git"
+	"ezgit/internal/ui"
 	"fmt"
 	"strconv"
 	"strings"
-	"ezgit/internal/git"
 )
 
 // maxHunkPreview is how many lines of a hunk are printed before the rest is cut short.
@@ -41,15 +42,15 @@ func wholeFileReason(f git.FilePatch) string {
 func showHunkRow(id int, file git.FilePatch, row git.HunkRow) {
 	fmt.Println()
 	if row.Hunk < 0 {
-		Say("Cyan", fmt.Sprintf("ID %d: %s - whole file only (%s)", id, file.Path, wholeFileReason(file)))
+		ui.Say("Cyan", fmt.Sprintf("ID %d: %s - whole file only (%s)", id, file.Path, wholeFileReason(file)))
 		return
 	}
 	h := file.Hunks[row.Hunk]
 	added, removed := h.Changes()
-	Say("Cyan", fmt.Sprintf("ID %d: %s, line(s) %s (+%d -%d)", id, file.Path, git.HunkLines(h), added, removed))
+	ui.Say("Cyan", fmt.Sprintf("ID %d: %s, line(s) %s (+%d -%d)", id, file.Path, git.HunkLines(h), added, removed))
 	for i, l := range h.Lines {
 		if i == maxHunkPreview {
-			Say("DarkGray", fmt.Sprintf("... %d more line(s) not shown", len(h.Lines)-i))
+			ui.Say("DarkGray", fmt.Sprintf("... %d more line(s) not shown", len(h.Lines)-i))
 			break
 		}
 		color := "DarkGray"
@@ -59,17 +60,17 @@ func showHunkRow(id int, file git.FilePatch, row git.HunkRow) {
 		case git.LineRemoved:
 			color = "Red"
 		}
-		Say(color, string(l.Kind)+strings.TrimRight(l.Text, "\r"))
+		ui.Say(color, string(l.Kind)+strings.TrimRight(l.Text, "\r"))
 		if l.NoNewline {
-			Say("DarkGray", noNewlineMarker)
+			ui.Say("DarkGray", noNewlineMarker)
 		}
 	}
 }
 
 // hunkTableRows turns the rows into table cells: file, lines, and how many lines were added and
 // removed.
-func hunkTableRows(files []git.FilePatch, rows []git.HunkRow) [][]Cell {
-	cells := make([][]Cell, len(rows))
+func hunkTableRows(files []git.FilePatch, rows []git.HunkRow) [][]ui.Cell {
+	cells := make([][]ui.Cell, len(rows))
 	for i, row := range rows {
 		file := files[row.File]
 		var added, removed int
@@ -87,7 +88,7 @@ func hunkTableRows(files []git.FilePatch, rows []git.HunkRow) [][]Cell {
 		if file.Binary {
 			plus, minus = "-", "-"
 		}
-		cells[i] = []Cell{{file.Path, ""}, {lines, "Cyan"}, {plus, "Green"}, {minus, "Red"}}
+		cells[i] = []ui.Cell{{file.Path, ""}, {lines, "Cyan"}, {plus, "Green"}, {minus, "Red"}}
 	}
 	return cells
 }
@@ -150,17 +151,17 @@ func pickHunks(files []git.FilePatch, action string) (choices []git.HunkChoice, 
 		for i, row := range rows {
 			showHunkRow(i+1, files[row.File], row)
 		}
-		Table(fmt.Sprintf("Hunks you can %s:", action), []string{"File", "Lines", "+", "-"},
+		ui.Table(fmt.Sprintf("Hunks you can %s:", action), []string{"File", "Lines", "+", "-"},
 			hunkTableRows(files, rows), true)
 
 		splittable := canSplitAny(files, rows)
-		Say("DarkGray", "Syntax: separate by spaces for the listed IDs, hyphenate for the IDs in a range, prefix IDs with ^ to exclude them e.g. 1-3 5 ^2")
+		ui.Say("DarkGray", "Syntax: separate by spaces for the listed IDs, hyphenate for the IDs in a range, prefix IDs with ^ to exclude them e.g. 1-3 5 ^2")
 		switches := ""
 		if splittable {
-			Say("DarkGray", "Switches: you can input 's' to split hunks into smaller pieces, so you can pick more precisely")
+			ui.Say("DarkGray", "Switches: you can input 's' to split hunks into smaller pieces, so you can pick more precisely")
 			switches = "'s' to split, "
 		}
-		line, gotInput := Prompt(fmt.Sprintf("Input ID(s) of hunks to %s, [blank] = all listed, 'n' for none, %s"+
+		line, gotInput := ui.Prompt(fmt.Sprintf("Input ID(s) of hunks to %s, [blank] = all listed, 'n' for none, %s"+
 			"or 'q' to quit, and press enter", action, switches))
 		selection := strings.ToLower(strings.TrimSpace(line))
 		if !gotInput {
@@ -180,10 +181,10 @@ func pickHunks(files []git.FilePatch, action string) (choices []git.HunkChoice, 
 			if splittable {
 				files = splitAllHunks(files)
 				fmt.Println()
-				Say("DarkGray", "Hunks split into smaller pieces; the IDs below are new.")
+				ui.Say("DarkGray", "Hunks split into smaller pieces; the IDs below are new.")
 			} else {
 				fmt.Println()
-				Say("Yellow", "None of these hunks can be split any further.")
+				ui.Say("Yellow", "None of these hunks can be split any further.")
 			}
 			continue
 		case "", "a":
@@ -192,14 +193,14 @@ func pickHunks(files []git.FilePatch, action string) (choices []git.HunkChoice, 
 			}
 		default:
 			var reason string
-			ids, reason = ResolveSelection(selection, len(rows))
+			ids, reason = ui.ResolveSelection(selection, len(rows))
 			if reason != "" {
-				ErrBlock("Error: " + reason + " Aborting.")
+				ui.ErrBlock("Error: " + reason + " Aborting.")
 				return nil, 1, false
 			}
 			if len(ids) == 0 {
 				fmt.Println()
-				Say("Yellow", "No hunks remain after exclusions. Aborting.")
+				ui.Say("Yellow", "No hunks remain after exclusions. Aborting.")
 				fmt.Println()
 				return nil, 1, false
 			}

@@ -31,7 +31,7 @@ type FileChange struct {
 	Stats       fileStats
 }
 
-// fileDelta is the normalized representation of one file changed by a Git
+// FileDelta is the normalized representation of one file changed by a Git
 // comparison. It is intentionally independent of a particular table or
 // picker, so both diff and log can parse into the same shape.
 //
@@ -49,15 +49,15 @@ type FileDelta struct {
 }
 
 // stats returns just the line counts, for callers that keep fileStats.
-func (d fileDelta) stats() fileStats {
-	return fileStats{insertions: d.ins, deletions: d.del, binary: d.binary}
+func (d FileDelta) stats() fileStats {
+	return fileStats{Insertions: d.Ins, Deletions: d.Del, Binary: d.Binary}
 }
 
 // parseGitNameStatusZ parses NUL-delimited diff/log name-status output into
 // normalized file deltas. Rename and copy records preserve both paths.
-func ParseGitNameStatusZ(raw string) []fileDelta {
+func ParseGitNameStatusZ(raw string) []FileDelta {
 	fields := strings.Split(raw, "\x00")
-	var out []fileDelta
+	var out []FileDelta
 	for i := 0; i < len(fields); {
 		if fields[i] == "" {
 			i++
@@ -77,7 +77,7 @@ func ParseGitNameStatusZ(raw string) []fileDelta {
 			orig, path = path, fields[i]
 			i++
 		}
-		out = append(out, fileDelta{code: code, path: path, orig: orig})
+		out = append(out, FileDelta{Code: code, Path: path, Orig: orig})
 	}
 	return out
 }
@@ -103,35 +103,35 @@ func resolveGitNumstatPath(path string) string {
 // parseGitNumstatLine parses one tab-delimited numstat record. The path is
 // returned exactly as Git wrote it; callers reading newline output resolve
 // rename text with resolveGitNumstatPath, while -z paths must stay untouched.
-func parseGitNumstatLine(line string) (fileDelta, bool) {
+func parseGitNumstatLine(line string) (FileDelta, bool) {
 	parts := strings.SplitN(strings.TrimLeft(strings.TrimSuffix(line, "\r"), "\r\n"), "\t", 3)
 	if len(parts) != 3 {
-		return fileDelta{}, false
+		return FileDelta{}, false
 	}
-	delta := fileDelta{path: parts[2]}
+	delta := FileDelta{Path: parts[2]}
 	if parts[0] == "-" || parts[1] == "-" {
-		delta.binary = true
+		delta.Binary = true
 	} else {
-		delta.ins, _ = strconv.Atoi(parts[0])
-		delta.del, _ = strconv.Atoi(parts[1])
+		delta.Ins, _ = strconv.Atoi(parts[0])
+		delta.Del, _ = strconv.Atoi(parts[1])
 	}
 	return delta, true
 }
 
 // parseGitNumstatZ parses both normal and NUL-delimited numstat output.
-func ParseGitNumstatZ(raw string) []fileDelta {
+func ParseGitNumstatZ(raw string) []FileDelta {
 	if !strings.Contains(raw, "\x00") {
-		var out []fileDelta
+		var out []FileDelta
 		for _, line := range strings.Split(raw, "\n") {
 			if delta, ok := parseGitNumstatLine(line); ok {
-				delta.path = resolveGitNumstatPath(delta.path)
+				delta.Path = resolveGitNumstatPath(delta.Path)
 				out = append(out, delta)
 			}
 		}
 		return out
 	}
 	fields := strings.Split(raw, "\x00")
-	var out []fileDelta
+	var out []FileDelta
 	for i := 0; i < len(fields); {
 		if fields[i] == "" {
 			i++
@@ -142,9 +142,9 @@ func ParseGitNumstatZ(raw string) []fileDelta {
 		if !ok {
 			continue
 		}
-		if delta.path == "" && i+1 < len(fields) {
-			delta.orig = fields[i]
-			delta.path = fields[i+1]
+		if delta.Path == "" && i+1 < len(fields) {
+			delta.Orig = fields[i]
+			delta.Path = fields[i+1]
 			i += 2
 		}
 		out = append(out, delta)
@@ -156,8 +156,8 @@ func ParseGitNumstatZ(raw string) []fileDelta {
 // only need a lookup rather than the complete file-delta records.
 func ParseGitNumstat(raw string) map[string]fileStats {
 	stats := map[string]fileStats{}
-	for _, delta := range parseGitNumstatZ(raw) {
-		stats[delta.path] = delta.stats()
+	for _, delta := range ParseGitNumstatZ(raw) {
+		stats[delta.Path] = delta.stats()
 	}
 	return stats
 }
@@ -165,7 +165,7 @@ func ParseGitNumstat(raw string) map[string]fileStats {
 // untrackedNumstat measures a new file against an empty one, because untracked files aren't part of
 // a normal `git diff`. --no-index exits 1 when the files differ (always, here), so the exit code is
 // ignored and only the output matters.
-func UntrackedNumstat(root, path string) (fileDelta, bool) {
-	out, _ := gitCode(root, "diff", "--no-index", "--numstat", "--", "/dev/null", path)
+func UntrackedNumstat(root, path string) (FileDelta, bool) {
+	out, _ := GitCode(root, "diff", "--no-index", "--numstat", "--", "/dev/null", path)
 	return parseGitNumstatLine(strings.SplitN(out, "\n", 2)[0])
 }

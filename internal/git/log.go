@@ -70,12 +70,12 @@ func RecentCommits(root string, count int, revRange string, paths []string) (com
 	if !HasCommits(root) {
 		return nil, true
 	}
-	remoteList, _ := listRemotes(root)
-	out, ok := git(root, recentCommitsArgs(count, revRange, paths)...)
+	remoteList, _ := ListRemotes(root)
+	out, ok := Git(root, recentCommitsArgs(count, revRange, paths)...)
 	if !ok {
 		return nil, false
 	}
-	return ParseLog(out, remoteNames(remoteList)), true
+	return ParseLog(out, RemoteNames(remoteList)), true
 }
 
 // ---------- Parsing ----------
@@ -103,7 +103,7 @@ func parseLogDate(s string) time.Time {
 // remote names, use this to drop the origin/x from a decoration when a local x is there too
 func ParseLog(out string, remotes []string) []Commit {
 	var commits []Commit
-	for _, line := range nonEmptyLines(out) {
+	for _, line := range NonEmptyLines(out) {
 		if _, c, ok := ParseLogGraphLine(line, remotes); ok {
 			commits = append(commits, c)
 		}
@@ -154,7 +154,7 @@ func dedupeDecoration(raw string, remotes []string) string {
 	}
 	isRemote := func(name string) (string, bool) {
 		for _, rn := range remotes {
-			if hasPrefixFold(name, rn+"/") {
+			if HasPrefixFold(name, rn+"/") {
 				return rn, true
 			}
 		}
@@ -164,11 +164,11 @@ func dedupeDecoration(raw string, remotes []string) string {
 	local := map[string]bool{}
 	// Record local branch names first; remote copies can then be removed in one pass.
 	for _, r := range refs {
-		if hasPrefixFold(r, "tag: ") {
+		if HasPrefixFold(r, "tag: ") {
 			continue
 		}
 		name := r
-		if hasPrefixFold(name, "HEAD -> ") {
+		if HasPrefixFold(name, "HEAD -> ") {
 			name = name[len("HEAD -> "):]
 		}
 		if _, remote := isRemote(name); !remote {
@@ -179,7 +179,7 @@ func dedupeDecoration(raw string, remotes []string) string {
 	var kept []string
 	for _, r := range refs {
 		drop := false
-		if !hasPrefixFold(r, "tag: ") {
+		if !HasPrefixFold(r, "tag: ") {
 			if rn, remote := isRemote(r); remote && local[strings.ToLower(r[len(rn)+1:])] {
 				drop = true
 			}

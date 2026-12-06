@@ -226,7 +226,7 @@ func resolveDirtyBeforeMerge(root, branch string) mergeStatus {
 
 	ui.Say("Yellow", fmt.Sprintf("You are behind '%s' and currently have uncommitted changes in %d file(s) that '%s' also touches:", branch, len(clash), branch))
 	for _, e := range clash {
-		ui.Say("DarkGray", " - "+e.path)
+		ui.Say("DarkGray", " - "+e.Path)
 	}
 	fmt.Println()
 	ui.Say("Yellow", "A merge is likely to be blocked until these are staged, committed, or stashed.")
@@ -555,14 +555,14 @@ func pickOtherBranch(root, title, none string) (ref string, code int, ok bool) {
 		return "", 1, false
 	}
 	// slices.DeleteFunc removes every item for which the function returns true.
-	choices = slices.DeleteFunc(choices, func(b branchItem) bool { return b.current })
+	choices = slices.DeleteFunc(choices, func(b git.BranchItem) bool { return b.Current })
 	if len(choices) == 0 {
 		fmt.Println()
 		fmt.Println(none)
 		fmt.Println()
 		return "", 0, false
 	}
-	chosen, selected := selectBranch(choices, title, choices[0].name, false, false, true)
+	chosen, selected := selectBranch(choices, title, choices[0].Name, false, false, true)
 	if !selected {
 		fmt.Println("Quit.")
 		return "", 0, false
@@ -591,7 +591,7 @@ func previewMerge(root, branch string, behind int) bool {
 	dirty, _ := git.ReadStatus(root)
 	clashing := map[string]bool{}
 	for _, e := range git.Overlapping(dirty, files) {
-		clashing[strings.ToLower(e.path)] = true
+		clashing[strings.ToLower(e.Path)] = true
 	}
 	rows := make([][]ui.Cell, 0, min(len(files), mergePreviewLimit))
 	for _, f := range files[:min(len(files), mergePreviewLimit)] {

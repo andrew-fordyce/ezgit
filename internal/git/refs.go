@@ -55,34 +55,34 @@ func parseGitRefs(raw string) []GitRef {
 			continue
 		}
 		r := GitRef{
-			fullName:  p[0],
+			FullName:  p[0],
 			Name:      p[1],
-			hash:      p[2],
-			target:    p[2],
-			date:      parseGitTime(p[5]),
+			Hash:      p[2],
+			Target:    p[2],
+			Date:      parseGitTime(p[5]),
 			current:   p[6] == "*",
 			Symref:    p[7],
-			annotated: p[3] == "tag",
-			subject:   p[13],
+			Annotated: p[3] == "tag",
+			Subject:   p[13],
 		}
 		// %(*objectname) is the commit an annotated tag points at; empty for everything else.
 		if p[4] != "" {
-			r.target = p[4]
+			r.Target = p[4]
 		}
 		switch {
-		case strings.HasPrefix(r.fullName, "refs/heads/"):
+		case strings.HasPrefix(r.FullName, "refs/heads/"):
 			r.Kind = refLocal
-			r.tracking.upstream = p[8]
-			r.tracking.ahead, r.tracking.behind, r.tracking.gone = parseUpstreamTrack(p[9])
-		case strings.HasPrefix(r.fullName, "refs/remotes/"):
+			r.Tracking.Upstream = p[8]
+			r.Tracking.Ahead, r.Tracking.Behind, r.Tracking.Gone = ParseUpstreamTrack(p[9])
+		case strings.HasPrefix(r.FullName, "refs/remotes/"):
 			r.Kind = RefRemote
-			r.Remote, _, _ = strings.Cut(strings.TrimPrefix(r.fullName, "refs/Remotes/"), "/")
-		case strings.HasPrefix(r.fullName, "refs/tags/"):
-			r.Kind = refTag
+			r.Remote, _, _ = strings.Cut(strings.TrimPrefix(r.FullName, "refs/Remotes/"), "/")
+		case strings.HasPrefix(r.FullName, "refs/tags/"):
+			r.Kind = RefTag
 		default:
 			r.Kind = refOther
 		}
-		if r.annotated {
+		if r.Annotated {
 			r.tagger = Person{Name: p[10], Email: strings.Trim(p[11], "<>"), When: parseGitTime(p[12])}
 		}
 		refs = append(refs, r)
@@ -116,5 +116,5 @@ func (r GitRef) branchName() string {
 
 // toBranchItem converts a branch ref into the model the branch and switch pickers use.
 func (r GitRef) ToBranchItem() BranchItem {
-	return BranchItem{ref: r.Name, Name: r.branchName(), Kind: string(r.Kind), date: r.date, current: r.current}
+	return BranchItem{Ref: r.Name, Name: r.branchName(), Kind: string(r.Kind), Date: r.Date, Current: r.current}
 }

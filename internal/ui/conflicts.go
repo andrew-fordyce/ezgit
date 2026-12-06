@@ -92,6 +92,6 @@ func showConflictPaths(paths []string) {
 }
 
 func showConflictMarker(label, text string) {
-	SayInline("Gray", "    "+pad(label, 45)+" ")
+	SayInline("Gray", "    "+Pad(label, 45)+" ")
 	Say("Cyan", text)
 }

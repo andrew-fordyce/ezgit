@@ -91,7 +91,7 @@ func HunkLines(h DiffHunk) string {
 type ApplyEvent struct {
 	Step, Total int
 	Reverse     bool
-	Whole       bool     // true: the whole file; false: just the hunks
+	Whole       bool // true: the whole file; false: just the hunks
 	Path        string
 	Hunks       int      // number of hunks (when !Whole)
 	Command     []string // the git command about to run
@@ -126,7 +126,7 @@ func ApplyHunkChoices(root string, choices []HunkChoice, reverse bool,
 			if onStep != nil {
 				onStep(ev)
 			}
-			if !runGit(root, ev.Command...) {
+			if !RunGit(root, ev.Command...) {
 				return done, &ApplyError{Event: ev}
 			}
 			done++

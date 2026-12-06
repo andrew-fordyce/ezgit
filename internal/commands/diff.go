@@ -248,12 +248,12 @@ func diffDiscover(root string, cmp diffComparison, working bool) (tracked []git.
 	}
 	index := map[string]int{}
 	for _, f := range files {
-		if i, ok := index[ui.Norm(f.path)]; ok {
-			tracked[i].Code = f.code
+		if i, ok := index[ui.Norm(f.Path)]; ok {
+			tracked[i].Code = f.Code
 			continue
 		}
-		index[ui.Norm(f.path)] = len(tracked)
-		tracked = append(tracked, git.FileDelta{Code: f.code, Path: f.path, Orig: f.orig})
+		index[ui.Norm(f.Path)] = len(tracked)
+		tracked = append(tracked, git.FileDelta{Code: f.Code, Path: f.Path, Orig: f.Orig})
 	}
 	// staged changes are all tracked: a new file only counts once it has been staged. Two commits
 	// are both saved snapshots, so a file that only exists in your working folder can't differ between them.
@@ -309,13 +309,13 @@ func diffDecorate(root string, files []git.FileDelta, untracked []string, cmp di
 	note("Retrieving line-change volume: git diff " + cmp.text + " --numstat")
 	raw, _ := git.Git(root, append([]string{"diff", "--numstat", "-z"}, cmp.scope...)...)
 	for _, d := range git.ParseGitNumstatZ(raw) {
-		stats[ui.Norm(d.path)] = d
+		stats[ui.Norm(d.Path)] = d
 	}
 	if !working && !cmp.commits {
 		note("Retrieving local line-change volume: git diff HEAD --numstat")
 		local, _ := git.Git(root, "diff", "--numstat", "-z", "HEAD")
 		for _, d := range git.ParseGitNumstatZ(local) {
-			stats[ui.Norm(d.path)] = d
+			stats[ui.Norm(d.Path)] = d
 		}
 	}
 	// untracked files have no diff against the branch, so measure each against an empty file (exit code 1

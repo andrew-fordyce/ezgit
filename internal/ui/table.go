@@ -49,7 +49,7 @@ func Table(title string, headers []string, rows [][]Cell, withIndex bool) {
 		if c == last {
 			return text
 		}
-		return pad(text, widths[c]) + "  "
+		return Pad(text, widths[c]) + "  "
 	}
 
 	if title != "" {

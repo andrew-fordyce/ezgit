@@ -4,7 +4,7 @@ import (
 	"strings"
 )
 
-// remoteInfo is one configured Git remote, such as "origin". A remote can
+// RemoteInfo is one configured Git remote, such as "origin". A remote can
 // have different fetch and push URLs; a URL is empty if none is configured.
 type RemoteInfo struct {
 	Name, FetchURL, PushURL string
@@ -13,8 +13,8 @@ type RemoteInfo struct {
 // parseGitRemotes reads `git remote -v` output. Git prints each remote twice,
 // once per direction, e.g. "origin<TAB>https://host/repo.git (fetch)".
 // Remotes keep the order Git lists them in.
-func parseGitRemotes(raw string) []remoteInfo {
-	var out []remoteInfo
+func parseGitRemotes(raw string) []RemoteInfo {
+	var out []RemoteInfo
 	index := map[string]int{}
 	for _, line := range strings.Split(raw, "\n") {
 		name, rest, _ := strings.Cut(strings.TrimRight(line, "\r"), "\t")
@@ -26,14 +26,14 @@ func parseGitRemotes(raw string) []remoteInfo {
 		if !seen {
 			i = len(out)
 			index[name] = i
-			out = append(out, remoteInfo{name: name})
+			out = append(out, RemoteInfo{Name: name})
 		}
 		// Cut (rather than TrimSuffix) also handles partial clones, where Git
 		// appends a filter after the direction, e.g. "(fetch) [blob:none]".
 		if url, _, ok := strings.Cut(rest, " (fetch)"); ok {
-			out[i].fetchURL = url
+			out[i].FetchURL = url
 		} else if url, _, ok := strings.Cut(rest, " (push)"); ok {
-			out[i].pushURL = url
+			out[i].PushURL = url
 		}
 	}
 	return out
@@ -41,10 +41,10 @@ func parseGitRemotes(raw string) []remoteInfo {
 
 // remoteNames returns just the names, for code that only needs to recognise
 // remote-tracking refs such as "origin/main".
-func RemoteNames(remotes []remoteInfo) []string {
+func RemoteNames(remotes []RemoteInfo) []string {
 	names := make([]string, len(remotes))
 	for i, r := range remotes {
-		names[i] = r.name
+		names[i] = r.Name
 	}
 	return names
 }
@@ -54,7 +54,7 @@ func RemoteNames(remotes []remoteInfo) []string {
 // listRemotes reads the configured remotes and their URLs. An empty list is
 // normal for a repository that has never been pushed; ok is false only when
 // Git could not list the remotes at all.
-func ListRemotes(root string) (remotes []remoteInfo, ok bool) {
+func ListRemotes(root string) (remotes []RemoteInfo, ok bool) {
 	out, ok := Git(root, "remote", "-v")
 	if !ok {
 		return nil, false
@@ -65,14 +65,14 @@ func ListRemotes(root string) (remotes []remoteInfo, ok bool) {
 // pickDefaultRemote is the best-guess remote to suggest for a push: 'origin'
 // if it exists, else the only remote if there's exactly one, else 'origin' as
 // a last-resort guess.
-func PickDefaultRemote(remotes []remoteInfo) string {
+func PickDefaultRemote(remotes []RemoteInfo) string {
 	for _, r := range remotes {
-		if strings.EqualFold(r.name, "origin") {
-			return r.name
+		if strings.EqualFold(r.Name, "origin") {
+			return r.Name
 		}
 	}
 	if len(remotes) == 1 {
-		return remotes[0].name
+		return remotes[0].Name
 	}
 	// With several remotes there is no reliable preference, so use Git's
 	// conventional name as the most useful suggestion.
@@ -82,9 +82,9 @@ func PickDefaultRemote(remotes []remoteInfo) string {
 // defaultRemote lists the remotes and picks the default one. ok is false when
 // git couldn't list the remotes at all.
 func DefaultRemote(root string) (name string, ok bool) {
-	remotes, ok := listRemotes(root)
+	remotes, ok := ListRemotes(root)
 	if !ok {
 		return "", false
 	}
-	return pickDefaultRemote(remotes), true
+	return PickDefaultRemote(remotes), true
 }

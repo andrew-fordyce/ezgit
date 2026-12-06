@@ -167,7 +167,7 @@ func runPushCommand(args []string) int {
 			return 1
 		}
 	} else if remote = chooseFetchRemote(remotes, tracking.Remote()); remote == "" {
-		ui.ErrBlock(fmt.Sprintf("Error: there are several remotes and none is called origin, so name the one to push to, e.g. `ezgit push %s`.", remotes[0].name))
+		ui.ErrBlock(fmt.Sprintf("Error: there are several remotes and none is called origin, so name the one to push to, e.g. `ezgit push %s`.", remotes[0].Name))
 		return 1
 	}
 	target := remote + "/" + branch

@@ -162,7 +162,7 @@ func runPullCommand(args []string) int {
 	if rebasing {
 		// git rebase refuses to start with changes to tracked files (new, untracked files are fine)
 		for _, e := range dirty {
-			if e.code != "??" {
+			if e.Code != "??" {
 				fmt.Println()
 				ui.Say("Yellow", "Rebase blocked: you have uncommitted changes, and a rebase needs a clean working tree.")
 				fmt.Println("Commit them (ezgit commit) or put them aside (ezgit stash), then run this again.")
