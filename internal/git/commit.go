@@ -9,9 +9,9 @@ import (
 // ---------- people and times ----------
 
 // person is someone recorded by Git: a commit's author or committer, or a tag's tagger.
-type person struct {
-	name, email string
-	when        time.Time
+type Person struct {
+	Name, Email string
+	When        time.Time
 }
 
 // parseGitTime reads Git's strict ISO 8601 dates (%aI, %cI, :iso-strict). A missing or

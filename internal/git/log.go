@@ -21,7 +21,7 @@ type Commit struct {
 
 // shortHash shortens a full commit hash to the 7 characters people usually see. Git itself may use
 // more when 7 would be ambiguous, so use this for display, not for naming a commit to git.
-func shortHash(hash string) string {
+func ShortHash(hash string) string {
 	if len(hash) > 7 {
 		return hash[:7]
 	}

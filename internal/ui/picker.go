@@ -8,18 +8,18 @@ import (
 
 // pickerConfig describes a one-row selection prompt. DefaultIndex is zero
 // based because it is intended to index directly into a Go slice.
-type pickerConfig struct {
-	prompt       string
-	defaultIndex int
-	count        int
+type PickerConfig struct {
+	Prompt       string
+	DefaultIndex int
+	Count        int
 }
 
 // pickIndex handles the mechanics shared by one-item pickers: blank selects
 // the default, q/EOF cancels, and numeric input selects a displayed row.
 // The caller decides how to present reason because different commands use
 // different error wording and cancellation behavior.
-func pickIndex(config pickerConfig) (index int, reason string, ok bool) {
-	line, gotInput := prompt(config.prompt)
+func PickIndex(config pickerConfig) (index int, reason string, ok bool) {
+	line, gotInput := Prompt(config.prompt)
 	if !gotInput || strings.EqualFold(strings.TrimSpace(line), "q") {
 		return -1, "", false
 	}
@@ -29,7 +29,7 @@ func pickIndex(config pickerConfig) (index int, reason string, ok bool) {
 // parsePickerIndex is the input-only half of pickIndex. Workflows that need
 // to inspect blank input before applying a special default can reuse it after
 // they have displayed their own prompt.
-func parsePickerIndex(input string, defaultIndex, count int) (index int, reason string, ok bool) {
+func ParsePickerIndex(input string, defaultIndex, count int) (index int, reason string, ok bool) {
 	answer := strings.TrimSpace(input)
 	if strings.EqualFold(answer, "q") {
 		return -1, "", false

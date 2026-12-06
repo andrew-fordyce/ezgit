@@ -13,30 +13,30 @@ import (
 //   - On a branch: branch is its name, e.g. "main".
 //   - Detached: branch is empty and detached is true (e.g. after checking out a commit or tag).
 //   - Unborn: a brand-new repository whose branch has no commits yet, so hash is empty.
-type headState struct {
+type HeadState struct {
 	branch   string
 	hash     string // full hash of the checked-out commit
 	detached bool
-	unborn   bool
+	Unborn   bool
 }
 
 // checkedOutBranch returns the checked-out branch name, or "" when HEAD is detached. It is the
 // cheap, single-call version of readHead for code that only needs the name.
 func checkedOutBranch(root string) string {
-	out, _ := git(root, "symbolic-ref", "--quiet", "--short", "HEAD")
+	out, _ := Git(root, "symbolic-ref", "--quiet", "--short", "HEAD")
 	return strings.TrimSpace(out)
 }
 
 // readHead reports the branch, commit, and detached/unborn state of HEAD.
-func readHead(root string) headState {
+func ReadHead(root string) headState {
 	var h headState
 	// symbolic-ref only succeeds when HEAD names a branch.
-	if out, ok := git(root, "symbolic-ref", "--quiet", "--short", "HEAD"); ok {
+	if out, ok := Git(root, "symbolic-ref", "--quiet", "--short", "HEAD"); ok {
 		h.branch = strings.TrimSpace(out)
 	} else {
 		h.detached = true
 	}
-	if out, ok := git(root, "rev-parse", "--quiet", "--verify", "HEAD^{commit}"); ok {
+	if out, ok := Git(root, "rev-parse", "--quiet", "--verify", "HEAD^{commit}"); ok {
 		h.hash = strings.TrimSpace(out)
 	}
 	h.unborn = h.hash == "" && !h.detached
@@ -66,7 +66,7 @@ func (t trackingInfo) remote() string {
 // upstreamOf returns the upstream of branch ("" means the current branch), or "" when the
 // branch tracks nothing.
 func upstreamOf(root, branch string) string {
-	out, ok := git(root, "rev-parse", "--abbrev-ref", branch+"@{u}")
+	out, ok := Git(root, "rev-parse", "--abbrev-ref", branch+"@{u}")
 	if !ok {
 		return ""
 	}
