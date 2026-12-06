@@ -99,20 +99,22 @@ Windows amd64 binaries. Pushing a `v` tag runs the tests and publishes
 release binaries for both platforms.
 
 ## Project structure
-All commands are currently in the root Go package:
+`main.go` lists the commands, selects the one requested, and prints top level usage. 
+Everything else lives under `internal/` and is split by responsibility
 
-`main.go` selects the command and prints top-level usage.
-
-`common.go` contains shared Git execution, status parsing, prompts, tables,
-    colours, and flag handling.
-Each command lives in its own file, such as `status.go`, `add.go`, and
-
-`_test.go` contains focused tests for parsing and command workflows.
-
-To add a command, implement `runSomething(args []string) int` (usually in its
-own file, though related commands can share one, as `branch`, `rename`, and
-`prune` do in `branch.go`) and add its name, summary, and runner to the
-`commands` list in `main.go`.
+ - `internal/git` runs Git and makes sense of its output: starting processes,
+   reading states, branches, commits, remotes, patches, and the state of an in-progress 
+   rebase, merge, cherry-pick, or revert. Nothing here prints anything, or knows 
+   anything about any particular command.
+ - `internal/ui` is how things are shown to and asked of the user, coloured output, 
+   tables, pickers, prompts, and rendering a Git command for display. Nothing here runs 
+   Git.
+ - `internal/commands` is one file per command, some related commands share files for now, 
+   each exports a RunSomething(args []string) int, these wire the other two packages 
+   together, reading state and running Git via `internal/git` and then showing the result 
+   and corraling user input via `internal/ui`. `flags.go` and `preflight.go` fold shared 
+   flag and safety check handling, `conflicts.go` holds the advice shown when an operation 
+   stops on a conflict.
 
 ## To do
 The everyday workflow from the Git cheat sheet
@@ -121,39 +123,36 @@ commands too.
 
 #### Partially covered
 
- -  `undo`: split into clearer `restore`, `reset`, and `revert` commands,
-    keeping `undo` as the guided entry point that picks files and commits
- -  `remote`: add `remove`, `rename`, and `set-url` (currently list and add only)
- -  `tag`: add deleting, (renaming?) tags and pushing a single tag (currently list 
-    and create only)
- -  `config`: see and change common settings (name, email, `pull.rebase`,
-    editor, line endings), with `--local` for this repository only
+ - `undo`: split into clearer `restore`, `reset`, and `revert` commands,
+   keeping `undo` as the guided entry point that picks files and commits
 
 #### Missing: everyday and intermediate
 
- -  `revert`: undo a published commit by adding a new commit
- -  `grep`: search tracked files, optionally at another commit
- -  `bisect`: guided binary search for the commit that introduced a bug
- -  `worktree`: check out more than one branch at once in separate folders
- -  `describe`: name a commit relative to the nearest tag
- -  `mergetool` / `difftool`: open conflicts and diffs in an external tool
+ 
+ - `config`: see and change common settings (name, email, `pull.rebase`,
+   editor, line endings), with `--local` for this repository only
+ - `grep`: search tracked files, optionally at another commit
+ - `bisect`: guided binary search for the commit that introduced a bug
+ - `worktree`: check out more than one branch at once in separate folders
+ - `describe`: name a commit relative to the nearest tag
+ - `mergetool` / `difftool`: open conflicts and diffs in an external tool
 
 #### Missing: specialist
 
- -  `submodule`: add, update, and inspect nested repositories
- -  `sparse-checkout`: check out only part of a large repository
- -  `archive`: export a commit as a zip or tar file
- -  `format-patch` / `am`: send and apply commits as patch files
- -  `range-diff`: compare two versions of a rebased branch
- -  `notes`: attach notes to commits without changing them
- -  `bundle`: move a repository offline as a single file
- -  `maintenance` / `gc`: tidy and optimise the repository
+ - `submodule`: add, update, and inspect nested repositories
+ - `sparse-checkout`: check out only part of a large repository
+ - `archive`: export a commit as a zip or tar file
+ - `format-patch` / `am`: send and apply commits as patch files
+ - `range-diff`: compare two versions of a rebased branch
+ - `notes`: attach notes to commits without changing them
+ - `bundle`: move a repository offline as a single file
+ - `maintenance` / `gc`: tidy and optimise the repository
 
 #### Quality
 
- -  Expand tests for interrupted operations, conflict recovery, and
-    Windows-specific behaviour
- -  Fix the typo in the `stash` summary in `main.go` ("lmanage")
+ - Expand tests for interrupted operations, conflict recovery, and
+   Windows-specific behaviour
+ - Fix the typo in the `stash` summary in `main.go` ("lmanage")
 
 I don't have any plans to wrap Git's plumbing commands, `cat-file`, 
 `hash-object`, `update-index`,`rev-parse`, and others, they are for scripts, 
