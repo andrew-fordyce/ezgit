@@ -31,7 +31,7 @@ func requireGit() {
 // repoRootAt returns the top folder of the repository that dir is inside, or "" when it isn't in
 // one. dir must exist (git -C needs a real folder to start from).
 func repoRootAt(dir string) string {
-	out, code := git.ExitCode(dir, "rev-parse", "--show-toplevel")
+	out, code := git.GitCode(dir, "rev-parse", "--show-toplevel")
 	if code != 0 {
 		return ""
 	}
@@ -88,7 +88,7 @@ func confirmNotNested(folder string) bool {
 func warnMissingIdentity(root string) {
 	var missing []string
 	for _, key := range []string{"user.name", "user.email"} {
-		if out, _ := gitpkg.Output(root, "config", "--get", key); strings.TrimSpace(out) == "" {
+		if out, _ := git.Git(root, "config", "--get", key); strings.TrimSpace(out) == "" {
 			missing = append(missing, key)
 		}
 	}
@@ -118,7 +118,7 @@ func firstBranchName(flag string) (name, source string) {
 	if name = strings.TrimSpace(flag); name != "" {
 		return name, "from -b"
 	}
-	if out, _ := gitpkg.Output("", "config", "--get", "init.defaultBranch"); strings.TrimSpace(out) != "" {
+	if out, _ := git.Git("", "config", "--get", "init.defaultBranch"); strings.TrimSpace(out) != "" {
 		return strings.TrimSpace(out), "your init.defaultBranch setting"
 	}
 	return "main", "ezgit's default; change it for good with: ezgit config init.defaultBranch <name>"
@@ -174,14 +174,14 @@ func runInit(args []string) int {
 
 	// 2. the first branch's name, checked the way Git checks branch names
 	branch, source := firstBranchName(*branchFlag)
-	if _, c := gitpkg.ExitCode("", "check-ref-format", "--branch", branch); c != 0 || strings.HasPrefix(branch, "-") {
+	if _, c := git.GitCode("", "check-ref-format", "--branch", branch); c != 0 || strings.HasPrefix(branch, "-") {
 		return usageError(fmt.Sprintf("'%s' isn't a usable branch name, e.g. main", branch))
 	}
 
 	// 3. create it
 	req := initArgs(branch, folder)
 	ui.Say("DarkGray", "Creating the repository: "+ui.DisplayCommand(req))
-	if !gitpkg.Run("", req...) {
+	if !git.RunGit("", req...) {
 		ui.ErrBlock(fmt.Sprintf("Error: Git could not create a repository in %s. Aborting.", abs))
 		return 1
 	}
