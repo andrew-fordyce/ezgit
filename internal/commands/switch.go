@@ -170,7 +170,7 @@ func quoteName(name string) string {
 	return "'" + strings.ReplaceAll(name, "'", "''") + "'"
 }
 
-func runSwitch(args []string) int {
+func RunSwitch(args []string) int {
 	fs, o := flagsFor("switch", "[filter]")
 	remoteFlag := fs.Bool("remote", false, "fetch the default remote first and search its branches straight away")
 	var maxBranches int

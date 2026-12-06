@@ -585,8 +585,8 @@ func setRemoteHead(root, name, branch string, remotes []git.RemoteInfo) int {
 	return 0
 }
 
-// runRemote is `ezgit remote [add [name] [url]]`. Returns the exit code.
-func runRemote(args []string) int {
+// RunRemote is `ezgit remote [add [name] [url]]`. Returns the exit code.
+func RunRemote(args []string) int {
 	fs, o := flagsFor("remote", "[add|remove|rename|set-url|prune|show|set-head] [name] [value]")
 	push := fs.Bool("push", false, "set-url: change only where pushes go, not where fetches come from")
 	pos, code, ok := logParseArgs(fs, args, 3)

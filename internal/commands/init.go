@@ -125,7 +125,7 @@ func firstBranchName(flag string) (name, source string) {
 }
 
 // runInitCommand is `ezgit init [-b branch] [folder]`. Returns the exit code.
-func runInit(args []string) int {
+func RunInit(args []string) int {
 	fs, o := flagsFor("init", "[folder]")
 	branchFlag := fs.String("b", "", "name for the first branch (default: your init.defaultBranch setting, or main)")
 	pos, code, ok := logParseArgs(fs, args, 1)

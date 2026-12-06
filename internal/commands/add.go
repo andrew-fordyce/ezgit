@@ -114,7 +114,7 @@ func formatSeconds(d time.Duration) string {
 	return strconv.FormatFloat(math.Round(d.Seconds()*100)/100, 'f', -1, 64)
 }
 
-func runAdd(args []string) int {
+func RunAdd(args []string) int {
 	fs, o := flagsFor("add")
 	if code, ok := parseFlags(fs, args); !ok {
 		return code

@@ -59,7 +59,7 @@ func parseStagedRows(raw, root, numstat string) []stagedRow {
 	return rows
 }
 
-func runUnstage(args []string) int {
+func RunUnstage(args []string) int {
 	fs, o := flagsFor("unstage")
 	if code, ok := parseFlags(fs, args); !ok {
 		return code

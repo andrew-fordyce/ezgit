@@ -460,7 +460,7 @@ func abortCherryPick(root string) int {
 
 // runCherryPick parses the options and chooses between copying commits and carrying on,
 // skipping or cancelling a cherry-pick in progress. Returns the exit code.
-func runCherryPick(args []string) int {
+func RunCherryPick(args []string) int {
 	fs, o := flagsFor("cherry-pick", "[commit...]")
 	from := fs.String("from", "", "choose from the commits on this branch that yours doesn't have")
 	limit := fs.Int("n", cherryPickListLimit, "how many of the branch's newest commits to list")

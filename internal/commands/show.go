@@ -36,7 +36,7 @@ func repoRelativePaths(root string, paths []string) []string {
 	return out
 }
 
-func runShow(args []string) int {
+func RunShow(args []string) int {
 	fs, o := flagsFor("show", "[commit] [-- path...]")
 	limit := fs.Int("n", showListLimit, "how many recent commits to list when no commit is named")
 	// everything after -- is a path, so split it off first

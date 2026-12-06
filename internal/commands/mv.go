@@ -96,7 +96,7 @@ func explainNotTracked(root, typed, repoPath, hint string) int {
 }
 
 // runMv is `ezgit mv [from] [to]`. Returns the exit code.
-func runMv(args []string) int {
+func RunMv(args []string) int {
 	fs, o := flagsFor("mv", "[from] [to]")
 	pos, code, ok := logParseArgs(fs, args, 2)
 	if !ok {

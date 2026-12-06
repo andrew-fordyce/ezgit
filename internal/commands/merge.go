@@ -273,7 +273,7 @@ func resolveDirtyBeforeMerge(root, branch string) mergeStatus {
 func inspectMergeDiff(branch string) {
 	args := []string{"--no-tip", "--direct", branch}
 	ui.Say("DarkGray", "Inspecting changes: ezgit diff "+strings.Join(args, " "))
-	runDiff(args)
+	RunDiff(args)
 	fmt.Println()
 }
 
@@ -815,7 +815,7 @@ func continueMerge(root string) int {
 
 // runMerge parses merge options and chooses between the drift check, merging a named branch,
 // and finishing or cancelling a merge in progress. Returns the process exit code.
-func runMerge(args []string) int {
+func RunMerge(args []string) int {
 	fs, o := flagsFor("merge", "[branch]")
 	fetch := fs.Bool("fetch", false, "fetch from the remote first, so you merge its latest commits")
 	target := fs.String("branch-target", "", "drift check: branch to compare against (default: your upstream, then the trunk branch)")

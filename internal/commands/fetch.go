@@ -254,7 +254,7 @@ func reportTrackingAfterFetch(root string) {
 
 // runFetchCommand fetches one remote (or all of them), then reports what changed and how the
 // current branch compares with its upstream. It never changes local branches or files.
-func runFetchCommand(args []string) int {
+func RunFetchCommand(args []string) int {
 	fs, o := flagsFor("fetch", "[remote] [branch...]")
 	all := fs.Bool("all", false, "fetch from every remote")
 	prune := fs.Bool("prune", false, "also delete remote-tracking branches that were deleted on the remote")

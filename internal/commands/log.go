@@ -25,7 +25,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -514,8 +513,8 @@ func logParseArgs(fs *flag.FlagSet, args []string, maxPos int) (pos []string, co
 	return pos, 0, true
 }
 
-// runLog selects the requested log mode and starts its interactive session.
-func runLog(args []string) int {
+// RunLog selects the requested log mode and starts its interactive session.
+func RunLog(args []string) int {
 	fs, o := flagsFor("log", "[revision-target] [text-filter]")
 	fileMode := fs.Bool("file", false, "start in file mode (pick a file, then one of its commits)")
 	graph := fs.Bool("graph", false, "show the commit graph in commit mode ('g' toggles it)")

@@ -767,9 +767,9 @@ func abortRebase(root string) int {
 
 // ---------- the command ----------
 
-// runRebase parses the options and chooses between rebasing onto a branch, tidying commits,
+// RunRebase parses the options and chooses between rebasing onto a branch, tidying commits,
 // and carrying on, skipping or cancelling a rebase in progress. Returns the exit code.
-func runRebase(args []string) int {
+func RunRebase(args []string) int {
 	fs, o := flagsFor("rebase", "[branch | -i [commit]]")
 	var interactive bool
 	fs.BoolVar(&interactive, "i", false, "tidy up this branch's commits: fold, drop, reword or reorder them")

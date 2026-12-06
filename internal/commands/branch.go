@@ -275,7 +275,7 @@ func createBranch(o *options, root, name, baseRef string, fetch bool, maxBranche
 	return 0
 }
 
-func runBranch(args []string) int {
+func RunBranch(args []string) int {
 	// The optional name is accepted positionally; all other choices remain interactive.
 	fs, o := flagsFor("branch", "[name]")
 	fetch := fs.Bool("fetch", false, "run `git fetch --all` before listing possible base branches")
@@ -568,7 +568,7 @@ func pruneBranches(o *options, root string, noFetch bool) int {
 	return 0
 }
 
-func runPrune(args []string) int {
+func RunPrune(args []string) int {
 	// Prune is deliberately conservative: only branches Git reports as merged are offered.
 	fs, o := flagsFor("prune")
 	noFetch := fs.Bool("no-fetch", false, "skip `git fetch --all --prune`")
@@ -672,7 +672,7 @@ func renameBranch(o *options, root, oldName, newName string) int {
 	return 0
 }
 
-func runRename(args []string) int {
+func RunRename(args []string) int {
 	// Renaming changes the local ref name; it does not update a remote automatically.
 	fs, o := flagsFor("rename", "[new-name]")
 	pos, code, ok := parseFlagsPos(fs, args, 1)

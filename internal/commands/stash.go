@@ -225,7 +225,7 @@ func createInteractiveStash(root string) int {
 	return 0
 }
 
-func runStash(args []string) int {
+func RunStash(args []string) int {
 	fs, _ := flagsFor("stash")
 	push := fs.Bool("push", false, "create a stash without opening the interactive manager")
 	inc := fs.Bool("include-untracked", false, "include untracked files")

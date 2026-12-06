@@ -35,7 +35,7 @@ func pullFFOnlyConfigured(root string) bool {
 
 // runPullCommand fetches the current branch's upstream and brings its new commits in, explaining
 // each step. Returns the exit code.
-func runPullCommand(args []string) int {
+func RunPullCommand(args []string) int {
 	fs, o := flagsFor("pull")
 	rebase := fs.Bool("rebase", false, "replay your commits on top of the upstream instead of creating a merge commit")
 	merge := fs.Bool("merge", false, "create a merge commit when both sides have new commits (the default, unless git config pull.rebase is set)")

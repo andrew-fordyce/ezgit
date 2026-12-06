@@ -187,8 +187,8 @@ func offerGitignore(root string, paths []string) int {
 	return 0
 }
 
-// runRm is `ezgit rm [path...] [--cached] [--force]`. Returns the exit code.
-func runRm(args []string) int {
+// RunRm is `ezgit rm [path...] [--cached] [--force]`. Returns the exit code.
+func RunRm(args []string) int {
 	fs, o := flagsFor("rm", "[path...]")
 	cached := fs.Bool("cached", false, "stop tracking the files but keep them on your computer")
 	var force bool

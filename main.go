@@ -9,6 +9,8 @@
 package main
 
 import (
+	"ezgit/internal/commands"
+	"ezgit/internal/ui"
 	"fmt"
 	"io"
 	"os"
@@ -21,42 +23,42 @@ type command struct {
 }
 
 // To add a command: write a `func runSomething(args []string) int` in its own file and list it here.
-var commands = []command{
-	{"status", "show your branch, how it compares to the remote, and which files changed", runStatus},
-	{"switch", "interactively switch to a local or remote branch", runSwitch},
-	{"add", "choose which changed files to stage, by ID", runAdd},
-	{"commit", "commit the staged changes (also --amend and --fixup)", runCommit},
-	{"merge", "check whether you're behind the remote and merge the updates", runMerge},
-	{"fetch", "download updates from a remote without changing local branches or files", runFetchCommand},
-	{"pull", "fetch and bring your upstream branch's updates into the current branch", runPullCommand},
-	{"push", "upload your branch's commits to a remote", runPushCommand},
-	{"branch", "interactively create a new branch from an existing one", runBranch},
-	{"rename", "rename a local branch", runRename},
-	{"prune", "remove selected local branches already merged into trunk", runPrune},
-	{"diff", "choose changed files and show their patches (--staged: only staged changes; a..b or --commits: any two commits)", runDiff},
-	{"log", "browse git logs", runLog},
-	{"unstage", "unstage staged files", runUnstage},
-	{"show", "look at one commit in full", runShow},
-	{"stash", "lmanage stashes, make, pop, delete", runStash},
-	{"blame", "view git blame", runBlame},
-	{"clean", "clean up files", runClean},
-	{"mv", "rename or move a file or folder", runMv},
-	{"rm", "delete tracked files (or just stop tracking them)", runRm},
-	{"undo", "take back changes safely", runUndo},
-	{"init", "create a new repository in a folder", runInit},
-	{"clone", "clone a repository from a URL", runClone},
-	{"remote", "manage remotes", runRemote},
-	{"tag", "create or list tags", runTag},
-	{"rebase", "interactively rebase your branch onto another", runRebase},
-	{"cherry-pick", "copy commits from another branch", runCherryPick},
-	{"reflog", "look at where HEAD (or a branch) has been and recover or return to one of those places", runReflog},
+var ezgitCommands = []command{
+	{"status", "show your branch, how it compares to the remote, and which files changed", commands.RunStatus},
+	{"switch", "interactively switch to a local or remote branch", commands.RunSwitch},
+	{"add", "choose which changed files to stage, by ID", commands.RunAdd},
+	{"commit", "commit the staged changes (also --amend and --fixup)", commands.RunCommit},
+	{"merge", "check whether you're behind the remote and merge the updates", commands.RunMerge},
+	{"fetch", "download updates from a remote without changing local branches or files", commands.RunFetchCommand},
+	{"pull", "fetch and bring your upstream branch's updates into the current branch", commands.RunPullCommand},
+	{"push", "upload your branch's commits to a remote", commands.RunPushCommand},
+	{"branch", "interactively create a new branch from an existing one", commands.RunBranch},
+	{"rename", "rename a local branch", commands.RunRename},
+	{"prune", "remove selected local branches already merged into trunk", commands.RunPrune},
+	{"diff", "choose changed files and show their patches (--staged: only staged changes; a..b or --commits: any two commits)", commands.RunDiff},
+	{"log", "browse git logs", commands.RunLog},
+	{"unstage", "unstage staged files", commands.RunUnstage},
+	{"show", "look at one commit in full", commands.RunShow},
+	{"stash", "lmanage stashes, make, pop, delete", commands.RunStash},
+	{"blame", "view git blame", commands.RunBlame},
+	{"clean", "clean up files", commands.RunClean},
+	{"mv", "rename or move a file or folder", commands.RunMv},
+	{"rm", "delete tracked files (or just stop tracking them)", commands.RunRm},
+	{"undo", "take back changes safely", commands.RunUndo},
+	{"init", "create a new repository in a folder", commands.RunInit},
+	{"clone", "clone a repository from a URL", commands.RunClone},
+	{"remote", "manage remotes", commands.RunRemote},
+	{"tag", "create or list tags", commands.RunTag},
+	{"rebase", "interactively rebase your branch onto another", commands.RunRebase},
+	{"cherry-pick", "copy commits from another branch", commands.RunCherryPick},
+	{"reflog", "look at where HEAD (or a branch) has been and recover or return to one of those places", commands.RunReflog},
 }
 
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "usage: ezgit <command> [options]")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "commands:")
-	for _, c := range commands {
+	for _, c := range ezgitCommands {
 		fmt.Fprintf(w, "  %-8s %s\n", c.name, c.summary)
 	}
 	fmt.Fprintln(w)
@@ -71,9 +73,9 @@ func main() {
 		return
 	}
 
-	for _, c := range commands {
+	for _, c := range ezgitCommands {
 		if c.name == args[0] {
-			useColor = os.Getenv("NO_COLOR") == "" && enableColor()
+			ui.UseColor = os.Getenv("NO_COLOR") == "" && ui.EnableColor()
 			os.Exit(c.run(args[1:]))
 		}
 	}
