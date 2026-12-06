@@ -9,6 +9,7 @@
 package commands
 
 import (
+	"ezgit/internal/git"
 	"ezgit/internal/ui"
 	"fmt"
 	"path/filepath"
@@ -62,13 +63,13 @@ func runShow(args []string) int {
 	if len(pos) == 1 {
 		revision = strings.TrimSpace(pos[0])
 	} else {
-		if readHead(root).unborn {
+		if git.ReadHead(root).Unborn {
 			fmt.Println()
 			fmt.Println("There are no commits yet, so there is nothing to show.")
 			fmt.Println()
 			return 0
 		}
-		commits, ok := recentCommits(root, *limit, "Recent commits:", "", nil)
+		commits, ok := git.RecentCommits(root, *limit, "", nil)
 		if !ok {
 			return 1
 		}
@@ -82,7 +83,7 @@ func runShow(args []string) int {
 	}
 
 	// ^{commit} accepts anything that leads to a commit (a hash, branch, tag) and nothing else
-	if !isCommit(root, revision) {
+	if !git.IsCommit(root, revision) {
 		ui.ErrBlock(fmt.Sprintf("Error: could not find a commit called '%s'. Check the hash, branch or tag name (ezgit log lists commits). Aborting.", revision))
 		return 1
 	}
