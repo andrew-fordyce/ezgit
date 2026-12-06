@@ -2,7 +2,7 @@
 package commands
 
 import (
-	gitpkg "ezgit/internal/git"
+	"ezgit/internal/git"
 	"ezgit/internal/ui"
 	"fmt"
 	"os"
@@ -24,10 +24,10 @@ type undoItem struct {
 // file match compare a topic branch with the point at which it forked.
 func resolveUndoTarget(root, ref string) (string, bool) {
 	if ref == "HEAD" {
-		out, code := gitpkg.ExitCode(root, "rev-parse", "HEAD^{commit}")
+		out, code := git.GitCode(root, "rev-parse", "HEAD^{commit}")
 		return strings.TrimSpace(out), code == 0
 	}
-	out, code := gitpkg.ExitCode(root, "merge-base", "HEAD", ref)
+	out, code := git.GitCode(root, "merge-base", "HEAD", ref)
 	return strings.TrimSpace(out), code == 0 && strings.TrimSpace(out) != ""
 }
 
@@ -61,7 +61,7 @@ func parseUndoDiff(raw string) ([]undoItem, bool) {
 
 // changedUndoItems includes staged, unstaged, deleted, renames, and untracked paths.
 func changedUndoItems(root, target string) ([]undoItem, bool) {
-	raw, ok := gitpkg.Output(root, "diff", target, "--name-status", "--find-renames", "-z", "--")
+	raw, ok := git.Git(root, "diff", target, "--name-status", "--find-renames", "-z", "--")
 	if !ok {
 		return nil, false
 	}
@@ -69,7 +69,7 @@ func changedUndoItems(root, target string) ([]undoItem, bool) {
 	if !good {
 		return nil, false
 	}
-	status, ok := readStatus(root)
+	status, ok := git.ReadStatus(root)
 	if !ok {
 		return nil, false
 	}
@@ -78,17 +78,17 @@ func changedUndoItems(root, target string) ([]undoItem, bool) {
 		seen[x.RelPath] = true
 	}
 	for _, x := range status {
-		if x.code == "??" && !seen[x.path] {
-			items = append(items, undoItem{RelPath: x.path, status: "??"})
-			seen[x.path] = true
+		if x.Code == "??" && !seen[x.Path] {
+			items = append(items, undoItem{RelPath: x.Path, status: "??"})
+			seen[x.Path] = true
 		}
 	}
-	tree, ok := gitpkg.Output(root, "ls-tree", "-r", "--name-only", target)
+	tree, ok := git.Git(root, "ls-tree", "-r", "--name-only", target)
 	if !ok {
 		return nil, false
 	}
 	inTree := map[string]bool{}
-	for _, p := range gitpkg.NonEmptyLines(tree) {
+	for _, p := range git.NonEmptyLines(tree) {
 		inTree[p] = true
 	}
 	for i := range items {
@@ -136,12 +136,12 @@ func selectPath(paths []string, title string) (string, bool) {
 
 // targetTree records which paths exist in the target tree so deletions can be restored safely.
 func targetTree(root, ref string) (map[string]bool, bool) {
-	out, ok := gitpkg.Output(root, "ls-tree", "-r", "--name-only", ref)
+	out, ok := git.Git(root, "ls-tree", "-r", "--name-only", ref)
 	if !ok {
 		return nil, false
 	}
 	m := map[string]bool{}
-	for _, p := range gitpkg.NonEmptyLines(out) {
+	for _, p := range git.NonEmptyLines(out) {
 		m[p] = true
 	}
 	return m, true
@@ -149,7 +149,7 @@ func targetTree(root, ref string) (map[string]bool, bool) {
 
 // undoRunGitSilent runs a Git mutation without duplicating its normal command output.
 func undoRunGitSilent(root string, args ...string) bool {
-	_, code := gitpkg.ExitCode(root, args...)
+	_, code := git.GitCode(root, args...)
 	return code == 0
 }
 
@@ -261,7 +261,7 @@ func runUndoFileMatchFlow(root, target, filter string) undoFlowResult {
 		ui.ErrBlock(fmt.Sprintf("Error: could not resolve a comparison point for '%s'.", target))
 		return undoFlowResult{code: 1}
 	}
-	head, _ := gitpkg.Output(root, "rev-parse", "HEAD")
+	head, _ := git.Git(root, "rev-parse", "HEAD")
 	if strings.TrimSpace(head) == effective {
 		fmt.Printf("Comparing against HEAD (commit %s), only uncommitted changes will be found.\n", effective)
 	} else {
@@ -307,7 +307,7 @@ func runUndoFileMatchFlow(root, target, filter string) undoFlowResult {
 		}
 	}
 	ui.Table("File changes vs "+target+":", []string{"File Name", "Folder", "Action"}, undoFileRows(candidates), true)
-	_, stagedCode := gitpkg.ExitCode(root, "diff", "--cached", "--quiet")
+	_, stagedCode := git.GitCode(root, "diff", "--cached", "--quiet")
 	hasStaged := stagedCode == 1
 	fmt.Println("Syntax: separate IDs with spaces, use ranges, and prefix exclusions with ^ (for example 1-3 5 ^2).")
 	switchText := "Switches: input 'c' for Commit mode, 'r' for File Rollback mode"
@@ -339,7 +339,7 @@ func runUndoFileMatchFlow(root, target, filter string) undoFlowResult {
 	if a == "" {
 		a = strconv.Itoa(defaultID)
 	}
-	ids, reason := resolveSelection(expandAllSelection(a, len(candidates)), len(candidates))
+	ids, reason := ui.ResolveSelection(expandAllSelection(a, len(candidates)), len(candidates))
 	if reason != "" {
 		ui.ErrBlock("Error: " + reason + " Aborting.")
 		return undoFlowResult{code: 1}
@@ -370,12 +370,12 @@ func runUndoFileMatchFlow(root, target, filter string) undoFlowResult {
 		return undoFlowResult{}
 	}
 	fmt.Printf("%d of %d file(s) reverted and staged.\n", done, len(selected))
-	remaining, _ := gitpkg.Output(root, "status", "--porcelain")
+	remaining, _ := git.Git(root, "status", "--porcelain")
 	if effective == strings.TrimSpace(head) {
-		if len(gitpkg.NonEmptyLines(remaining)) == 0 {
+		if len(git.NonEmptyLines(remaining)) == 0 {
 			fmt.Println("Your working tree is now clean and matches your last commit.")
 		} else {
-			fmt.Printf("%d file(s) still have uncommitted changes. Run gitundo to revert them, or gitcommit to keep them.\n", len(gitpkg.NonEmptyLines(remaining)))
+			fmt.Printf("%d file(s) still have uncommitted changes. Run gitundo to revert them, or gitcommit to keep them.\n", len(git.NonEmptyLines(remaining)))
 		}
 	} else {
 		fmt.Println("To finalise these changes, make a commit by running: gitcommit")
@@ -390,7 +390,7 @@ func runUndoFileMatch(root, target, filter string) int {
 
 // historyPathLookup finds prior revisions for a path, including Git rename detection.
 func historyPathLookup(root, path string, count int) (map[string]string, bool) {
-	out, ok := gitpkg.Output(root, "log", "--follow", "-z", "-n", strconv.Itoa(count), "--format=C=%h", "--name-status", "--", path)
+	out, ok := git.Git(root, "log", "--follow", "-z", "-n", strconv.Itoa(count), "--format=C=%h", "--name-status", "--", path)
 	if !ok {
 		return nil, false
 	}
@@ -424,12 +424,12 @@ func historyPathLookup(root, path string, count int) (map[string]string, bool) {
 
 // undoTrackedFiles lists tracked files eligible for file-history rollback.
 func undoTrackedFiles(root, filter string) ([]string, bool) {
-	out, ok := gitpkg.Output(root, "ls-files")
+	out, ok := git.Git(root, "ls-files")
 	if !ok {
 		ui.ErrBlock("Error: failed to list tracked files. Aborting.")
 		return nil, false
 	}
-	all := gitpkg.NonEmptyLines(out)
+	all := git.NonEmptyLines(out)
 	var paths []string
 	for _, path := range all {
 		if matchesFilter(path, filter) {
@@ -468,7 +468,7 @@ func runUndoFileRollbackFlow(root, filter, explicit string, max int, forcePick b
 			return undoFlowResult{code: 1}
 		}
 		selectedPath = filepath.ToSlash(filepath.Clean(explicit))
-		if _, code := gitpkg.ExitCode(root, "ls-files", "--error-unmatch", "--", selectedPath); code != 0 {
+		if _, code := git.GitCode(root, "ls-files", "--error-unmatch", "--", selectedPath); code != 0 {
 			ui.ErrBlock(fmt.Sprintf("Error: tracked path '%s' was not found.", selectedPath))
 			return undoFlowResult{code: 1}
 		}
@@ -546,7 +546,7 @@ func runUndoFileRollbackFlow(root, filter, explicit string, max int, forcePick b
 		}
 	}
 
-	commits, ok := recentCommits(root, max, "History for '"+selectedPath+"':", "", []string{selectedPath})
+	commits, ok := git.RecentCommits(root, max, "", []string{selectedPath})
 	if !ok {
 		return undoFlowResult{code: 1}
 	}
@@ -582,26 +582,26 @@ func runUndoFileRollbackFlow(root, filter, explicit string, max int, forcePick b
 		return undoFlowResult{code: 1}
 	}
 	chosen := commits[id-1]
-	status, ok := readStatus(root)
+	status, ok := git.ReadStatus(root)
 	if !ok {
 		ui.ErrBlock("Error: failed to read git status. Aborting.")
 		return undoFlowResult{code: 1}
 	}
 	for _, e := range status {
-		if e.path == selectedPath {
+		if e.Path == selectedPath {
 			ui.Say("Yellow", fmt.Sprintf("'%s' has uncommitted changes that will be discarded by this restore.", selectedPath))
 			break
 		}
 	}
 	for {
-		confirm, _ := ui.Prompt(fmt.Sprintf("Input 'y' to restore '%s' to its state at %s (%s), 'd' to preview the diff first, or anything else to cancel, and press enter", selectedPath, chosen.hash, chosen.message))
+		confirm, _ := ui.Prompt(fmt.Sprintf("Input 'y' to restore '%s' to its state at %s (%s), 'd' to preview the diff first, or anything else to cancel, and press enter", selectedPath, chosen.Hash, chosen.Message))
 		if strings.TrimSpace(confirm) == "d" {
 			diffPath := selectedPath
-			if old := lookup[chosen.hash]; old != "" {
+			if old := lookup[chosen.Hash]; old != "" {
 				diffPath = old
 			}
-			ui.Say("DarkGray", "Previewing what this restore would change: "+ui.DisplayCommand([]string{"diff", chosen.hash, "--", diffPath}))
-			_ = gitpkg.Run(root, "diff", chosen.hash, "--", diffPath)
+			ui.Say("DarkGray", "Previewing what this restore would change: "+ui.DisplayCommand([]string{"diff", chosen.Hash, "--", diffPath}))
+			_ = git.RunGit(root, "diff", chosen.Hash, "--", diffPath)
 			continue
 		}
 		if strings.TrimSpace(confirm) != "y" {
@@ -611,12 +611,12 @@ func runUndoFileRollbackFlow(root, filter, explicit string, max int, forcePick b
 		break
 	}
 	item := undoItem{RelPath: selectedPath, FullPath: filepath.Join(root, filepath.FromSlash(selectedPath))}
-	done, failed := restoreUndoItems(root, chosen.hash, []undoItem{item}, lookup)
+	done, failed := restoreUndoItems(root, chosen.Hash, []undoItem{item}, lookup)
 	if done != 1 || len(failed) > 0 {
 		ui.ErrBlock("Error: Restore failed. Check git status for details.")
 		return undoFlowResult{code: 1}
 	}
-	fmt.Printf("'%s' restored to its state at %s and staged. To finalise, run: gitcommit\n", selectedPath, chosen.hash)
+	fmt.Printf("'%s' restored to its state at %s and staged. To finalise, run: gitcommit\n", selectedPath, chosen.Hash)
 	return undoFlowResult{}
 }
 
@@ -632,7 +632,7 @@ func runUndoFileRollback(root, filter string, max int) int {
 
 // createBackupBranch protects the current commit before undo changes the working history.
 func createBackupBranch(root, target string) (string, bool) {
-	branch := checkedOutBranch(root)
+	branch := git.CheckedOutBranch(root)
 	if branch == "" {
 		branch = "detached"
 	}
@@ -642,24 +642,24 @@ func createBackupBranch(root, target string) (string, bool) {
 	stamp := fmt.Sprintf("%s-%03d", now.Format("20060102-150405"), now.Nanosecond()/1_000_000)
 	name := fmt.Sprintf("undo-backup/%s-%s", stamp, branch)
 	ui.Say("DarkGray", "Creating safety backup branch: "+ui.DisplayCommand([]string{"branch", name}))
-	return name, gitpkg.Run(root, "branch", name, target)
+	return name, git.RunGit(root, "branch", name, target)
 }
 
 // undoCommitRows formats commits as choices for commit-level undo.
-func undoCommitRows(commits []commitInfo) [][]ui.Cell {
+func undoCommitRows(commits []git.Commit) [][]ui.Cell {
 	rows := make([][]ui.Cell, len(commits))
 	for i, c := range commits {
 		color := "Gray"
 		if i == 0 {
 			color = "Cyan"
 		}
-		rows[i] = []ui.Cell{{c.date.Format("2006-01-02 15:04"), color}, {c.hash, color}, {ui.Truncate(c.author, 20), color}, {ui.Truncate(c.message, 80), color}}
+		rows[i] = []ui.Cell{{c.Date.Format("2006-01-02 15:04"), color}, {c.Hash, color}, {ui.Truncate(c.Author, 20), color}, {ui.Truncate(c.Message, 80), color}}
 	}
 	return rows
 }
 
 // undoPickCommit selects a commit and reports whether the user confirmed the action.
-func undoPickCommit(commits []commitInfo, action string) (commitInfo, bool, bool) {
+func undoPickCommit(commits []git.Commit, action string) (git.Commit, bool, bool) {
 	wording := "reverse"
 	if action != "r" {
 		wording = "roll the branch back to"
@@ -667,7 +667,7 @@ func undoPickCommit(commits []commitInfo, action string) (commitInfo, bool, bool
 	a, got := ui.Prompt(fmt.Sprintf("Input the commit ID to %s, [blank] = default: 1, or 'q' to quit, and press enter", wording))
 	if !got || strings.EqualFold(strings.TrimSpace(a), "q") {
 		fmt.Println("Quit.")
-		return commitInfo{}, false, false
+		return git.Commit{}, false, false
 	}
 	a = strings.TrimSpace(a)
 	if a == "" {
@@ -676,19 +676,19 @@ func undoPickCommit(commits []commitInfo, action string) (commitInfo, bool, bool
 	id, err := strconv.Atoi(a)
 	if err != nil || id < 1 || id > len(commits) {
 		ui.ErrBlock(fmt.Sprintf("Error: Invalid commit ID '%s'. Aborting.", a))
-		return commitInfo{}, false, true
+		return git.Commit{}, false, true
 	}
 	return commits[id-1], true, false
 }
 
 // runUndoCommitFlow coordinates safety checks, backup creation, and commit-level undo.
 func runUndoCommitFlow(root string, max int) undoFlowResult {
-	branch := checkedOutBranch(root)
+	branch := git.CheckedOutBranch(root)
 	if branch == "" {
 		ui.ErrBlock("Error: Detached HEAD detected. Commit mode currently expects a branch checkout. Aborting.")
 		return undoFlowResult{code: 1}
 	}
-	commits, ok := recentCommits(root, max, "", "", nil)
+	commits, ok := git.RecentCommits(root, max, "", nil)
 	if !ok {
 		return undoFlowResult{code: 1}
 	}
@@ -732,26 +732,26 @@ func runUndoCommitFlow(root string, max int) undoFlowResult {
 	if !picked {
 		return undoFlowResult{}
 	}
-	head, headOK := gitpkg.Output(root, "rev-parse", "--short", "HEAD")
+	head, headOK := git.Git(root, "rev-parse", "--short", "HEAD")
 	if !headOK {
 		ui.ErrBlock("Error: failed to determine HEAD revision. Aborting.")
 		return undoFlowResult{code: 1}
 	}
 	head = strings.TrimSpace(head)
-	if action != "r" && chosen.hash == head {
+	if action != "r" && chosen.Hash == head {
 		ui.ErrBlock("Error: the selected commit is already HEAD; resetting to HEAD would not change the branch. Aborting.")
 		return undoFlowResult{code: 1}
 	}
-	aheadRaw, _ := gitpkg.Output(root, "rev-list", "--count", chosen.hash+"..HEAD")
+	aheadRaw, _ := git.Git(root, "rev-list", "--count", chosen.Hash+"..HEAD")
 	ahead := strings.TrimSpace(aheadRaw)
 	if action == "r" {
-		fmt.Printf("Selected commit to reverse: %s %s\n", chosen.hash, chosen.message)
+		fmt.Printf("Selected commit to reverse: %s %s\n", chosen.Hash, chosen.Message)
 	} else {
-		fmt.Printf("Selected branch rollback target: %s %s\nCommits above target: %s\n", chosen.hash, chosen.message, ahead)
+		fmt.Printf("Selected branch rollback target: %s %s\nCommits above target: %s\n", chosen.Hash, chosen.Message, ahead)
 	}
 
 	if action != "r" {
-		dirty, statusOK := readStatus(root)
+		dirty, statusOK := git.ReadStatus(root)
 		if !statusOK {
 			ui.ErrBlock("Error: failed to read git status. Aborting.")
 			return undoFlowResult{code: 1}
@@ -761,8 +761,8 @@ func runUndoCommitFlow(root string, max int) undoFlowResult {
 			fmt.Println("Commit, stash, or clean your changes first, then rerun: gitundo -Commit")
 			return undoFlowResult{code: 1}
 		}
-		if upstream := upstreamOf(root, ""); upstream != "" {
-			countRaw, countCode := gitpkg.ExitCode(root, "rev-list", "--count", chosen.hash+".."+upstream)
+		if upstream := git.UpstreamOf(root, ""); upstream != "" {
+			countRaw, countCode := git.GitCode(root, "rev-list", "--count", chosen.Hash+".."+upstream)
 			count, _ := strconv.Atoi(strings.TrimSpace(countRaw))
 			if countCode == 0 && count > 0 {
 				ui.Say("Red", fmt.Sprintf("Warning: %d commit(s) beyond your target are already on '%s'.", count, upstream))
@@ -775,7 +775,7 @@ func runUndoCommitFlow(root string, max int) undoFlowResult {
 			}
 		}
 	} else {
-		dirty, statusOK := readStatus(root)
+		dirty, statusOK := git.ReadStatus(root)
 		if !statusOK {
 			ui.ErrBlock("Error: failed to read git status. Aborting.")
 			return undoFlowResult{code: 1}
@@ -783,7 +783,7 @@ func runUndoCommitFlow(root string, max int) undoFlowResult {
 		if len(dirty) > 0 {
 			ui.Say("Yellow", fmt.Sprintf("You have uncommitted changes in %d file(s), and git revert is likely to be blocked:", len(dirty)))
 			for _, item := range dirty {
-				fmt.Println(" - " + item.path)
+				fmt.Println(" - " + item.Path)
 			}
 			choice, _ := ui.Prompt("Input 's' to stash changes and continue with revert, or 'q' to quit, and press enter")
 			choice = strings.ToLower(strings.TrimSpace(choice))
@@ -795,14 +795,14 @@ func runUndoCommitFlow(root string, max int) undoFlowResult {
 				ui.ErrBlock(fmt.Sprintf("Error: Invalid input '%s'. Aborting.", choice))
 				return undoFlowResult{code: 1}
 			}
-			if !stashPush(root, true, false, "gitundo auto-stash before revert of "+chosen.hash) {
+			if !stashPush(root, true, false, "gitundo auto-stash before revert of "+chosen.Hash) {
 				return undoFlowResult{code: 1}
 			}
 			fmt.Println("Local changes stashed. Inspect them before running git stash pop if the reverted commit touched the same files.")
 		}
-		parentList, parentOK := commitParents(root, chosen.hash)
+		parentList, parentOK := git.CommitParents(root, chosen.Hash)
 		if !parentOK || len(parentList) == 0 {
-			ui.ErrBlock(fmt.Sprintf("Error: Could not determine parent information for '%s'. Aborting.", chosen.hash))
+			ui.ErrBlock(fmt.Sprintf("Error: Could not determine parent information for '%s'. Aborting.", chosen.Hash))
 			return undoFlowResult{code: 1}
 		}
 		args := []string{"revert", "--no-edit"}
@@ -823,12 +823,12 @@ func runUndoCommitFlow(root string, max int) undoFlowResult {
 			}
 			args = append(args, "-m", strconv.Itoa(n))
 		}
-		args = append(args, chosen.hash)
+		args = append(args, chosen.Hash)
 		ui.Say("DarkGray", "Reverting commit with default git message: "+ui.DisplayCommand(args))
-		if !gitpkg.Run(root, args...) {
+		if !git.RunGit(root, args...) {
 			ui.ErrBlock("Error: Revert failed.")
 			if unmerged, _ := unmergedPaths(root); len(unmerged) > 0 {
-				fmt.Printf("Revert produced conflicts. Resolve them and run `%s`, or cancel with `%s`.\n", stepHint(gitpkg.OpRevert, gitpkg.StepContinue), stepHint(gitpkg.OpRevert, gitpkg.StepAbort))
+				fmt.Printf("Revert produced conflicts. Resolve them and run `%s`, or cancel with `%s`.\n", stepHint(git.OpRevert, git.StepContinue), stepHint(git.OpRevert, git.StepAbort))
 			} else {
 				fmt.Println("Check git status for details, then retry when ready.")
 			}
@@ -852,9 +852,9 @@ func runUndoCommitFlow(root string, max int) undoFlowResult {
 		ui.ErrBlock("Error: Failed to create safety branch. Aborting.")
 		return undoFlowResult{code: 1}
 	}
-	args := []string{"reset", "--" + mode, chosen.hash}
+	args := []string{"reset", "--" + mode, chosen.Hash}
 	ui.Say("DarkGray", "Executing reset: "+ui.DisplayCommand(args))
-	if !gitpkg.Run(root, args...) {
+	if !git.RunGit(root, args...) {
 		ui.ErrBlock(fmt.Sprintf("Error: %s reset failed. Backup branch retained: %s", strings.ToUpper(mode[:1])+mode[1:], backup))
 		fmt.Printf("Recover with: git switch %s\n", backup)
 		return undoFlowResult{code: 1}
@@ -879,7 +879,7 @@ func undoDirtyDecision(root, mode, target string) (string, string, int, bool) {
 	if mode == "FileRollback" || (mode == "FileMatch" && target == "HEAD") {
 		return mode, target, 0, true
 	}
-	entries, ok := readStatus(root)
+	entries, ok := git.ReadStatus(root)
 	if !ok {
 		ui.ErrBlock("Error: failed to read git status. Aborting.")
 		return mode, target, 1, false
@@ -889,7 +889,7 @@ func undoDirtyDecision(root, mode, target string) (string, string, int, bool) {
 	}
 	ui.Say("Yellow", fmt.Sprintf("Warning: You have uncommitted changes in %d file(s) on your current branch:", len(entries)))
 	for _, e := range entries {
-		fmt.Println(" - " + e.path)
+		fmt.Println(" - " + e.Path)
 	}
 	description := mode + " mode"
 	if mode == "FileMatch" {
@@ -960,12 +960,12 @@ func runUndo(args []string) int {
 	}
 	root := preflight()
 	if target == "" {
-		trunk := resolveTrunk(root)
-		if !trunk.ok {
-			ui.ErrBlock("Error: could not determine a trunk branch. " + trunk.err + " Specify --branch-target and try again. Aborting.")
+		trunk := git.ResolveTrunk(root)
+		if !trunk.Ok {
+			ui.ErrBlock("Error: could not determine a trunk branch. " + trunk.Err + " Specify --branch-target and try again. Aborting.")
 			return 1
 		}
-		target = trunk.remoteName
+		target = trunk.RemoteName
 	}
 	mode := "FileMatch"
 	if fileRollback {
@@ -986,7 +986,7 @@ func runUndo(args []string) int {
 		var result undoFlowResult
 		switch mode {
 		case "FileMatch":
-			if !isCommit(root, target) {
+			if !git.IsCommit(root, target) {
 				ui.ErrBlock(fmt.Sprintf("Error: Target ref '%s' does not exist. Aborting.", target))
 				return 1
 			}

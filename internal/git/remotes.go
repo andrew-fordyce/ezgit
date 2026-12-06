@@ -41,7 +41,7 @@ func parseGitRemotes(raw string) []remoteInfo {
 
 // remoteNames returns just the names, for code that only needs to recognise
 // remote-tracking refs such as "origin/main".
-func remoteNames(remotes []remoteInfo) []string {
+func RemoteNames(remotes []remoteInfo) []string {
 	names := make([]string, len(remotes))
 	for i, r := range remotes {
 		names[i] = r.name

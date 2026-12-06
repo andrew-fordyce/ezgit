@@ -12,7 +12,7 @@
 package commands
 
 import (
-	gitpkg "ezgit/internal/git"
+	"ezgit/internal/git"
 	"ezgit/internal/ui"
 	"flag"
 	"fmt"
@@ -47,15 +47,15 @@ func (t tagRequest) args() []string {
 }
 
 // showTags prints the tags table, newest first.
-func showTags(tags []gitRef, ids bool) {
+func showTags(tags []git.GitRef, ids bool) {
 	rows := make([][]ui.Cell, len(tags))
 	for i, t := range tags {
 		kind := "Lightweight"
-		if t.annotated {
+		if t.Annotated {
 			kind = "Annotated"
 		}
-		rows[i] = []ui.Cell{{t.name, "Cyan"}, {t.date.Format("2006-01-02"), "Gray"}, {shortHash(t.target), "Yellow"},
-			{kind, "DarkGray"}, {ui.Truncate(t.subject, 60), ""}}
+		rows[i] = []ui.Cell{{t.Name, "Cyan"}, {t.Date.Format("2006-01-02"), "Gray"}, {git.ShortHash(t.Target), "Yellow"},
+			{kind, "DarkGray"}, {ui.Truncate(t.Subject, 60), ""}}
 	}
 	ui.Table("Tags (newest first):", []string{"Tag", "Date", "Commit", "Type", "Message"}, rows, ids)
 }
@@ -64,7 +64,7 @@ func showTags(tags []gitRef, ids bool) {
 // by a tag ID, e.g. "d 2") to create, delete, rename or push.
 func tagMenu(root string) int {
 	ui.Say("DarkGray", "Listing tags: git for-each-ref refs/tags")
-	tags, ok := listTags(root)
+	tags, ok := git.ListTags(root)
 	if !ok {
 		ui.ErrBlock("Error: could not list the tags. Aborting.")
 		return 1
@@ -130,7 +130,7 @@ func tagMenu(root string) int {
 		ui.ErrBlock(fmt.Sprintf("Error: Invalid tag ID '%s' (1-%d). Aborting.", answer, len(tags)))
 		return 1
 	}
-	name := tags[id-1].name
+	name := tags[id-1].Name
 
 	switch letter {
 	case "d":
@@ -164,24 +164,24 @@ func createFromMenu(root string) int {
 
 // chooseTag returns the tag named, or lists the tags and asks when no name was given.
 // ok is false when there is nothing to do (code 0) or something went wrong (code 1).
-func chooseTag(root, name, doing string) (t gitRef, code int, ok bool) {
-	tags, listed := listTags(root)
+func chooseTag(root, name, doing string) (t git.GitRef, code int, ok bool) {
+	tags, listed := git.ListTags(root)
 	if !listed {
 		ui.ErrBlock("Error: could not list the tags. Aborting.")
-		return gitRef{}, 1, false
+		return git.GitRef{}, 1, false
 	}
 	if len(tags) == 0 {
 		fmt.Println("There are no tags yet, so there is nothing to " + doing + ".")
-		return gitRef{}, 0, false
+		return git.GitRef{}, 0, false
 	}
 	if name != "" {
 		for _, x := range tags {
-			if x.name == name {
+			if x.Name == name {
 				return x, 0, true
 			}
 		}
 		ui.ErrBlock(fmt.Sprintf("Error: there is no tag called '%s'. Run 'ezgit tag' to see the tags. Aborting.", name))
-		return gitRef{}, 1, false
+		return git.GitRef{}, 1, false
 	}
 	showTags(tags, true)
 	answer, got := ui.Prompt(fmt.Sprintf("Input the ID of the tag to %s, or 'q' to quit, and press enter", doing))
@@ -189,12 +189,12 @@ func chooseTag(root, name, doing string) (t gitRef, code int, ok bool) {
 	answer = strings.TrimSpace(answer)
 	if !got || answer == "" || strings.EqualFold(answer, "q") {
 		fmt.Println("Quit.")
-		return gitRef{}, 0, false
+		return git.GitRef{}, 0, false
 	}
 	id, err := strconv.Atoi(answer)
 	if err != nil || id < 1 || id > len(tags) {
 		ui.ErrBlock(fmt.Sprintf("Error: Invalid tag ID '%s'. Aborting.", answer))
-		return gitRef{}, 1, false
+		return git.GitRef{}, 1, false
 	}
 	return tags[id-1], 0, true
 }
@@ -202,14 +202,14 @@ func chooseTag(root, name, doing string) (t gitRef, code int, ok bool) {
 // tagRemote picks the remote to use: the one named with --remote, else your usual one.
 // An empty result with ok=true means the repository has no remote.
 func tagRemote(root, wanted string) (remote string, ok bool) {
-	remotes, listed := listRemotes(root)
+	remotes, listed := git.ListRemotes(root)
 	if !listed {
 		ui.ErrBlock("Error: could not list the configured remotes. Aborting.")
 		return "", false
 	}
 	if wanted != "" {
-		if !slices.Contains(remoteNames(remotes), wanted) {
-			ui.ErrBlock(fmt.Sprintf("Error: there is no remote called '%s'. Configured remotes: %s.", wanted, strings.Join(remoteNames(remotes), ", ")))
+		if !slices.Contains(git.RemoteNames(remotes), wanted) {
+			ui.ErrBlock(fmt.Sprintf("Error: there is no remote called '%s'. Configured remotes: %s.", wanted, strings.Join(git.RemoteNames(remotes), ", ")))
 			return "", false
 		}
 		return wanted, true
@@ -220,11 +220,11 @@ func tagRemote(root, wanted string) (remote string, ok bool) {
 // remoteTagID asks the server whether it has the tag, and what it points at. exists is false
 // when the server has no tag of that name; ok is false when the server couldn't be asked.
 func remoteTagID(root, remote, name string) (id string, exists, ok bool) {
-	out, ok := gitpkg.Output(root, "ls-remote", "--tags", remote, "refs/tags/"+name)
+	out, ok := git.Git(root, "ls-remote", "--tags", remote, "refs/tags/"+name)
 	if !ok {
 		return "", false, false
 	}
-	for _, line := range gitpkg.NonEmptyLines(out) {
+	for _, line := range git.NonEmptyLines(out) {
 		if fields := strings.Fields(line); len(fields) == 2 && fields[1] == "refs/tags/"+name {
 			return fields[0], true, true
 		}
@@ -239,25 +239,25 @@ func createTag(root string, req tagRequest, messageGiven bool) int {
 		ui.ErrBlock(fmt.Sprintf("Error: '%s' is the name of an ezgit tag action, so it can't be used as a tag name. Aborting.", req.name))
 		return 1
 	}
-	if _, code := gitpkg.ExitCode(root, "check-ref-format", "refs/tags/"+req.name); code != 0 || strings.HasPrefix(req.name, "-") {
+	if _, code := git.GitCode(root, "check-ref-format", "refs/tags/"+req.name); code != 0 || strings.HasPrefix(req.name, "-") {
 		ui.ErrBlock(fmt.Sprintf("Error: '%s' isn't a valid tag name (no spaces, '~', '^', ':', '?', '*' or '..'). Aborting.", req.name))
 		fmt.Println("Tags usually look like v1.0 or v2.3.1.")
 		return 1
 	}
-	if refExists(root, "refs/tags/"+req.name) {
+	if git.RefExists(root, "refs/tags/"+req.name) {
 		ui.ErrBlock(fmt.Sprintf("Error: the tag '%s' already exists. Tags are meant to never move, so pick a new name. Aborting.", req.name))
 		fmt.Println("Run 'ezgit tag' to see the existing tags.")
 		return 1
 	}
 	commit := req.commit
 	if commit == "" {
-		if readHead(root).unborn {
+		if git.ReadHead(root).Unborn {
 			ui.ErrBlock("Error: there are no commits yet, so there is nothing to tag. Make a commit first (ezgit commit). Aborting.")
 			return 1
 		}
 		commit = "HEAD"
 	}
-	summary, found := gitpkg.Output(root, "log", "-1", "--date=short", "--format=%h  %ad  %s", "--end-of-options", commit+"^{commit}")
+	summary, found := git.Git(root, "log", "-1", "--date=short", "--format=%h  %ad  %s", "--end-of-options", commit+"^{commit}")
 	if !found {
 		ui.ErrBlock(fmt.Sprintf("Error: could not find a commit called '%s'. Aborting.", commit))
 		return 1
@@ -282,7 +282,7 @@ func createTag(root string, req tagRequest, messageGiven bool) int {
 	}
 
 	ui.Say("DarkGray", "Creating the tag: "+ui.DisplayCommand(req.args()))
-	if !gitpkg.Run(root, req.args()...) {
+	if !git.RunGit(root, req.args()...) {
 		ui.ErrBlock(fmt.Sprintf("Error: Git could not create the tag '%s'. Aborting.", req.name))
 		return 1
 	}
@@ -304,31 +304,31 @@ func deleteTag(root, name, remoteFlag string) int {
 		return 1
 	}
 	fmt.Println()
-	ui.Say("Yellow", fmt.Sprintf("This deletes the tag '%s' (commit %s) from your computer.", t.name, shortHash(t.target)))
+	ui.Say("Yellow", fmt.Sprintf("This deletes the tag '%s' (commit %s) from your computer.", t.Name, git.ShortHash(t.Target)))
 	fmt.Println("No commits are deleted, only the name pointing at one.")
-	if !confirmYes(fmt.Sprintf("Delete the tag '%s'?", t.name)) {
+	if !confirmYes(fmt.Sprintf("Delete the tag '%s'?", t.Name)) {
 		fmt.Println("Quit. Nothing was changed.")
 		return 0
 	}
-	args := []string{"tag", "-d", "--", t.name}
+	args := []string{"tag", "-d", "--", t.Name}
 	ui.Say("DarkGray", "Deleting the tag: "+ui.DisplayCommand(args))
-	if !gitpkg.Run(root, args...) {
-		ui.ErrBlock(fmt.Sprintf("Error: Git could not delete the tag '%s'. Aborting.", t.name))
+	if !git.RunGit(root, args...) {
+		ui.ErrBlock(fmt.Sprintf("Error: Git could not delete the tag '%s'. Aborting.", t.Name))
 		return 1
 	}
-	ui.Say("Green", fmt.Sprintf("Deleted the tag '%s' from your computer.", t.name))
-	if t.annotated {
+	ui.Say("Green", fmt.Sprintf("Deleted the tag '%s' from your computer.", t.Name))
+	if t.Annotated {
 		fmt.Println("It was annotated, so its message and tagger are lost. A lightweight tag can be put back with:")
 	} else {
 		fmt.Println("To put it back, run:")
 	}
-	ui.Say("Magenta", fmt.Sprintf("git tag %s %s", t.name, t.target))
+	ui.Say("Magenta", fmt.Sprintf("git tag %s %s", t.Name, t.Target))
 
 	if remote == "" {
 		return 0
 	}
-	ui.Say("DarkGray", fmt.Sprintf("Checking whether '%s' also has it (this contacts the server): git ls-remote --tags %s refs/tags/%s", remote, remote, t.name))
-	_, onRemote, asked := remoteTagID(root, remote, t.name)
+	ui.Say("DarkGray", fmt.Sprintf("Checking whether '%s' also has it (this contacts the server): git ls-remote --tags %s refs/tags/%s", remote, remote, t.Name))
+	_, onRemote, asked := remoteTagID(root, remote, t.Name)
 	if !asked {
 		ui.Say("Yellow", fmt.Sprintf("Couldn't reach '%s', so only your copy was deleted.", remote))
 		return 0
@@ -337,21 +337,21 @@ func deleteTag(root, name, remoteFlag string) int {
 		return 0
 	}
 	fmt.Println()
-	ui.Say("Yellow", fmt.Sprintf("'%s' still has the tag '%s'.", remote, t.name))
+	ui.Say("Yellow", fmt.Sprintf("'%s' still has the tag '%s'.", remote, t.Name))
 	fmt.Println("Deleting it there removes it for everyone, but anyone who already fetched it keeps their copy,")
 	fmt.Println("and a release or build that was triggered by the tag isn't undone.")
-	if !confirmYes(fmt.Sprintf("Also delete '%s' from '%s'?", t.name, remote)) {
+	if !confirmYes(fmt.Sprintf("Also delete '%s' from '%s'?", t.Name, remote)) {
 		fmt.Println("Left it on the server. To delete it later, run:")
-		ui.Say("Magenta", fmt.Sprintf("git push %s --delete refs/tags/%s", remote, t.name))
+		ui.Say("Magenta", fmt.Sprintf("git push %s --delete refs/tags/%s", remote, t.Name))
 		return 0
 	}
-	del := []string{"push", remote, "--delete", "refs/tags/" + t.name}
+	del := []string{"push", remote, "--delete", "refs/tags/" + t.Name}
 	ui.Say("DarkGray", "Deleting it on the server: "+ui.DisplayCommand(del))
-	if !gitpkg.Run(root, del...) {
+	if !git.RunGit(root, del...) {
 		ui.ErrBlock(fmt.Sprintf("Error: Git could not delete the tag on '%s'. Aborting.", remote))
 		return 1
 	}
-	ui.Say("Green", fmt.Sprintf("Deleted '%s' from '%s'.", t.name, remote))
+	ui.Say("Green", fmt.Sprintf("Deleted '%s' from '%s'.", t.Name, remote))
 	return 0
 }
 
@@ -363,7 +363,7 @@ func renameTag(root, oldName, newName, remoteFlag string) int {
 		return code
 	}
 	if newName == "" {
-		answer, got := ui.Prompt(fmt.Sprintf("Input the new name for '%s', or 'q' (or blank) to quit, and press enter", t.name))
+		answer, got := ui.Prompt(fmt.Sprintf("Input the new name for '%s', or 'q' (or blank) to quit, and press enter", t.Name))
 		fmt.Println()
 		newName = strings.TrimSpace(answer)
 		if !got || newName == "" || strings.EqualFold(newName, "q") {
@@ -375,36 +375,36 @@ func renameTag(root, oldName, newName, remoteFlag string) int {
 		ui.ErrBlock(fmt.Sprintf("Error: '%s' is the name of an ezgit tag action, so it can't be used as a tag name. Aborting.", newName))
 		return 1
 	}
-	if _, c := gitpkg.ExitCode(root, "check-ref-format", "refs/tags/"+newName); c != 0 || strings.HasPrefix(newName, "-") {
+	if _, c := git.GitCode(root, "check-ref-format", "refs/tags/"+newName); c != 0 || strings.HasPrefix(newName, "-") {
 		ui.ErrBlock(fmt.Sprintf("Error: '%s' isn't a valid tag name. Aborting.", newName))
 		return 1
 	}
-	if refExists(root, "refs/tags/"+newName) {
+	if git.RefExists(root, "refs/tags/"+newName) {
 		ui.ErrBlock(fmt.Sprintf("Error: the tag '%s' already exists. Aborting.", newName))
 		return 1
 	}
 
-	req := tagRequest{name: newName, commit: t.target}
-	if t.annotated {
-		msg, _ := gitpkg.Output(root, "for-each-ref", "--format=%(contents)", "refs/tags/"+t.name)
+	req := tagRequest{name: newName, commit: t.Target}
+	if t.Annotated {
+		msg, _ := git.Git(root, "for-each-ref", "--format=%(contents)", "refs/tags/"+t.Name)
 		req.message = strings.TrimSpace(msg)
 		if req.message == "" {
-			req.message = t.subject
+			req.message = t.Subject
 		}
 	}
 	ui.Say("DarkGray", "Creating the new name: "+ui.DisplayCommand(req.args()))
-	if !gitpkg.Run(root, req.args()...) {
+	if !git.RunGit(root, req.args()...) {
 		ui.ErrBlock(fmt.Sprintf("Error: Git could not create '%s'. Nothing was changed. Aborting.", newName))
 		return 1
 	}
-	del := []string{"tag", "-d", "--", t.name}
+	del := []string{"tag", "-d", "--", t.Name}
 	ui.Say("DarkGray", "Removing the old name: "+ui.DisplayCommand(del))
-	if !gitpkg.Run(root, del...) {
-		ui.ErrBlock(fmt.Sprintf("Error: '%s' was created, but Git could not delete '%s'. Delete it with: ezgit tag delete %s", newName, t.name, t.name))
+	if !git.RunGit(root, del...) {
+		ui.ErrBlock(fmt.Sprintf("Error: '%s' was created, but Git could not delete '%s'. Delete it with: ezgit tag delete %s", newName, t.Name, t.Name))
 		return 1
 	}
-	ui.Say("Green", fmt.Sprintf("Renamed '%s' to '%s' (still on commit %s).", t.name, newName, shortHash(t.target)))
-	if t.annotated {
+	ui.Say("Green", fmt.Sprintf("Renamed '%s' to '%s' (still on commit %s).", t.Name, newName, git.ShortHash(t.Target)))
+	if t.Annotated {
 		fmt.Println("It's annotated, so it was recreated with the same message but a new tagger and date.")
 	}
 
@@ -412,10 +412,10 @@ func renameTag(root, oldName, newName, remoteFlag string) int {
 	if !ok || remote == "" {
 		return 0
 	}
-	if _, onRemote, asked := remoteTagID(root, remote, t.name); asked && onRemote {
+	if _, onRemote, asked := remoteTagID(root, remote, t.Name); asked && onRemote {
 		fmt.Println()
-		ui.Say("Yellow", fmt.Sprintf("'%s' still has the old name '%s'. Renaming here doesn't change the server. To finish, run:", remote, t.name))
-		ui.Say("Magenta", fmt.Sprintf("git push %s --delete refs/tags/%s", remote, t.name))
+		ui.Say("Yellow", fmt.Sprintf("'%s' still has the old name '%s'. Renaming here doesn't change the server. To finish, run:", remote, t.Name))
+		ui.Say("Magenta", fmt.Sprintf("git push %s --delete refs/tags/%s", remote, t.Name))
 		ui.Say("Magenta", "ezgit tag push "+newName)
 	}
 	return 0
@@ -437,36 +437,36 @@ func pushTag(root, name, remoteFlag string) int {
 		ui.Say("Magenta", "ezgit remote add origin <URL>")
 		return 1
 	}
-	ui.Say("DarkGray", fmt.Sprintf("Checking what '%s' has (this contacts the server): git ls-remote --tags %s refs/tags/%s", remote, remote, t.name))
-	theirs, onRemote, asked := remoteTagID(root, remote, t.name)
+	ui.Say("DarkGray", fmt.Sprintf("Checking what '%s' has (this contacts the server): git ls-remote --tags %s refs/tags/%s", remote, remote, t.Name))
+	theirs, onRemote, asked := remoteTagID(root, remote, t.Name)
 	if !asked {
 		ui.ErrBlock(fmt.Sprintf("Error: could not reach '%s'. Check your connection and access. Aborting.", remote))
 		return 1
 	}
 	if onRemote {
-		ours, _ := gitpkg.Output(root, "rev-parse", "refs/tags/"+t.name)
+		ours, _ := git.Git(root, "rev-parse", "refs/tags/"+t.Name)
 		if strings.TrimSpace(ours) == theirs {
-			ui.Say("Green", fmt.Sprintf("'%s' already has the tag '%s', pointing at the same place. Nothing to do.", remote, t.name))
+			ui.Say("Green", fmt.Sprintf("'%s' already has the tag '%s', pointing at the same place. Nothing to do.", remote, t.Name))
 			return 0
 		}
-		ui.ErrBlock(fmt.Sprintf("Error: '%s' already has a tag called '%s' that points at a different commit. Tags are meant never to move, so ezgit won't overwrite it. Aborting.", remote, t.name))
+		ui.ErrBlock(fmt.Sprintf("Error: '%s' already has a tag called '%s' that points at a different commit. Tags are meant never to move, so ezgit won't overwrite it. Aborting.", remote, t.Name))
 		fmt.Println("Pick a new name for yours (ezgit tag rename), or delete the one on the server first.")
 		return 1
 	}
 
 	fmt.Println()
-	fmt.Printf("This uploads the tag '%s' (commit %s) to '%s'. Other tags are not sent.\n", t.name, shortHash(t.target), remote)
-	if !confirmYes(fmt.Sprintf("Push the tag '%s' to '%s'?", t.name, remote)) {
+	fmt.Printf("This uploads the tag '%s' (commit %s) to '%s'. Other tags are not sent.\n", t.Name, git.ShortHash(t.Target), remote)
+	if !confirmYes(fmt.Sprintf("Push the tag '%s' to '%s'?", t.Name, remote)) {
 		fmt.Println("Quit. Nothing was uploaded.")
 		return 0
 	}
-	args := []string{"push", remote, "refs/tags/" + t.name}
+	args := []string{"push", remote, "refs/tags/" + t.Name}
 	ui.Say("DarkGray", "Pushing the tag: "+ui.DisplayCommand(args))
-	if !gitpkg.Run(root, args...) {
+	if !git.RunGit(root, args...) {
 		ui.ErrBlock(fmt.Sprintf("Error: Git could not push the tag to '%s'. Aborting.", remote))
 		return 1
 	}
-	ui.Say("Green", fmt.Sprintf("Pushed the tag '%s' to '%s'.", t.name, remote))
+	ui.Say("Green", fmt.Sprintf("Pushed the tag '%s' to '%s'.", t.Name, remote))
 	fmt.Println("If '" + remote + "' builds or releases when a tag arrives, that will start now.")
 	return 0
 }
