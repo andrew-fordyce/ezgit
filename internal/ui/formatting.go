@@ -52,7 +52,7 @@ func Describe(code string) (label, color string) {
 	return "Changed", "Gray"
 }
 
-func elapsed(t time.Time) string {
+func Elapsed(t time.Time) string {
 	d := time.Since(t)
 	switch {
 	case d.Minutes() < 1:

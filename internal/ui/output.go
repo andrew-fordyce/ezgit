@@ -30,7 +30,7 @@ func Say(color, s string)       { fmt.Println(Paint(color, s)) }
 func SayInline(color, s string) { fmt.Print(Paint(color, s)) }
 
 // pad right-pads s with spaces to the given width, counting characters rather than bytes.
-func pad(s string, width int) string {
+func Pad(s string, width int) string {
 	if n := utf8.RuneCountInString(s); n < width {
 		return s + strings.Repeat(" ", width-n)
 	}
