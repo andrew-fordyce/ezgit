@@ -54,8 +54,8 @@ func remoteNames(remotes []remoteInfo) []string {
 // listRemotes reads the configured remotes and their URLs. An empty list is
 // normal for a repository that has never been pushed; ok is false only when
 // Git could not list the remotes at all.
-func listRemotes(root string) (remotes []remoteInfo, ok bool) {
-	out, ok := git(root, "remote", "-v")
+func ListRemotes(root string) (remotes []remoteInfo, ok bool) {
+	out, ok := Git(root, "remote", "-v")
 	if !ok {
 		return nil, false
 	}
