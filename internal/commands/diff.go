@@ -17,7 +17,7 @@
 package commands
 
 import (
-	gitpkg "ezgit/internal/git"
+	"ezgit/internal/git"
 	"ezgit/internal/ui"
 	"fmt"
 	"math"
@@ -44,13 +44,13 @@ func diffLike(s, filter string) bool {
 }
 
 // filterDiffFiles keeps files whose name or folder matches the text filter (PowerShell -like "*filter*").
-func filterDiffFiles(files []fileDelta, filter string) []fileDelta {
+func filterDiffFiles(files []git.FileDelta, filter string) []git.FileDelta {
 	if strings.TrimSpace(filter) == "" {
 		return files
 	}
-	var out []fileDelta
+	var out []git.FileDelta
 	for _, f := range files {
-		name, dir := diffSplitPath(f.path)
+		name, dir := diffSplitPath(f.Path)
 		if diffLike(name, filter) || diffLike(dir, filter) {
 			out = append(out, f)
 		}
@@ -77,21 +77,21 @@ func diffHunks(raw string) {
 // diffSuggestions lists comparison points that actually resolve in this repo, as "ref (why)" strings.
 func diffSuggestions(root string) []string {
 	abbrev := func(ref string) string {
-		out, ok := gitpkg.Output(root, "rev-parse", "--abbrev-ref", ref)
+		out, ok := git.Git(root, "rev-parse", "--abbrev-ref", ref)
 		if !ok {
 			return ""
 		}
 		return strings.TrimSpace(out)
 	}
 	trunk := ""
-	if t := resolveTrunk(root); t.ok {
-		trunk = t.remoteName
+	if t := git.ResolveTrunk(root); t.Ok {
+		trunk = t.RemoteName
 	}
 	parent := ""
-	if refExists(root, "HEAD~1") {
+	if git.RefExists(root, "HEAD~1") {
 		parent = "HEAD~1"
 	}
-	tag, _ := gitpkg.Output(root, "describe", "--tags", "--abbrev=0")
+	tag, _ := git.Git(root, "describe", "--tags", "--abbrev=0")
 	candidates := []struct{ ref, why string }{
 		{trunk, "trunk"},
 		{abbrev("@{u}"), "upstream"},
@@ -144,7 +144,7 @@ func diffShortName(root, rev string) string {
 	if !isHash {
 		return rev
 	}
-	if out, ok := gitpkg.Output(root, "rev-parse", "--short", rev); ok && strings.TrimSpace(out) != "" {
+	if out, ok := git.Git(root, "rev-parse", "--short", rev); ok && strings.TrimSpace(out) != "" {
 		return strings.TrimSpace(out)
 	}
 	return rev
@@ -173,7 +173,7 @@ func diffCommitRange(text string) (from, to string, ok bool) {
 // diffPickCommits lists recent commits and asks for the two to compare: first the older ("from")
 // one, then the newer ("to") one. ok is false if the person quit or git failed (code says which).
 func diffPickCommits(root string, count int) (from, to string, code int, ok bool) {
-	commits, good := recentCommits(root, count, "Recent commits:", "", nil)
+	commits, good := git.RecentCommits(root, count, "", nil)
 	if !good {
 		return "", "", 1, false
 	}
@@ -197,7 +197,7 @@ func diffPickCommits(root string, count int) (from, to string, code int, ok bool
 	if !picked {
 		return "", "", diffPickQuit(reason), false
 	}
-	return commits[fromIndex].hash, commits[toIndex].hash, 0, true
+	return commits[fromIndex].Hash, commits[toIndex].Hash, 0, true
 }
 
 // diffPickQuit explains why a commit pick stopped. A blank reason means the person chose to quit.
@@ -237,23 +237,23 @@ func diffComparisonFor(working, direct bool, target string) diffComparison {
 
 // diffDiscover lists the tracked changes for the comparison and the untracked files. A branch comparison
 // also overlays local changes (vs HEAD); as in the PowerShell version the later (local) status wins.
-func diffDiscover(root string, cmp diffComparison, working bool) (tracked []fileDelta, untracked []string) {
+func diffDiscover(root string, cmp diffComparison, working bool) (tracked []git.FileDelta, untracked []string) {
 	ui.Say("DarkGray", "Discovering changed files: git diff "+cmp.text+" --name-status")
-	raw, _ := gitpkg.Output(root, append([]string{"diff", "--name-status", "-z"}, cmp.scope...)...)
-	files := parseGitNameStatusZ(raw)
+	raw, _ := git.Git(root, append([]string{"diff", "--name-status", "-z"}, cmp.scope...)...)
+	files := git.ParseGitNameStatusZ(raw)
 	if !working && !cmp.commits {
 		ui.Say("DarkGray", "Discovering local changes: git diff HEAD --name-status")
-		local, _ := gitpkg.Output(root, "diff", "--name-status", "-z", "HEAD")
-		files = append(files, parseGitNameStatusZ(local)...)
+		local, _ := git.Git(root, "diff", "--name-status", "-z", "HEAD")
+		files = append(files, git.ParseGitNameStatusZ(local)...)
 	}
 	index := map[string]int{}
 	for _, f := range files {
-		if i, ok := index[norm(f.path)]; ok {
-			tracked[i].code = f.code
+		if i, ok := index[ui.Norm(f.path)]; ok {
+			tracked[i].Code = f.code
 			continue
 		}
-		index[norm(f.path)] = len(tracked)
-		tracked = append(tracked, fileDelta{code: f.code, path: f.path, orig: f.orig})
+		index[ui.Norm(f.path)] = len(tracked)
+		tracked = append(tracked, git.FileDelta{Code: f.code, Path: f.path, Orig: f.orig})
 	}
 	// staged changes are all tracked: a new file only counts once it has been staged. Two commits
 	// are both saved snapshots, so a file that only exists in your working folder can't differ between them.
@@ -261,7 +261,7 @@ func diffDiscover(root string, cmp diffComparison, working bool) (tracked []file
 		return tracked, nil
 	}
 	ui.Say("DarkGray", "Discovering untracked files: git ls-files --others --exclude-standard")
-	out, _ := gitpkg.Output(root, "ls-files", "--others", "--exclude-standard", "-z")
+	out, _ := git.Git(root, "ls-files", "--others", "--exclude-standard", "-z")
 	for _, p := range strings.Split(out, "\x00") {
 		if strings.TrimSpace(p) != "" {
 			untracked = append(untracked, p)
@@ -289,7 +289,7 @@ func diffLatestDates(raw string) map[string]time.Time {
 		if current.IsZero() {
 			continue
 		}
-		key := norm(strings.ReplaceAll(line, "\\", "/"))
+		key := ui.Norm(strings.ReplaceAll(line, "\\", "/"))
 		if _, seen := dates[key]; !seen {
 			dates[key] = current
 		}
@@ -299,100 +299,100 @@ func diffLatestDates(raw string) map[string]time.Time {
 
 // diffDecorate fills in the line counts, dates and display fields. Commit dates come from the log range;
 // uncommitted mode (or a file with no commit in range) uses the file's mtime, or now for a deleted file.
-func diffDecorate(root string, files []fileDelta, untracked []string, cmp diffComparison, working, quiet bool) {
+func diffDecorate(root string, files []git.FileDelta, untracked []string, cmp diffComparison, working, quiet bool) {
 	note := func(s string) {
 		if !quiet {
 			ui.Say("DarkGray", s)
 		}
 	}
-	stats := map[string]fileDelta{}
+	stats := map[string]git.FileDelta{}
 	note("Retrieving line-change volume: git diff " + cmp.text + " --numstat")
-	raw, _ := gitpkg.Output(root, append([]string{"diff", "--numstat", "-z"}, cmp.scope...)...)
-	for _, d := range parseGitNumstatZ(raw) {
-		stats[norm(d.path)] = d
+	raw, _ := git.Git(root, append([]string{"diff", "--numstat", "-z"}, cmp.scope...)...)
+	for _, d := range git.ParseGitNumstatZ(raw) {
+		stats[ui.Norm(d.path)] = d
 	}
 	if !working && !cmp.commits {
 		note("Retrieving local line-change volume: git diff HEAD --numstat")
-		local, _ := gitpkg.Output(root, "diff", "--numstat", "-z", "HEAD")
-		for _, d := range parseGitNumstatZ(local) {
-			stats[norm(d.path)] = d
+		local, _ := git.Git(root, "diff", "--numstat", "-z", "HEAD")
+		for _, d := range git.ParseGitNumstatZ(local) {
+			stats[ui.Norm(d.path)] = d
 		}
 	}
 	// untracked files have no diff against the branch, so measure each against an empty file (exit code 1
 	// just means "different")
 	isUntracked := map[string]bool{}
 	for _, p := range untracked {
-		isUntracked[norm(p)] = true
+		isUntracked[ui.Norm(p)] = true
 	}
 	for _, f := range files {
-		if !isUntracked[norm(f.path)] {
+		if !isUntracked[ui.Norm(f.Path)] {
 			continue
 		}
-		if d, ok := untrackedNumstat(root, f.path); ok {
-			stats[norm(f.path)] = d
+		if d, ok := git.UntrackedNumstat(root, f.Path); ok {
+			stats[ui.Norm(f.Path)] = d
 		}
 	}
 	dates := map[string]time.Time{}
 	if !working {
 		note("Retrieving commit history: git log " + strings.Join(cmp.logArgs, " ") + ` --format="__DATE__%aI" --name-only`)
 		logArgs := append([]string{"-c", "core.quotePath=false", "log"}, cmp.logArgs...)
-		out, _ := gitpkg.Output(root, append(logArgs, "--format=__DATE__%aI", "--name-only")...)
+		out, _ := git.Git(root, append(logArgs, "--format=__DATE__%aI", "--name-only")...)
 		dates = diffLatestDates(out)
 	}
 	for i := range files {
 		f := &files[i]
-		key := norm(f.path)
+		key := ui.Norm(f.Path)
 		if d, ok := stats[key]; ok {
-			f.ins, f.del, f.binary = d.ins, d.del, d.binary
+			f.Ins, f.Del, f.Binary = d.Ins, d.Del, d.Binary
 		}
-		f.fileName, f.dir = diffSplitPath(f.path)
-		info, statErr := os.Stat(root + string(os.PathSeparator) + f.path)
-		if f.code == "" {
-			f.code = "M"
+		f.FileName, f.Dir = diffSplitPath(f.Path)
+		info, statErr := os.Stat(root + string(os.PathSeparator) + f.Path)
+		if f.Code == "" {
+			f.Code = "M"
 			if statErr != nil {
-				f.code = "D"
+				f.Code = "D"
 			}
 		}
-		f.status, f.statusColor = nameStatus(f.code)
+		f.Status, f.StatusColor = ui.NameStatus(f.Code)
 		switch d, ok := dates[key]; {
 		case ok:
-			f.date = d
+			f.Date = d
 		case statErr == nil:
-			f.date = info.ModTime()
+			f.Date = info.ModTime()
 		default:
-			f.date = time.Now()
+			f.Date = time.Now()
 		}
 	}
 }
 
 // diffSortFiles orders files by folder then name (case-insensitively), so IDs are stable.
-func diffSortFiles(files []fileDelta) {
+func diffSortFiles(files []git.FileDelta) {
 	sort.SliceStable(files, func(i, j int) bool {
-		a, b := strings.ToLower(files[i].dir), strings.ToLower(files[j].dir)
+		a, b := strings.ToLower(files[i].Dir), strings.ToLower(files[j].Dir)
 		if a != b {
 			return a < b
 		}
-		return strings.ToLower(files[i].fileName) < strings.ToLower(files[j].fileName)
+		return strings.ToLower(files[i].FileName) < strings.ToLower(files[j].FileName)
 	})
 }
 
 // diffLatest returns the newest known change date among the displayed files.
-func diffLatest(files []fileDelta) time.Time {
+func diffLatest(files []git.FileDelta) time.Time {
 	var latest time.Time
 	for _, f := range files {
-		if f.date.After(latest) {
-			latest = f.date
+		if f.Date.After(latest) {
+			latest = f.Date
 		}
 	}
 	return latest
 }
 
 // diffDefaultIndices is the blank-input default: every file sharing the most recent date.
-func diffDefaultIndices(files []fileDelta) []string {
+func diffDefaultIndices(files []git.FileDelta) []string {
 	latest := diffLatest(files)
 	var out []string
 	for i, f := range files {
-		if f.date.Equal(latest) {
+		if f.Date.Equal(latest) {
 			out = append(out, strconv.Itoa(i+1))
 		}
 	}
@@ -412,7 +412,7 @@ func diffVolumeBar(ins, del, binaries, maxVolume, width int) (insLen, delLen, bi
 }
 
 // diffPathTable prints the compact path summary before individual file details.
-func diffPathTable(files []fileDelta, cmp diffComparison) {
+func diffPathTable(files []git.FileDelta, cmp diffComparison) {
 	const dateW, barW = 19, 20
 	type group struct {
 		name                    string
@@ -423,22 +423,22 @@ func diffPathTable(files []fileDelta, cmp diffComparison) {
 	byName := map[string]*group{}
 	pathW := 12
 	for _, f := range files {
-		g := byName[f.dir]
+		g := byName[f.Dir]
 		if g == nil {
-			g = &group{name: f.dir}
-			byName[f.dir] = g
+			g = &group{name: f.Dir}
+			byName[f.Dir] = g
 			groups = append(groups, g)
 		}
 		g.count++
-		g.ins += f.ins
-		g.del += f.del
-		if f.binary {
+		g.ins += f.Ins
+		g.del += f.Del
+		if f.Binary {
 			g.binary++
 		}
-		if f.date.After(g.latest) {
-			g.latest = f.date
+		if f.Date.After(g.latest) {
+			g.latest = f.Date
 		}
-		pathW = max(pathW, utf8.RuneCountInString(f.dir))
+		pathW = max(pathW, utf8.RuneCountInString(f.Dir))
 	}
 	sort.SliceStable(groups, func(i, j int) bool { return strings.ToLower(groups[i].name) < strings.ToLower(groups[j].name) })
 	maxVolume := 0
@@ -459,7 +459,7 @@ func diffPathTable(files []fileDelta, cmp diffComparison) {
 		if g.latest.Equal(overall) {
 			color = "Cyan"
 		}
-		ui.SayInline(color, ui.Pad(g.latest.Format(logDateLayout), dateW)+"   ")
+		ui.SayInline(color, ui.Pad(g.latest.Format(git.LogDateLayout), dateW)+"   ")
 		fmt.Print(ui.Pad(g.name, pathW) + "   " + ui.Pad(strconv.Itoa(g.count), 8) + "   ")
 		insLen, delLen, binLen := diffVolumeBar(g.ins, g.del, g.binary, maxVolume, barW)
 		ui.SayInline("Green", strings.Repeat("█", insLen+binLen))
@@ -470,20 +470,20 @@ func diffPathTable(files []fileDelta, cmp diffComparison) {
 }
 
 // diffFileTable prints additions, deletions, and status for each changed file.
-func diffFileTable(files []fileDelta, cmp diffComparison) {
+func diffFileTable(files []git.FileDelta, cmp diffComparison) {
 	overall := diffLatest(files)
 	rows := make([][]ui.Cell, len(files))
 	for i, f := range files {
 		dateColor := "Gray"
-		if f.date.Equal(overall) {
+		if f.Date.Equal(overall) {
 			dateColor = "Cyan"
 		}
-		plus, minus := strconv.Itoa(f.ins), strconv.Itoa(f.del)
-		if f.binary {
+		plus, minus := strconv.Itoa(f.Ins), strconv.Itoa(f.Del)
+		if f.Binary {
 			plus, minus = "-", "-"
 		}
-		rows[i] = []ui.Cell{{f.status, f.statusColor}, {f.date.Format(logDateLayout), dateColor}, {f.fileName, ""},
-			{plus, "DarkGray"}, {minus, "DarkGray"}, {f.dir, ""}}
+		rows[i] = []ui.Cell{{f.Status, f.StatusColor}, {f.Date.Format(git.LogDateLayout), dateColor}, {f.FileName, ""},
+			{plus, "DarkGray"}, {minus, "DarkGray"}, {f.Dir, ""}}
 	}
 	ui.Table(cmp.title+" by file:", []string{"Status", cmp.dateHeader, "File Name", "+", "-", "Path"}, rows, true)
 }
@@ -504,7 +504,7 @@ func diffReadComparison(root string, suggestions []string) (status string, worki
 	case choice == "HEAD":
 		return "change", true, ""
 	}
-	if !isCommit(root, choice) {
+	if !git.IsCommit(root, choice) {
 		ui.ErrBlock(fmt.Sprintf("Error: '%s' does not resolve to a commit. Aborting.", choice))
 		return "error", false, ""
 	}
@@ -513,52 +513,52 @@ func diffReadComparison(root string, suggestions []string) (status string, worki
 
 // diffReview runs git diff for each selected file, echoing the real command first. A file with local
 // changes is diffed vs HEAD; an untracked file against an empty file.
-func diffReview(root string, files []fileDelta, cmp diffComparison, working bool) int {
+func diffReview(root string, files []git.FileDelta, cmp diffComparison, working bool) int {
 	fmt.Println()
 	fmt.Printf("Executing git diff for %d file(s)\n", len(files))
 	fmt.Println()
 	failed := 0
 	for i, f := range files {
-		label := "Git diff for: " + f.fileName
+		label := "Git diff for: " + f.FileName
 		bar := strings.Repeat("-", max(80, utf8.RuneCountInString(label)))
 		// local edits only matter when one end of the comparison is your working folder
 		local := ""
 		if !cmp.commits {
-			ui.Say("DarkGray", fmt.Sprintf("Checking for unsaved/staged changes in file %d of %d: git status -- \"%s\"", i+1, len(files), f.path))
-			local, _ = gitpkg.Output(root, "status", "--porcelain", "--", f.path)
+			ui.Say("DarkGray", fmt.Sprintf("Checking for unsaved/staged changes in file %d of %d: git status -- \"%s\"", i+1, len(files), f.Path))
+			local, _ = git.Git(root, "status", "--porcelain", "--", f.Path)
 		}
 		var args []string
 		var note string
 		switch {
 		case cmp.commits:
-			args = append(append([]string{"diff"}, cmp.scope...), "--", f.path)
+			args = append(append([]string{"diff"}, cmp.scope...), "--", f.Path)
 			note = "Showing the differences between the two commits"
 		case cmp.staged:
 			// only what's staged, even if the file has more (unstaged) edits on top
-			args = []string{"diff", "--cached", "--", f.path}
+			args = []string{"diff", "--cached", "--", f.Path}
 			note = "Showing staged changes vs last commit"
 		case strings.HasPrefix(strings.TrimSpace(local), "??"):
-			args = []string{"diff", "--no-index", "--", "/dev/null", f.path}
+			args = []string{"diff", "--no-index", "--", "/dev/null", f.Path}
 			note = "New untracked file, showing its full contents as an addition"
 		case strings.TrimSpace(local) != "":
-			args = []string{"diff", "HEAD", "--", f.path}
+			args = []string{"diff", "HEAD", "--", f.Path}
 			note = "Showing local modifications vs last commit"
 			if !working {
 				ui.Say("Yellow", "Warning: Unsaved/staged changes detected, falling back to diff vs HEAD instead of vs the branch target")
 			}
 		default:
-			args = append(append([]string{"diff"}, cmp.scope...), "--", f.path)
+			args = append(append([]string{"diff"}, cmp.scope...), "--", f.Path)
 			note = "No unsaved/staged changes, showing comparison"
 		}
-		ui.Say("DarkGray", note+": git "+strings.Join(args[:len(args)-1], " ")+" \""+f.path+"\"")
+		ui.Say("DarkGray", note+": git "+strings.Join(args[:len(args)-1], " ")+" \""+f.Path+"\"")
 		ui.Say("DarkGray", bar)
 		fmt.Println(label)
 		ui.Say("DarkGray", bar)
-		out, exit := gitpkg.ExitCode(root, append([]string{"-c", "color.diff=always"}, args...)...)
+		out, exit := git.GitCode(root, append([]string{"-c", "color.diff=always"}, args...)...)
 		// --no-index exits 1 when the files differ, which is the expected result for an untracked file
 		if exit != 0 && !(args[1] == "--no-index" && exit == 1) {
 			failed++
-			ui.Say("Red", fmt.Sprintf("Error: git diff failed for '%s'.", f.path))
+			ui.Say("Red", fmt.Sprintf("Error: git diff failed for '%s'.", f.Path))
 		}
 		diffHunks(out)
 		ui.Say("DarkGray", bar)
@@ -631,7 +631,7 @@ func runDiff(args []string) int {
 	if commitsMode {
 		// ^{commit} accepts anything that leads to a commit (a hash, branch, tag, HEAD~2) and nothing else
 		for _, rev := range []string{fromCommit, toCommit} {
-			if !isCommit(root, rev) {
+			if !git.IsCommit(root, rev) {
 				ui.ErrBlock(fmt.Sprintf("Error: could not find a commit called '%s'. Check the hash, branch or tag name (ezgit log lists commits). Aborting.", rev))
 				return 1
 			}
@@ -648,22 +648,22 @@ func runDiff(args []string) int {
 	working := staged // staged mode is a kind of "uncommitted changes" view: compared with HEAD
 	if !explicit {
 		ui.Say("DarkGray", "Checking working tree status: git status --porcelain")
-		if s, _ := gitpkg.Output(root, "status", "--porcelain"); strings.TrimSpace(s) != "" {
+		if s, _ := git.Git(root, "status", "--porcelain"); strings.TrimSpace(s) != "" {
 			working, includeUntracked = true, true
 		}
 	}
 	if !working && target == "" && !commitsMode {
-		t := resolveTrunk(root)
-		if !t.ok {
-			ui.ErrBlock("Error: could not determine a trunk branch. " + t.err + " Specify a branch target and try again. Aborting.")
+		t := git.ResolveTrunk(root)
+		if !t.Ok {
+			ui.ErrBlock("Error: could not determine a trunk branch. " + t.Err + " Specify a branch target and try again. Aborting.")
 			return 1
 		}
-		target = t.remoteName
+		target = t.RemoteName
 	}
 
 	var (
 		cmp         diffComparison
-		tracked     []fileDelta
+		tracked     []git.FileDelta
 		untracked   []string
 		suggestions []string
 	)
@@ -675,7 +675,7 @@ func runDiff(args []string) int {
 				// need a fetch function here
 			}
 			if !working && !commitsMode {
-				if !isCommit(root, target) {
+				if !git.IsCommit(root, target) {
 					ui.ErrBlock(fmt.Sprintf("Error: Branch target '%s' does not exist. Aborting.", target))
 					return 1
 				}
@@ -701,10 +701,10 @@ func runDiff(args []string) int {
 			tracked, untracked = diffDiscover(root, cmp, working)
 		}
 
-		files := append([]fileDelta(nil), tracked...)
+		files := append([]git.FileDelta(nil), tracked...)
 		if includeUntracked {
 			for _, p := range untracked {
-				files = append(files, fileDelta{code: "A", path: p})
+				files = append(files, git.FileDelta{Code: "A", Path: p})
 			}
 		}
 		hidden := !includeUntracked && len(untracked) > 0
@@ -816,7 +816,7 @@ func runDiff(args []string) int {
 			return 1
 		}
 
-		var selected []fileDelta
+		var selected []git.FileDelta
 		switch {
 		case command == "a":
 			selected = files
@@ -826,7 +826,7 @@ func runDiff(args []string) int {
 				selected = append(selected, files[n-1])
 			}
 		default:
-			ids, reason := resolveSelection(selection, len(files))
+			ids, reason := ui.ResolveSelection(selection, len(files))
 			if reason != "" {
 				ui.Say("Red", "Error: "+reason+" Aborting.")
 				fmt.Println()
