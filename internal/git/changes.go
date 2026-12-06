@@ -25,8 +25,8 @@ type fileStats struct {
 // display or action-specific fields without duplicating this core data.
 type FileChange struct {
 	GitPath
-	Code, state string
-	untracked   bool
+	Code, State string
+	Untracked   bool
 	Modified    time.Time
 	Stats       fileStats
 }

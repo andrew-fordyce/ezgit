@@ -14,7 +14,7 @@ type Entry struct {
 // statusRecord is one record from Git's porcelain status output, including
 // the original path Git supplies for renames and copies.
 type statusRecord struct {
-	code, path, orig string
+	Code, Path, Orig string
 }
 
 // ---------- git status parsing ----------
@@ -56,7 +56,7 @@ func ReadStatus(root string) (entries []Entry, ok bool) {
 // parseGitStatusZ parses NUL-delimited `git status --porcelain=v1 -z` output.
 // Keeping this parser separate from table rows lets add, unstage, stash, and
 // status all agree on rename and copy handling.
-func parseGitStatusZ(raw string) []statusRecord {
+func ParseGitStatusZ(raw string) []statusRecord {
 	fields := strings.Split(raw, "\x00")
 	var out []statusRecord
 	for i := 0; i < len(fields); i++ {
