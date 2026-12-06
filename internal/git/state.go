@@ -14,32 +14,32 @@ import (
 //   - Detached: branch is empty and detached is true (e.g. after checking out a commit or tag).
 //   - Unborn: a brand-new repository whose branch has no commits yet, so hash is empty.
 type HeadState struct {
-	branch   string
+	Branch   string
 	hash     string // full hash of the checked-out commit
-	detached bool
+	Detached bool
 	Unborn   bool
 }
 
 // checkedOutBranch returns the checked-out branch name, or "" when HEAD is detached. It is the
 // cheap, single-call version of readHead for code that only needs the name.
-func checkedOutBranch(root string) string {
+func CheckedOutBranch(root string) string {
 	out, _ := Git(root, "symbolic-ref", "--quiet", "--short", "HEAD")
 	return strings.TrimSpace(out)
 }
 
 // readHead reports the branch, commit, and detached/unborn state of HEAD.
-func ReadHead(root string) headState {
-	var h headState
+func ReadHead(root string) HeadState {
+	var h HeadState
 	// symbolic-ref only succeeds when HEAD names a branch.
 	if out, ok := Git(root, "symbolic-ref", "--quiet", "--short", "HEAD"); ok {
-		h.branch = strings.TrimSpace(out)
+		h.Branch = strings.TrimSpace(out)
 	} else {
-		h.detached = true
+		h.Detached = true
 	}
 	if out, ok := Git(root, "rev-parse", "--quiet", "--verify", "HEAD^{commit}"); ok {
 		h.hash = strings.TrimSpace(out)
 	}
-	h.unborn = h.hash == "" && !h.detached
+	h.Unborn = h.hash == "" && !h.Detached
 	return h
 }
 
@@ -65,7 +65,7 @@ func (t trackingInfo) remote() string {
 
 // upstreamOf returns the upstream of branch ("" means the current branch), or "" when the
 // branch tracks nothing.
-func upstreamOf(root, branch string) string {
+func UpstreamOf(root, branch string) string {
 	out, ok := Git(root, "rev-parse", "--abbrev-ref", branch+"@{u}")
 	if !ok {
 		return ""
@@ -88,7 +88,7 @@ func parseLeftRightCounts(out string) (left, right int, ok bool) {
 // aheadBehind counts the commits only on local (ahead) and only on upstream (behind). It uses
 // remote-tracking refs as they were at the last fetch.
 func aheadBehind(root, local, upstream string) (ahead, behind int, ok bool) {
-	out, ok := git(root, "rev-list", "--left-right", "--count", local+"..."+upstream)
+	out, ok := Git(root, "rev-list", "--left-right", "--count", local+"..."+upstream)
 	if !ok {
 		return 0, 0, false
 	}
@@ -97,16 +97,16 @@ func aheadBehind(root, local, upstream string) (ahead, behind int, ok bool) {
 
 // mergeBase returns the newest commit that a and b both contain: the point where they split
 // apart. Rebase replays the commits after it, and merge previews the changes since it. ok is
-// false when git failed or the two have no history in common.
+// false when Git failed or the two have no history in common.
 func mergeBase(root, a, b string) (hash string, ok bool) {
-	out, ok := git(root, "merge-base", a, b)
+	out, ok := Git(root, "merge-base", a, b)
 	hash = strings.TrimSpace(out)
 	return hash, ok && hash != ""
 }
 
 // readTracking combines upstreamOf and aheadBehind for one branch ("" means the current branch).
 func readTracking(root, branch string) trackingInfo {
-	t := trackingInfo{upstream: upstreamOf(root, branch)}
+	t := trackingInfo{upstream: UpstreamOf(root, branch)}
 	if t.hasUpstream() {
 		local := branch
 		if local == "" {
@@ -119,7 +119,7 @@ func readTracking(root, branch string) trackingInfo {
 
 // parseUpstreamTrack reads for-each-ref's %(upstream:track) text, which looks like
 // "[ahead 2, behind 1]", "[behind 3]", "[gone]", or "" when up to date or untracked.
-func parseUpstreamTrack(track string) (ahead, behind int, gone bool) {
+func ParseUpstreamTrack(track string) (ahead, behind int, gone bool) {
 	track = strings.Trim(strings.TrimSpace(track), "[]")
 	for _, part := range strings.Split(track, ",") {
 		word, number, _ := strings.Cut(strings.TrimSpace(part), " ")
@@ -260,7 +260,7 @@ func (s repoState) operation() gitOperation {
 
 // readRepoState inspects the .git directory. ok is false only if git could not locate it.
 func ReadRepoState(root string) (state repoState, ok bool) {
-	out, ok := git(root, "rev-parse", "--absolute-git-dir")
+	out, ok := Git(root, "rev-parse", "--absolute-git-dir")
 	if !ok {
 		return repoState{}, false
 	}
@@ -344,7 +344,7 @@ func pathExists(path string) bool {
 
 // UnmergedPaths lists files that still have merge conflicts. -z keeps unusual file names exact.
 func UnmergedPaths(root string) ([]string, bool) {
-	out, ok := git(root, "diff", "--name-only", "--diff-filter=U", "-z")
+	out, ok := Git(root, "diff", "--name-only", "--diff-filter=U", "-z")
 	if !ok {
 		return nil, false
 	}

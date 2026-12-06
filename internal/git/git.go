@@ -22,7 +22,7 @@ func gitCommand(root string, args ...string) *exec.Cmd {
 // gitCode runs a git command, inside repo `root` when given, and returns its captured output and
 // its exit code (-1 if git could not be run at all). Some git commands use the exit code to say
 // something meaningful (for example merge-base --is-ancestor: 0 = yes, 1 = no, other = error).
-func gitCode(root string, args ...string) (string, int) {
+func GitCode(root string, args ...string) (string, int) {
 	if root != "" {
 		args = append([]string{"-C", root}, args...)
 	}
@@ -41,7 +41,7 @@ func gitCode(root string, args ...string) (string, int) {
 // whether it exited successfully. Errors are values in Go: we check the second result instead of
 // $LASTEXITCODE. Note the output is returned even when git exits non-zero.
 func Git(root string, args ...string) (string, bool) {
-	out, code := gitCode(root, args...)
+	out, code := GitCode(root, args...)
 	return out, code == 0
 }
 
@@ -81,10 +81,10 @@ func RepoRoot() (string, error) {
 	if _, err := exec.LookPath("git"); err != nil {
 		return "", ErrGitNotFound
 	}
-	if out, ok := git("", "rev-parse", "--is-inside-work-tree"); !ok || strings.TrimSpace(out) != "true" {
+	if out, ok := Git("", "rev-parse", "--is-inside-work-tree"); !ok || strings.TrimSpace(out) != "true" {
 		return "", ErrNotInWorkTree
 	}
-	rootOut, ok := git("", "rev-parse", "--show-toplevel")
+	rootOut, ok := Git("", "rev-parse", "--show-toplevel")
 	root := strings.TrimSpace(rootOut)
 	if !ok || root == "" {
 		return "", ErrNoRepoRoot
@@ -103,7 +103,7 @@ func gitInput(root, input string, args ...string) (string, bool) {
 }
 
 // nonEmptyLines splits git output into lines and drops any blank lines
-func nonEmptyLines(s string) []string {
+func NonEmptyLines(s string) []string {
 	var out []string
 	for _, l := range strings.Split(s, "\n") {
 		if l = strings.TrimRight(l, "\r"); strings.TrimSpace(l) != "" {
