@@ -16,19 +16,19 @@ type GitPath struct {
 // fileStats contains line-count information returned by Git's numstat output.
 // Binary files do not have meaningful line counts, so binary is set instead.
 type fileStats struct {
-	insertions, deletions int
-	binary                bool
+	Insertions, Deletions int
+	Binary                bool
 }
 
 // fileChange is the common working-tree representation used by staging,
 // unstaging, and stash workflows. Commands can embed it and add their own
 // display or action-specific fields without duplicating this core data.
-type fileChange struct {
+type FileChange struct {
 	GitPath
-	code, state string
+	Code, state string
 	untracked   bool
-	modified    time.Time
-	stats       fileStats
+	Modified    time.Time
+	Stats       fileStats
 }
 
 // fileDelta is the normalized representation of one file changed by a Git
@@ -154,7 +154,7 @@ func ParseGitNumstatZ(raw string) []fileDelta {
 
 // parseGitNumstat returns numstat keyed by normalized path for commands that
 // only need a lookup rather than the complete file-delta records.
-func parseGitNumstat(raw string) map[string]fileStats {
+func ParseGitNumstat(raw string) map[string]fileStats {
 	stats := map[string]fileStats{}
 	for _, delta := range parseGitNumstatZ(raw) {
 		stats[delta.path] = delta.stats()

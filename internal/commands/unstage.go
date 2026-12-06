@@ -13,7 +13,7 @@ import (
 )
 
 type stagedRow struct {
-	fileChange
+	git.FileChange
 	fullState string // the original two column porcelain code
 }
 
@@ -24,9 +24,9 @@ var unstageConflictCodes = map[string]bool{
 func parseStagedRows(raw, root, numstat string) []stagedRow {
 	// Match numstat paths to porcelain entries so the table can show line counts
 	// can probably use z in the future, just porting rn
-	stats := parseGitNumstat(numstat)
+	stats := git.ParseGitNumstat(numstat)
 	var rows []stagedRow
-	for _, record := range parseGitNameStatusZ(raw) {
+	for _, record := range git.ParseGitNameStatusZ(raw) {
 		code, path, orig := record.code, record.path, record.orig
 		// don't try to resolve conflicts with restore --staged
 		if code[0] == ' ' || code == "??" || unstageConflictCodes[code] {
@@ -40,21 +40,21 @@ func parseStagedRows(raw, root, numstat string) []stagedRow {
 			}
 		}
 		rows = append(rows, stagedRow{
-			fileChange: fileChange{
-				gitPath:  gitPath{path: path, orig: orig},
-				code:     string(code[0]) + " ",
-				modified: t,
-				stats:    stats[path],
+			FileChange: git.FileChange{
+				GitPath:  git.GitPath{Path: path, Orig: orig},
+				Code:     string(code[0]) + " ",
+				Modified: t,
+				Stats:    stats[path],
 			},
 			fullState: code,
 		})
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
-		iDir, jDir := strings.ToLower(filepath.Dir(rows[i].path)), strings.ToLower(filepath.Dir(rows[j].path))
+		iDir, jDir := strings.ToLower(filepath.Dir(rows[i].Path)), strings.ToLower(filepath.Dir(rows[j].Path))
 		if iDir != jDir {
 			return iDir < jDir
 		}
-		return strings.ToLower(filepath.Base(rows[i].path)) < strings.ToLower(filepath.Base(rows[j].path))
+		return strings.ToLower(filepath.Base(rows[i].Path)) < strings.ToLower(filepath.Base(rows[j].Path))
 	})
 	return rows
 }
@@ -68,14 +68,14 @@ func runUnstage(args []string) int {
 	showTip(*o, "Unstaging takes a file back out of the index, your edits stay on disc as unstaged changes.")
 
 	ui.Say("DarkGray", "Checking working tree status: git status")
-	raw, ok git.Git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	raw, ok := git.Git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all")
 	if !ok {
 		ui.ErrBlock("Error: could not retrieve git status. Aborting")
 		return 1
 	}
 
 	ui.Say("DarkGray", "Retrieving line-change volume: git diff --cached --numstat")
-	num, _ := gitpkg.Output(root, "-c", "core.quotepath=off", "diff", "--cached", "--numstat")
+	num, _ := git.Git(root, "-c", "core.quotepath=off", "diff", "--cached", "--numstat")
 	rows := parseStagedRows(raw, root, num)
 	if len(rows) == 0 {
 		fmt.Println("Nothing is staged, nothing to unstage. Aborting.")
@@ -86,30 +86,30 @@ func runUnstage(args []string) int {
 	const minuteLayout = "2006-01-02 15:04"
 	latest := time.Time{}
 	for _, r := range rows {
-		if r.modified.After(latest) {
-			latest = r.modified
+		if r.Modified.After(latest) {
+			latest = r.Modified
 		}
 	}
 
 	tableRows := make([][]ui.Cell, len(rows))
 	for i, r := range rows {
-		label, color := describe(r.code)
-		mt := r.modified.Format(minuteLayout)
+		label, color := ui.Describe(r.Code)
+		mt := r.Modified.Format(minuteLayout)
 		dateColor := "DarkGray"
 		if mt == latest.Format(minuteLayout) {
 			dateColor = "Cyan"
 		}
-		adds, dels := strconv.Itoa(r.stats.insertions), strconv.Itoa(r.stats.deletions)
-		if r.stats.binary {
+		adds, dels := strconv.Itoa(r.Stats.Insertions), strconv.Itoa(r.Stats.Deletions)
+		if r.Stats.Binary {
 			adds, dels = "-", "-"
 		}
 		tableRows[i] = []ui.Cell{
 			{label, color},
 			{mt, dateColor},
-			{filepath.Base(filepath.FromSlash(r.path)), ""},
+			{filepath.Base(filepath.FromSlash(r.Path)), ""},
 			{adds, "DarkGray"},
 			{dels, "DarkGray"},
-			{filepath.Dir(filepath.FromSlash(r.path)), ""},
+			{filepath.Dir(filepath.FromSlash(r.Path)), ""},
 		}
 	}
 	ui.Table("Staged changes that can be unstaged:", []string{"Status", "Modified", "File Name", "+", "-", "Path"}, tableRows, true)
@@ -130,7 +130,7 @@ func runUnstage(args []string) int {
 	if pick == "" {
 		var defaults []string
 		for i, r := range rows {
-			if r.modified.Format(minuteLayout) == latest.Format(minuteLayout) {
+			if r.Modified.Format(minuteLayout) == latest.Format(minuteLayout) {
 				defaults = append(defaults, strconv.Itoa(i+1))
 			}
 		}
@@ -155,7 +155,7 @@ func runUnstage(args []string) int {
 		}
 	} else {
 		var reason string
-		ids, reason = resolveSelection(pick, len(rows))
+		ids, reason = ui.ResolveSelection(pick, len(rows))
 		if reason != "" {
 			ui.ErrBlock("Error: " + reason + " Aborting.")
 			return 1
@@ -167,15 +167,15 @@ func runUnstage(args []string) int {
 	}
 
 	// does HEAD exist? git returns ok=false in a repo with no commits yet
-	_, head := gitpkg.Output(root, "rev-parse", "-q", "--verify", "HEAD")
+	_, head := git.Git(root, "rev-parse", "-q", "--verify", "HEAD")
 
 	fmt.Printf("Preparing to unstage %d file(s)\n", len(ids))
 	for position, id := range ids {
 		r := rows[id-1]
-		paths := []string{r.path}
-		if r.orig != "" {
+		paths := []string{r.Path}
+		if r.Orig != "" {
 			// git status reports the old path separately for renames and copies
-			paths = append(paths, r.orig)
+			paths = append(paths, r.Orig)
 		}
 		cmd := unstageFileArgs(head, paths)
 		description := fmt.Sprintf("Unstaging file %d of %d", position+1, len(ids))
@@ -183,13 +183,13 @@ func runUnstage(args []string) int {
 			description += " (no commits yet, so no HEAD to restore from)"
 		}
 		ui.Say("DarkGray", description+": "+ui.DisplayCommand(cmd))
-		if !gitpkg.Run(root, cmd...) {
-			ui.ErrBlock("Error: Git failed while unstaging '" + r.path + "'. Aborting.")
+		if !git.RunGit(root, cmd...) {
+			ui.ErrBlock("Error: Git failed while unstaging '" + r.Path + "'. Aborting.")
 			return 1
 		}
 	}
 	ui.Say("DarkGray", "Checking unstaging result: git status")
-	after, ok := readStatus(root)
+	after, ok := git.ReadStatus(root)
 	remaining := 0
 	if !ok { // if we can't actually verify, then don't assume
 		remaining = len(ids)
@@ -197,7 +197,7 @@ func runUnstage(args []string) int {
 		// read status because each file may have had a different result
 		for _, id := range ids {
 			for _, e := range after {
-				if e.path == rows[id-1].path && e.code[0] != ' ' && e.code != "??" {
+				if e.Path == rows[id-1].Path && e.Code[0] != ' ' && e.Code != "??" {
 					remaining++
 				}
 			}
@@ -207,6 +207,9 @@ func runUnstage(args []string) int {
 		ui.Say("Green", fmt.Sprintf("Unstaging complete: all %d selected file(s) unstaged. Your edits are still on disk.", len(ids)))
 	} else {
 		ui.Say("Yellow", fmt.Sprintf("Unstaging complete. Warning: %d of %d selected file(s) still have staged changes.", remaining, len(ids)))
+	}
+	return 0
+}
 
 // either way the files on disk are left alone.
 func unstageFileArgs(head bool, paths []string) []string {
