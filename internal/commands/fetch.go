@@ -6,7 +6,7 @@
 package commands
 
 import (
-	gitpkg "ezgit/internal/git"
+	"ezgit/internal/git"
 	"ezgit/internal/ui"
 	"fmt"
 	"slices"
@@ -56,19 +56,19 @@ func (f fetchRequest) args() []string {
 func runFetch(root, purpose string, f fetchRequest) bool {
 	args := f.args()
 	ui.Say("DarkGray", purpose+": "+ui.DisplayCommand(args))
-	return gitpkg.Run(root, args...)
+	return git.RunGit(root, args...)
 }
 
 // chooseFetchRemote picks the remote for a fetch with no remote named: the remote your branch
 // tracks, otherwise the default remote (origin, or the only remote). It returns "" when neither
 // exists, meaning the caller should fetch every remote.
-func chooseFetchRemote(remotes []remoteInfo, upstreamRemote string) string {
-	names := remoteNames(remotes)
+func chooseFetchRemote(remotes []git.RemoteInfo, upstreamRemote string) string {
+	names := git.RemoteNames(remotes)
 	if upstreamRemote != "" && slices.Contains(names, upstreamRemote) {
 		return upstreamRemote
 	}
 	// pickDefaultRemote guesses "origin" even when it doesn't exist, so double-check it.
-	if guess := pickDefaultRemote(remotes); slices.Contains(names, guess) {
+	if guess := git.PickDefaultRemote(remotes); slices.Contains(names, guess) {
 		return guess
 	}
 	return ""
@@ -89,7 +89,7 @@ const (
 // refChange is one ref that differs between two snapshots.
 type refChange struct {
 	kind    refChangeKind
-	ref     gitRef // the ref after the fetch (before it, for deletions)
+	ref     git.GitRef // the ref after the fetch (before it, for deletions)
 	oldHash string // empty for new refs
 	added   int    // commits now on the ref that weren't before
 	removed int    // commits that were on the ref but no longer are (forced updates only)
@@ -97,15 +97,15 @@ type refChange struct {
 
 // snapshotRefs records the remote-tracking branches and tags, keyed by full name. Symbolic refs
 // such as origin/HEAD are skipped because they only mirror another branch.
-func snapshotRefs(root string) (map[string]gitRef, bool) {
-	refs, ok := listRefs(root, "refs/remotes", "refs/tags")
+func snapshotRefs(root string) (map[string]git.GitRef, bool) {
+	refs, ok := git.ListRefs(root, "refs/remotes", "refs/tags")
 	if !ok {
 		return nil, false
 	}
-	snap := map[string]gitRef{}
+	snap := map[string]git.GitRef{}
 	for _, r := range refs {
-		if r.symref == "" {
-			snap[r.fullName] = r
+		if r.Symref == "" {
+			snap[r.FullName] = r
 		}
 	}
 	return snap, true
@@ -113,29 +113,29 @@ func snapshotRefs(root string) (map[string]gitRef, bool) {
 
 // diffRefSnapshots lists refs that were added, moved, or deleted between two snapshots, sorted by
 // name. Moved refs are reported as refUpdated; countRefChange later decides whether they were forced.
-func diffRefSnapshots(before, after map[string]gitRef) []refChange {
+func diffRefSnapshots(before, after map[string]git.GitRef) []refChange {
 	var changes []refChange
 	for name, now := range after {
 		old, existed := before[name]
 		switch {
 		case !existed:
 			changes = append(changes, refChange{kind: refAdded, ref: now})
-		case old.hash != now.hash:
-			changes = append(changes, refChange{kind: refUpdated, ref: now, oldHash: old.hash})
+		case old.Hash != now.Hash:
+			changes = append(changes, refChange{kind: refUpdated, ref: now, oldHash: old.Hash})
 		}
 	}
 	for name, old := range before {
 		if _, still := after[name]; !still {
-			changes = append(changes, refChange{kind: refDeleted, ref: old, oldHash: old.hash})
+			changes = append(changes, refChange{kind: refDeleted, ref: old, oldHash: old.Hash})
 		}
 	}
 	// Map iteration order is random in Go, so sort for a stable, readable table.
 	sort.Slice(changes, func(i, j int) bool {
 		a, b := changes[i].ref, changes[j].ref
-		if a.kind != b.kind {
-			return a.kind == refRemote // branches before tags
+		if a.Kind != b.Kind {
+			return a.Kind == git.RefRemote // branches before tags
 		}
-		return a.name < b.name
+		return a.Name < b.Name
 	})
 	return changes
 }
@@ -144,16 +144,16 @@ func diffRefSnapshots(before, after map[string]gitRef) []refChange {
 // the branch was force-pushed (rewritten), which is worth warning about. Tags are left alone:
 // commit counts mean little for them.
 func countRefChange(root string, c *refChange) {
-	if c.kind != refUpdated || c.ref.kind != refRemote {
+	if c.kind != refUpdated || c.ref.Kind != git.RefRemote {
 		return
 	}
 	// old...new with --left-right counts commits only on the old tip (removed) and only on the
 	// new tip (added). The old commits are still stored locally, so this works after the fetch.
-	out, ok := gitpkg.Output(root, "rev-list", "--left-right", "--count", c.oldHash+"..."+c.ref.target)
+	out, ok := git.Git(root, "rev-list", "--left-right", "--count", c.oldHash+"..."+c.ref.Target)
 	if !ok {
 		return
 	}
-	if removed, added, ok := parseLeftRightCounts(out); ok {
+	if removed, added, ok := git.ParseLeftRightCounts(out); ok {
 		c.removed, c.added = removed, added
 		if removed > 0 {
 			c.kind = refForced
@@ -181,18 +181,18 @@ func refChangeRows(changes []refChange) [][]ui.Cell {
 		case refDeleted:
 			color = "Red"
 		}
-		if c.ref.kind == refTag {
+		if c.ref.Kind == git.RefTag {
 			label += " tag"
 		} else {
 			label += " branch"
 		}
-		subject := c.ref.subject
+		subject := c.ref.Subject
 		if c.kind == refDeleted {
 			subject = ""
 		}
 		rows = append(rows, []ui.Cell{
 			{Text: label, Color: color},
-			{Text: c.ref.name},
+			{Text: c.ref.Name},
 			{Text: commits},
 			{Text: ui.Truncate(subject, 60), Color: "DarkGray"},
 		})
@@ -204,19 +204,19 @@ func refChangeRows(changes []refChange) [][]ui.Cell {
 
 // currentBranchTracking reads the checked-out branch's upstream comparison from for-each-ref,
 // which (unlike readTracking) can also say the upstream branch was deleted ("gone").
-func currentBranchTracking(root string) (branch string, t trackingInfo) {
-	branch = checkedOutBranch(root)
+func currentBranchTracking(root string) (branch string, t git.TrackingInfo) {
+	branch = git.CheckedOutBranch(root)
 	if branch == "" {
-		return "", trackingInfo{}
+		return "", git.TrackingInfo{}
 	}
-	refs, _ := listRefs(root, "refs/heads/"+branch)
+	refs, _ := git.ListRefs(root, "refs/heads/"+branch)
 	for _, r := range refs {
 		// the pattern also matches branches *under* this name (main/x), so check exactly
-		if r.fullName == "refs/heads/"+branch {
-			return branch, r.tracking
+		if r.FullName == "refs/heads/"+branch {
+			return branch, r.Tracking
 		}
 	}
-	return branch, trackingInfo{}
+	return branch, git.TrackingInfo{}
 }
 
 // reportTrackingAfterFetch explains how the current branch compares with its freshly fetched
@@ -227,24 +227,24 @@ func reportTrackingAfterFetch(root string) {
 	switch {
 	case branch == "":
 		ui.Say("DarkGray", "You are not on a branch (detached HEAD), so there is no upstream to compare with.")
-	case !t.hasUpstream():
+	case !t.HasUpstream():
 		ui.Say("Yellow", fmt.Sprintf("Branch '%s' is not tracking a remote branch, so there is nothing to compare.", branch))
 		fmt.Println("When you're ready to share it, publish it (this also sets its upstream) with:")
 		ui.Say("Magenta", "ezgit push")
-	case t.gone:
-		ui.Say("Yellow", fmt.Sprintf("Branch '%s' tracks '%s', which no longer exists on the remote.", branch, t.upstream))
+	case t.Gone:
+		ui.Say("Yellow", fmt.Sprintf("Branch '%s' tracks '%s', which no longer exists on the remote.", branch, t.Upstream))
 		fmt.Println("It was probably merged and deleted. To tidy up merged branches, run:")
 		ui.Say("Magenta", "ezgit prune")
-	case t.ahead == 0 && t.behind == 0:
-		ui.Say("Green", fmt.Sprintf("Branch '%s' is up to date with %s.", branch, t.upstream))
-	case t.behind == 0:
-		fmt.Printf("Branch '%s' is %d commit(s) ahead of %s. When you're ready to share them, run:\n", branch, t.ahead, t.upstream)
+	case t.Ahead == 0 && t.Behind == 0:
+		ui.Say("Green", fmt.Sprintf("Branch '%s' is up to date with %s.", branch, t.Upstream))
+	case t.Behind == 0:
+		fmt.Printf("Branch '%s' is %d commit(s) ahead of %s. When you're ready to share them, run:\n", branch, t.Ahead, t.Upstream)
 		ui.Say("Magenta", "ezgit push")
-	case t.ahead == 0:
-		ui.Say("Yellow", fmt.Sprintf("Branch '%s' is %d commit(s) behind %s. To bring them into your branch, run:", branch, t.behind, t.upstream))
+	case t.Ahead == 0:
+		ui.Say("Yellow", fmt.Sprintf("Branch '%s' is %d commit(s) behind %s. To bring them into your branch, run:", branch, t.Behind, t.Upstream))
 		ui.Say("Magenta", "ezgit pull")
 	default:
-		ui.Say("Yellow", fmt.Sprintf("Branch '%s' has diverged from %s (%d ahead, %d behind).", branch, t.upstream, t.ahead, t.behind))
+		ui.Say("Yellow", fmt.Sprintf("Branch '%s' has diverged from %s (%d ahead, %d behind).", branch, t.Upstream, t.Ahead, t.Behind))
 		fmt.Println("Both sides have new commits. To combine them, run:")
 		ui.Say("Magenta", "ezgit pull")
 	}
@@ -272,7 +272,7 @@ func runFetchCommand(args []string) int {
 	showTip(*o, "Fetching downloads new commits, branches and tags from a remote, but never changes your own branches or files.\n"+
 		"This command fetches, lists what arrived, and tells you whether your branch is now behind.")
 
-	remotes, ok := listRemotes(root)
+	remotes, ok := git.ListRemotes(root)
 	if !ok {
 		ui.ErrBlock("Error: could not list the configured remotes. Aborting.")
 		return 1
@@ -288,14 +288,14 @@ func runFetchCommand(args []string) int {
 	req := fetchRequest{all: *all, prune: *prune, tags: *tags}
 	if len(pos) > 0 {
 		req.remote, req.refspecs = pos[0], pos[1:]
-		if !slices.Contains(remoteNames(remotes), req.remote) {
+		if !slices.Contains(git.RemoteNames(remotes), req.remote) {
 			ui.ErrBlock(fmt.Sprintf("Error: there is no remote called '%s'. Configured remotes: %s.",
-				req.remote, strings.Join(remoteNames(remotes), ", ")))
+				req.remote, strings.Join(git.RemoteNames(remotes), ", ")))
 			return 1
 		}
 	} else if len(args) == 0 {
 		_, tracking := currentBranchTracking(root)
-		suggested := chooseFetchRemote(remotes, tracking.remote())
+		suggested := chooseFetchRemote(remotes, tracking.Remote())
 		var selectedAll bool
 		var quit bool
 		req.remote, selectedAll, quit, ok = chooseRemoteInteractively(remotes, suggested, "fetch from", true)
@@ -326,7 +326,7 @@ func runFetchCommand(args []string) int {
 		}
 	} else if !req.all {
 		_, tracking := currentBranchTracking(root)
-		req.remote = chooseFetchRemote(remotes, tracking.remote())
+		req.remote = chooseFetchRemote(remotes, tracking.Remote())
 		req.all = req.remote == ""
 	}
 

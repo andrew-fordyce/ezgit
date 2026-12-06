@@ -48,18 +48,18 @@ func ReadHead(root string) HeadState {
 // trackingInfo is how a local branch compares with its upstream (the remote branch it tracks).
 // gone means an upstream is configured but no longer exists on the remote, which only
 // for-each-ref can report (see parseUpstreamTrack).
-type trackingInfo struct {
-	upstream      string // e.g. "origin/main"; empty when the branch tracks nothing
-	ahead, behind int
-	gone          bool
+type TrackingInfo struct {
+	Upstream      string // e.g. "origin/main"; empty when the branch tracks nothing
+	Ahead, Behind int
+	Gone          bool
 }
 
 // hasUpstream reports whether the branch tracks a remote branch.
-func (t trackingInfo) hasUpstream() bool { return t.upstream != "" }
+func (t TrackingInfo) HasUpstream() bool { return t.upstream != "" }
 
 // remote is the remote part of the upstream, e.g. "origin" for "origin/main".
-func (t trackingInfo) remote() string {
-	name, _, _ := strings.Cut(t.upstream, "/")
+func (t TrackingInfo) Remote() string {
+	name, _, _ := strings.Cut(t.Upstream, "/")
 	return name
 }
 
@@ -75,7 +75,7 @@ func UpstreamOf(root, branch string) string {
 
 // parseLeftRightCounts reads `git rev-list --left-right --count A...B` output: two numbers,
 // commits only in A then commits only in B.
-func parseLeftRightCounts(out string) (left, right int, ok bool) {
+func ParseLeftRightCounts(out string) (left, right int, ok bool) {
 	fields := strings.Fields(out)
 	if len(fields) < 2 {
 		return 0, 0, false
@@ -87,7 +87,7 @@ func parseLeftRightCounts(out string) (left, right int, ok bool) {
 
 // aheadBehind counts the commits only on local (ahead) and only on upstream (behind). It uses
 // remote-tracking refs as they were at the last fetch.
-func aheadBehind(root, local, upstream string) (ahead, behind int, ok bool) {
+func AheadBehind(root, local, upstream string) (ahead, behind int, ok bool) {
 	out, ok := Git(root, "rev-list", "--left-right", "--count", local+"..."+upstream)
 	if !ok {
 		return 0, 0, false
@@ -203,8 +203,8 @@ func (op Operation) Args(step Step) []string { return operationStepArgs[op][step
 // repoState says whether a multi-step Git operation is part-way through. Git records these as
 // marker files inside the .git directory, so reading them needs no extra git commands.
 type repoState struct {
-	gitDir        string // absolute path of the .git directory (per worktree)
-	merging       bool
+	GitDir        string // absolute path of the .git directory (per worktree)
+	Merging       bool
 	cherryPicking bool // CHERRY_PICK_HEAD exists: a cherry-pick stopped on a conflict
 	reverting     bool // REVERT_HEAD exists: a revert stopped on a conflict
 	bisecting     bool

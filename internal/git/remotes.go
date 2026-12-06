@@ -65,7 +65,7 @@ func ListRemotes(root string) (remotes []remoteInfo, ok bool) {
 // pickDefaultRemote is the best-guess remote to suggest for a push: 'origin'
 // if it exists, else the only remote if there's exactly one, else 'origin' as
 // a last-resort guess.
-func pickDefaultRemote(remotes []remoteInfo) string {
+func PickDefaultRemote(remotes []remoteInfo) string {
 	for _, r := range remotes {
 		if strings.EqualFold(r.name, "origin") {
 			return r.name
