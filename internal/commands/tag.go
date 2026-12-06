@@ -471,8 +471,8 @@ func pushTag(root, name, remoteFlag string) int {
 	return 0
 }
 
-// runTag is `ezgit tag [name [commit]] [-m message]`. Returns the exit code.
-func runTag(args []string) int {
+// RunTag is `ezgit tag [name [commit]] [-m message]`. Returns the exit code.
+func RunTag(args []string) int {
 	fs, o := flagsFor("tag", "[name [commit]] | delete|rename|push [name]")
 	message := fs.String("m", "", "the tag's message (makes an annotated tag)")
 	remoteFlag := fs.String("remote", "", "delete, rename and push: the remote to use (default: your usual one)")

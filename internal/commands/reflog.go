@@ -234,9 +234,9 @@ func reflogMoveBranch(root, current string, e reflogEntry, gained, lost int) int
 
 // ---------- the command ----------
 
-// runReflog lists where HEAD (or a branch) has been and lets the person look at, recover, or
+// RunReflog lists where HEAD (or a branch) has been and lets the person look at, recover, or
 // return to one of those places. Returns the exit code.
-func runReflog(args []string) int {
+func RunReflog(args []string) int {
 	fs, o := flagsFor("reflog", "[branch]")
 	limit := fs.Int("n", reflogListLimit, "how many entries to list")
 	pos, code, ok := logParseArgs(fs, args, 1)

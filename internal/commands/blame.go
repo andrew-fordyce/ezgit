@@ -231,7 +231,7 @@ func blameShares(lines []git.BlameLine) (shares []blameShare, unCommitted int) {
 
 // runBlame shows who last changed each line of a file, then lets the person look at the commits
 // involved. Returns the exit code.
-func runBlame(args []string) int {
+func RunBlame(args []string) int {
 	fs, o := flagsFor("blame", "[file]")
 	var lineRange string
 	fs.StringVar(&lineRange, "L", "", "only these lines, e.g. 10,40 (or 10, for line 10 to the end)")

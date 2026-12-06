@@ -104,7 +104,7 @@ func askCloneFolder(suggestion string) (string, bool) {
 }
 
 // runClone is `ezgit clone [url] [folder] [-b branch]`. Returns the exit code.
-func runClone(args []string) int {
+func RunClone(args []string) int {
 	fs, o := flagsFor("clone", "[url] [folder]")
 	branchFlag := fs.String("b", "", "check out this branch after cloning instead of the repository's default")
 	pos, code, ok := logParseArgs(fs, args, 2)

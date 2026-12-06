@@ -608,7 +608,7 @@ func usageError(msg string) int {
 	return 2
 }
 
-func runCommit(args []string) int {
+func RunCommit(args []string) int {
 	fs, o := flagsFor("commit")
 	fetch := fs.Bool("fetch", false, "run `git fetch --all` before the drift check")
 	branchTarget := fs.String("branch-target", "", "branch to check for drift (default: your upstream, then the trunk branch)")

@@ -86,7 +86,7 @@ func warnUncommitted(root string) {
 // ---------- the command ----------
 
 // runPushCommand pushes the current branch, explaining each step. Returns the exit code.
-func runPushCommand(args []string) int {
+func RunPushCommand(args []string) int {
 	fs, o := flagsFor("push", "[remote]")
 	force := fs.Bool("force", false, "replace the remote branch with yours, discarding commits on it that you don't have (uses --force-with-lease)")
 	tags := fs.Bool("tags", false, "also push your tags")

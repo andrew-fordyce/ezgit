@@ -34,7 +34,7 @@ func cleanCommand(root, arg string) string {
 	return fmt.Sprintf("git -C '%s' clean %s", strings.ReplaceAll(root, "'", "''"), arg)
 }
 
-func runClean(args []string) int {
+func RunClean(args []string) int {
 	// Cleaning is destructive, so every path is previewed and confirmed twice.
 	fs, o := flagsFor("clean")
 	ignored := fs.Bool("include-ignored", false, "also remove ignored files")

@@ -575,7 +575,7 @@ func diffReview(root string, files []git.FileDelta, cmp diffComparison, working 
 }
 
 // runDiff parses diff options, discovers changes, and renders the interactive diff view.
-func runDiff(args []string) int {
+func RunDiff(args []string) int {
 	fs, o := flagsFor("diff", "[branch-target] [text-filter]")
 	fetch := fs.Bool("fetch", false, "fetch the branch target before comparing (origin/x fetches x from origin; x fetches x from origin)")
 	noList := fs.Bool("no-list", false, "skip the tables and prompt and diff every changed file")

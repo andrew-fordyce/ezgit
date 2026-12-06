@@ -24,7 +24,7 @@ func statusTable(title string, rows []git.Entry) {
 	ui.Table(title, []string{"Status", "Path"}, cells, false)
 }
 
-func runStatus(args []string) int {
+func RunStatus(args []string) int {
 	fs, o := flagsFor("status")
 	if code, ok := parseFlags(fs, args); !ok {
 		return code

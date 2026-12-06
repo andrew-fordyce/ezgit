@@ -333,7 +333,7 @@ func runUndoFileMatchFlow(root, target, filter string) undoFlowResult {
 	case "u":
 		if hasStaged {
 			fmt.Println("Handing over to: gitunstage")
-			return undoFlowResult{code: runUnstage(nil)}
+			return undoFlowResult{code: RunUnstage(nil)}
 		}
 	}
 	if a == "" {
@@ -916,8 +916,8 @@ func undoDirtyDecision(root, mode, target string) (string, string, int, bool) {
 	}
 }
 
-// runUndo parses undo options and dispatches to the selected undo mode.
-func runUndo(args []string) int {
+// RunUndo parses undo options and dispatches to the selected undo mode.
+func RunUndo(args []string) int {
 	fs, o := flagsFor("undo")
 	var fileMatch, fileRollback, commit bool
 	var target, filter, path string
