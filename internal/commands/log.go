@@ -19,9 +19,9 @@
 package commands
 
 import (
+	"errors"
 	"ezgit/internal/git"
 	"ezgit/internal/ui"
-	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -1351,25 +1351,25 @@ func (s *logSession) showFileHistory(f logFileRow, rangeArgs []string, rangeText
 	return "", 0
 }
 
-func showRecentCommits(root string, count int, title string, revRange string, paths []string) (commits []git.Commit, gitOk bool) {
-	ui.Say("Dark Gray", "Retrieving recent commits: "+git.RecentCommitsEcho(count, revRange, paths))
-	commits, err := git.RecentCommits(root, count, revRange, paths)
-	if err != nil {
-		ui.ErrBlock("Error: could not retrieve recent commits. Aborting.")
-		return nil, false
-	}
-	if title != "" && len(commits) > 0 {
-		ui.Say("DarkGray", title)
-		rows := make([][]ui.Cell, len(commits))
-		for i, c := range commits {
-			rows[i] = []ui.Cell{
-				{Text: c.Hash},
-				{Text: c.Date.Format(git.LogDateLayout), Color: "DarkGray"},
-				{Text: ui.Truncate(c.Message, 50)},
-				{Text: c.Decoration, Color: decorationColor(c.RawDecoration)},
-			}
-		}
-		ui.Table("", []string{"Hash", "Date", "Message", "Status"}, rows, true)
-	}
-	return commits, true
-}
+// func showRecentCommits(root string, count int, title string, revRange string, paths []string) (commits []git.Commit, gitOk bool) {
+// 	ui.Say("Dark Gray", "Retrieving recent commits: "+git.RecentCommitsEcho(count, revRange, paths))
+// 	commits, err := git.RecentCommits(root, count, revRange, paths)
+// 	if err != nil {
+// 		ui.ErrBlock("Error: could not retrieve recent commits. Aborting.")
+// 		return nil, false
+// 	}
+// 	if title != "" && len(commits) > 0 {
+// 		ui.Say("DarkGray", title)
+// 		rows := make([][]ui.Cell, len(commits))
+// 		for i, c := range commits {
+// 			rows[i] = []ui.Cell{
+// 				{Text: c.Hash},
+// 				{Text: c.Date.Format(git.LogDateLayout), Color: "DarkGray"},
+// 				{Text: ui.Truncate(c.Message, 50)},
+// 				{Text: c.Decoration, Color: decorationColor(c.RawDecoration)},
+// 			}
+// 		}
+// 		ui.Table("", []string{"Hash", "Date", "Message", "Status"}, rows, true)
+// 	}
+// 	return commits, true
+// }
