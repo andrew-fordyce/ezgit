@@ -46,12 +46,12 @@ func parseGitZone(tz string) *time.Location {
 // commitDetail is everything about one commit, as `show` needs it. Commit stays the lighter
 // model for lists; summary converts between them.
 type commitDetail struct {
-	hash, shortHash   string
-	parents           []string // full hashes: none for a root commit, two or more for a merge
-	author, committer Person
-	decoration        string // refs pointing here, e.g. "HEAD -> main, origin/main"
-	subject, body     string
-	files             []FileDelta // compared with the first parent
+	Hash, ShortHash   string
+	Parents           []string // full hashes: none for a root commit, two or more for a merge
+	Author, committer Person
+	Decoration        string // refs pointing here, e.g. "HEAD -> main, origin/main"
+	Subject, Body     string
+	Files             []FileDelta // compared with the first parent
 }
 
 // commitDetailFormat puts NUL between fields and the body last, so a message can contain
@@ -67,35 +67,35 @@ func parseCommitDetail(raw string) (commitDetail, bool) {
 		return commitDetail{}, false
 	}
 	return commitDetail{
-		hash:       strings.TrimSpace(p[0]),
-		shortHash:  p[1],
-		parents:    strings.Fields(p[2]),
-		author:     Person{Name: p[3], Email: p[4], When: parseGitTime(p[5])},
+		Hash:       strings.TrimSpace(p[0]),
+		ShortHash:  p[1],
+		Parents:    strings.Fields(p[2]),
+		Author:     Person{Name: p[3], Email: p[4], When: parseGitTime(p[5])},
 		committer:  Person{Name: p[6], Email: p[7], When: parseGitTime(p[8])},
-		decoration: p[9],
-		subject:    p[10],
-		body:       strings.TrimRight(p[11], "\r\n"),
+		Decoration: p[9],
+		Subject:    p[10],
+		Body:       strings.TrimRight(p[11], "\r\n"),
 	}, true
 }
 
 // isMerge reports whether the commit has more than one parent.
-func (c commitDetail) isMerge() bool { return len(c.parents) > 1 }
+func (c commitDetail) IsMerge() bool { return len(c.Parents) > 1 }
 
 // summary converts to the Commit used by commit tables and pickers.
 func (c commitDetail) summary() Commit {
 	return Commit{
-		Hash:          c.shortHash,
-		Date:          c.author.When,
-		Author:        c.author.Name,
-		Decoration:    c.decoration,
-		RawDecoration: c.decoration,
-		Message:       c.subject,
+		Hash:          c.ShortHash,
+		Date:          c.Author.When,
+		Author:        c.Author.Name,
+		Decoration:    c.Decoration,
+		RawDecoration: c.Decoration,
+		Message:       c.Subject,
 	}
 }
 
 // readCommitDetail loads a commit and the files it changed. revision can be anything Git
 // accepts, such as a hash, branch, tag, or "HEAD~2".
-func readCommitDetail(root, revision string) (commitDetail, bool) {
+func ReadCommitDetail(root, revision string) (commitDetail, bool) {
 	// `log -1` rather than `show`, which would also print a tag's own header for a tag name.
 	out, ok := Git(root, "log", "-1", "--no-color", "--format="+commitDetailFormat, revision)
 	if !ok {
@@ -105,7 +105,7 @@ func readCommitDetail(root, revision string) (commitDetail, bool) {
 	if !ok {
 		return commitDetail{}, false
 	}
-	detail.files, ok = commitFiles(root, detail.hash, detail.parents)
+	detail.Files, ok = commitFiles(root, detail.Hash, detail.Parents)
 	return detail, ok
 }
 
