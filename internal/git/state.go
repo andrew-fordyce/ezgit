@@ -357,10 +357,10 @@ func UnmergedPaths(root string) ([]string, bool) {
 //   - Commit actions (pick, reword, edit, squash, fixup, drop, revert) use hash and subject.
 //   - fixup may carry an option: "-C" or "-c" to keep that commit's message.
 //   - Other actions (exec, break, label, reset, merge, update-ref) keep their text in arg.
-type rebaseTodoItem struct {
-	action, option string
-	hash, subject  string
-	arg            string
+type RebaseTodoItem struct {
+	Action, option string
+	Hash, Subject  string
+	Arg            string
 }
 
 // rebaseActionNames expands Git's one-letter todo abbreviations.
@@ -410,7 +410,7 @@ func parseRebaseTodo(raw string) []rebaseTodoItem {
 }
 
 // formatRebaseTodo writes items back in the format Git reads.
-func formatRebaseTodo(items []rebaseTodoItem) string {
+func FormatRebaseTodo(items []rebaseTodoItem) string {
 	var b strings.Builder
 	for _, item := range items {
 		parts := []string{item.action}

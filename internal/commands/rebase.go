@@ -15,7 +15,7 @@
 package commands
 
 import (
-	gitpkg "ezgit/internal/git"
+	"ezgit/internal/git"
 	"ezgit/internal/ui"
 	"fmt"
 	"os"
@@ -77,7 +77,7 @@ func (r rebaseRequest) args() []string {
 // commits, so a merge anywhere in that stretch would be lost. ok is false when git failed.
 func rewriteCheck(root, oldest string) (base rebaseRequest, blockReason string, ok bool) {
 	// rev-list --parents prints the commit then its parents: 0 parents = the first commit
-	parentLine, good := gitpkg.Output(root, "rev-list", "--parents", "-n", "1", oldest)
+	parentLine, good := git.Git(root, "rev-list", "--parents", "-n", "1", oldest)
 	if !good || strings.TrimSpace(parentLine) == "" {
 		return base, "", false
 	}
@@ -88,14 +88,14 @@ func rewriteCheck(root, oldest string) (base rebaseRequest, blockReason string, 
 		base.upstream = oldest + "~1"
 	}
 
-	mergesOut, good := gitpkg.Output(root, "rev-list", "--merges", oldest+"..HEAD")
+	mergesOut, good := git.Git(root, "rev-list", "--merges", oldest+"..HEAD")
 	if !good {
 		return base, "", false
 	}
 	switch {
 	case parentCount > 1:
 		blockReason = fmt.Sprintf("commit %s is a merge commit", oldest)
-	case len(gitpkg.NonEmptyLines(mergesOut)) > 0:
+	case len(git.NonEmptyLines(mergesOut)) > 0:
 		blockReason = fmt.Sprintf("there is a merge commit between %s and your latest commit", oldest)
 	}
 	return base, blockReason, true
@@ -113,23 +113,23 @@ func adviseForcePush() {
 // explainRebaseStop explains why a rebase didn't finish, after Git has printed its own message:
 // conflicts to resolve, a step that failed, or a rebase that couldn't start. It always returns 1.
 func explainRebaseStop(root string) int {
-	state, _ := gitpkg.ReadRepoState(root)
-	if state.Operation() != gitpkg.OpRebase {
+	state, _ := git.ReadRepoState(root)
+	if state.Operation() != git.OpRebase {
 		ui.ErrBlock("Error: Git could not carry out the rebase (its message above says why). Your branch was not changed.")
 		return 1
 	}
-	if showConflicts(root, gitpkg.OpRebase, "") {
+	if showConflicts(root, git.OpRebase, "") {
 		return 1
 	}
 	// stopped with nothing to resolve: e.g. a commit became empty, or a step failed
 	fmt.Println()
 	ui.Say("Yellow", "The rebase stopped part-way (Git's message above says why).")
 	fmt.Println("Once you've sorted it out, carry on by running:")
-	ui.Say("Magenta", stepHint(gitpkg.OpRebase, gitpkg.StepContinue))
+	ui.Say("Magenta", stepHint(git.OpRebase, git.StepContinue))
 	fmt.Println("If the commit it stopped on has nothing left to replay, leave it out and carry on with the rest by running:")
-	ui.Say("Magenta", stepHint(gitpkg.OpRebase, gitpkg.StepSkip))
+	ui.Say("Magenta", stepHint(git.OpRebase, git.StepSkip))
 	fmt.Println("Or cancel the whole rebase, putting your branch back exactly as it was, by running:")
-	ui.Say("Magenta", stepHint(gitpkg.OpRebase, gitpkg.StepAbort))
+	ui.Say("Magenta", stepHint(git.OpRebase, git.StepAbort))
 	fmt.Println()
 	return 1
 }
@@ -141,27 +141,27 @@ func rebaseReady(root string) (branch string, ok bool) {
 	if !refuseDuringOperation(root, "starting a rebase") {
 		return "", false
 	}
-	head := readHead(root)
+	head := git.ReadHead(root)
 	switch {
-	case head.unborn:
+	case head.Unborn:
 		ui.ErrBlock("Error: this branch has no commits yet, so there is nothing to rebase. Make a first commit, then try again.")
 		return "", false
-	case head.detached:
+	case head.Detached:
 		ui.ErrBlock("Error: you are not on a branch (detached HEAD). Switch to the branch you want to rebase (ezgit switch), then try again.")
 		return "", false
 	}
-	return head.branch, true
+	return head.Branch, true
 }
 
 // trackedChanges counts uncommitted changes to tracked files (untracked files don't get in a
 // rebase's way). ok is false when git status failed.
 func trackedChanges(root string) (n int, ok bool) {
-	dirty, ok := readStatus(root)
+	dirty, ok := git.ReadStatus(root)
 	if !ok {
 		return 0, false
 	}
 	for _, e := range dirty {
-		if e.code != "??" {
+		if e.Code != "??" {
 			n++
 		}
 	}
@@ -191,7 +191,7 @@ func rebaseOntoBranch(o options, root, name string) int {
 		}
 		target = ref
 	} else {
-		remotes, _ := listRemotes(root)
+		remotes, _ := git.ListRemotes(root)
 		resolved, found := resolveMergeTarget(root, name, remotes, false)
 		if !found {
 			ui.ErrBlock(fmt.Sprintf("Error: could not find a branch called '%s'. Check the name (ezgit switch lists your branches). Aborting.", name))
@@ -205,7 +205,7 @@ func rebaseOntoBranch(o options, root, name string) int {
 	}
 
 	// 2. how far apart are they? ahead = your commits to replay; behind = new commits on target
-	ahead, behind, ok := aheadBehind(root, "HEAD", target)
+	ahead, behind, ok := git.AheadBehind(root, "HEAD", target)
 	if !ok {
 		ui.ErrBlock(fmt.Sprintf("Error: could not compare %s with %s. Aborting.", branch, target))
 		return 1
@@ -225,29 +225,21 @@ func rebaseOntoBranch(o options, root, name string) int {
 	// 3. preview: what is new on target, and which of your commits will be replayed on top of it
 	fmt.Println()
 	shown := min(behind, rebasePreviewLimit)
-	title := fmt.Sprintf("New commits on %s that %s will be moved on top of (%d):", target, branch, behind)
-	if behind > shown {
-		title = fmt.Sprintf("The newest %d of %d new commits on %s that %s will be moved on top of:", shown, behind, target, branch)
-	}
-	if _, ok := recentCommits(root, shown, title, "HEAD.."+target, nil); !ok {
+	if _, ok := git.RecentCommits(root, shown, "HEAD.."+target, nil); !ok {
 		return 1
 	}
 	pushed, upstream := false, ""
 	if ahead > 0 {
 		fmt.Println()
 		shown = min(ahead, rebasePreviewLimit)
-		title = fmt.Sprintf("Your commits on %s that will be replayed (%d):", branch, ahead)
-		if ahead > shown {
-			title = fmt.Sprintf("The newest %d of your %d commits on %s that will be replayed:", shown, ahead, branch)
-		}
-		if _, ok := recentCommits(root, shown, title, target+"..HEAD", nil); !ok {
+		if _, ok := git.RecentCommits(root, shown, target+"..HEAD", nil); !ok {
 			return 1
 		}
 		// the oldest replayed commit is an ancestor of the rest, so if any were pushed, it was
-		oldest, _ := gitpkg.Output(root, "rev-list", "--reverse", target+"..HEAD")
-		if first := gitpkg.NonEmptyLines(oldest); len(first) > 0 {
+		oldest, _ := git.Git(root, "rev-list", "--reverse", target+"..HEAD")
+		if first := git.NonEmptyLines(oldest); len(first) > 0 {
 			var checked bool
-			checked, pushed, upstream = commitPushed(root, first[0])
+			checked, pushed, upstream = git.CommitPushed(root, first[0])
 			if !checked {
 				ui.ErrBlock("Error: could not check whether your commits have been pushed. Aborting.")
 				return 1
@@ -283,7 +275,7 @@ func rebaseOntoBranch(o options, root, name string) int {
 	}
 	args := rebaseRequest{upstream: target, autostash: dirty > 0}.args()
 	ui.Say("DarkGray", fmt.Sprintf("Replaying your commits on top of %s: %s", target, ui.DisplayCommand(args)))
-	if !gitpkg.Run(root, args...) {
+	if !git.RunGit(root, args...) {
 		return explainRebaseStop(root)
 	}
 	fmt.Println()
@@ -330,7 +322,7 @@ func parsePlanCommand(input string, count int) (cmd planCommand, problem string)
 		if rest == "" {
 			return cmd, fmt.Sprintf("say which commit(s), e.g. '%s 2' or '%s 2-4'.", cmd.verb, cmd.verb)
 		}
-		ids, reason := resolveSelection(rest, count)
+		ids, reason := ui.ResolveSelection(rest, count)
 		if reason != "" {
 			return cmd, reason
 		}
@@ -431,18 +423,18 @@ func shellQuote(s string) string {
 // buildRebaseTodo turns a plan into the todo list Git's interactive rebase follows. A reword is a
 // pick followed by an exec line that amends the message from a file: messageFile(i) names the file
 // holding row i's new message.
-func buildRebaseTodo(rows []planRow, messageFile func(i int) string) []rebaseTodoItem {
-	var items []rebaseTodoItem
+func buildRebaseTodo(rows []planRow, messageFile func(i int) string) []git.RebaseTodoItem {
+	var items []git.RebaseTodoItem
 	for i, r := range rows {
 		action := r.action
 		if action == "reword" {
 			action = "pick"
 		}
-		items = append(items, rebaseTodoItem{action: action, hash: r.hash, subject: r.subject})
+		items = append(items, git.RebaseTodoItem{Action: action, Hash: r.hash, Subject: r.subject})
 		if r.action == "reword" {
 			// --no-verify skips commit hooks; --allow-empty keeps a commit that has no changes left
-			items = append(items, rebaseTodoItem{action: "exec",
-				arg: "git commit --amend --allow-empty --no-verify --quiet -F " + shellQuote(filepath.ToSlash(messageFile(i)))})
+			items = append(items, git.RebaseTodoItem{Action: "exec",
+				Arg: "git commit --amend --allow-empty --no-verify --quiet -F " + shellQuote(filepath.ToSlash(messageFile(i)))})
 		}
 	}
 	return items
@@ -479,11 +471,11 @@ func tidyCommits(root, base string, count int) (rows []planRow, req rebaseReques
 	logArgs := []string{"log", "--reverse", "--no-color", "--format=%H%x00%h%x00%s"}
 	switch {
 	case base != "":
-		if !isCommit(root, base) {
+		if !git.IsCommit(root, base) {
 			ui.ErrBlock(fmt.Sprintf("Error: could not find a commit called '%s'. Aborting.", base))
 			return nil, req, 1, false
 		}
-		if _, code := gitpkg.ExitCode(root, "merge-base", "--is-ancestor", base, "HEAD"); code != 0 {
+		if _, code := git.GitCode(root, "merge-base", "--is-ancestor", base, "HEAD"); code != 0 {
 			ui.ErrBlock(fmt.Sprintf("Error: '%s' isn't an earlier commit on this branch. To move your commits onto another branch, run: ezgit rebase %s", base, base))
 			return nil, req, 1, false
 		}
@@ -492,21 +484,21 @@ func tidyCommits(root, base string, count int) (rows []planRow, req rebaseReques
 		logArgs = append(logArgs, "-n", strconv.Itoa(count), "HEAD")
 	default:
 		// this branch's own commits, when it has any; otherwise the last few
-		if trunk := resolveTrunk(root); trunk.ok {
-			if n, good := countCommits(root, trunk.remoteName+"..HEAD"); good && n > 0 {
-				logArgs = append(logArgs, trunk.remoteName+"..HEAD")
+		if trunk := git.ResolveTrunk(root); trunk.Ok {
+			if n, good := countCommits(root, trunk.RemoteName+"..HEAD"); good && n > 0 {
+				logArgs = append(logArgs, trunk.RemoteName+"..HEAD")
 				break
 			}
 		}
 		logArgs = append(logArgs, "-n", strconv.Itoa(rebaseTidyDefault), "HEAD")
 	}
 	ui.Say("DarkGray", "Listing the commits to tidy: "+ui.DisplayCommand(logArgs))
-	out, good := gitpkg.Output(root, logArgs...)
+	out, good := git.Git(root, logArgs...)
 	if !good {
 		ui.ErrBlock("Error: could not list your commits. Aborting.")
 		return nil, req, 1, false
 	}
-	for _, line := range gitpkg.NonEmptyLines(out) {
+	for _, line := range git.NonEmptyLines(out) {
 		p := strings.SplitN(line, "\x00", 3)
 		if len(p) == 3 {
 			rows = append(rows, planRow{hash: p[0], short: p[1], subject: p[2], action: "pick"})
@@ -547,11 +539,11 @@ func rewriteRange(req rebaseRequest) []string {
 
 // rebasePlanFolder is where `ezgit rebase -i` keeps its files for this repository.
 func rebasePlanFolder(root string) (string, bool) {
-	state, ok := readRepoState(root)
+	state, ok := git.ReadRepoState(root)
 	if !ok {
 		return "", false
 	}
-	return filepath.Join(state.gitDir, rebasePlanDir), true
+	return filepath.Join(state.GitDir, rebasePlanDir), true
 }
 
 // removeRebasePlan deletes the plan folder once a rebase has finished or been cancelled.
@@ -577,7 +569,7 @@ func tidyBranch(o options, root, base string, count int) int {
 	if !ok {
 		return code
 	}
-	checked, pushed, upstream := commitPushed(root, original[0].hash)
+	checked, pushed, upstream := git.CommitPushed(root, original[0].hash)
 	if !checked {
 		ui.ErrBlock("Error: could not check whether your commits have been pushed. Aborting.")
 		return 1
@@ -656,7 +648,7 @@ func tidyBranch(o options, root, base string, count int) int {
 		}
 	}
 	todoPath := filepath.Join(dir, "todo")
-	if err := os.WriteFile(todoPath, []byte(formatRebaseTodo(buildRebaseTodo(rows, messageFile))), 0o644); err != nil {
+	if err := os.WriteFile(todoPath, []byte(git.FormatRebaseTodo(buildRebaseTodo(rows, messageFile))), 0o644); err != nil {
 		ui.ErrBlock("Error: could not save the plan: " + err.Error())
 		return 1
 	}
@@ -673,7 +665,7 @@ func tidyBranch(o options, root, base string, count int) int {
 	env := []string{"GIT_SEQUENCE_EDITOR=cp " + shellQuote(filepath.ToSlash(todoPath)), "GIT_EDITOR=true"}
 	fmt.Println()
 	ui.Say("DarkGray", "Tidying your commits: "+ui.DisplayCommand(args))
-	if !gitpkg.RunEnv(root, env, args...) {
+	if !git.RunGitEnv(root, env, args...) {
 		return explainRebaseStop(root)
 	}
 	removeRebasePlan(root)
@@ -687,7 +679,7 @@ func tidyBranch(o options, root, base string, count int) int {
 	fmt.Println()
 	ui.Say("Green", fmt.Sprintf("Tidied the commits on '%s'.", branch))
 	fmt.Println()
-	if _, ok := recentCommits(root, min(kept, rebasePreviewLimit), "Your commits now:", "", nil); !ok {
+	if _, ok := git.RecentCommits(root, min(kept, rebasePreviewLimit), "", nil); !ok {
 		return 1
 	}
 	if pushed {
@@ -703,12 +695,12 @@ func tidyBranch(o options, root, base string, count int) int {
 // rebaseInProgress reports whether a rebase is part-way through, printing why not if it isn't.
 // doing describes the step that needs one, e.g. "continue".
 func rebaseInProgress(root, doing string) bool {
-	state, ok := gitpkg.ReadRepoState(root)
+	state, ok := git.ReadRepoState(root)
 	if !ok {
 		ui.ErrBlock("Error: could not read the repository state. Aborting.")
 		return false
 	}
-	if state.Operation() != gitpkg.OpRebase {
+	if state.Operation() != git.OpRebase {
 		fmt.Println()
 		ui.Say("Yellow", fmt.Sprintf("There is no rebase in progress, so there is nothing to %s.", doing))
 		fmt.Println()
@@ -722,10 +714,10 @@ func runRebaseStep(root, purpose string, args []string) int {
 	fmt.Println()
 	ui.Say("DarkGray", purpose+": "+ui.DisplayCommand(args))
 	// after a conflict Git would open an editor to check the message; 'true' keeps it as it is
-	if !gitpkg.RunEnv(root, []string{"GIT_EDITOR=true"}, args...) {
+	if !git.RunGitEnv(root, []string{"GIT_EDITOR=true"}, args...) {
 		return explainRebaseStop(root)
 	}
-	if state, _ := gitpkg.ReadRepoState(root); state.Operation() == gitpkg.OpRebase {
+	if state, _ := git.ReadRepoState(root); state.Operation() == git.OpRebase {
 		return explainRebaseStop(root)
 	}
 	removeRebasePlan(root)
@@ -739,10 +731,10 @@ func runRebaseStep(root, purpose string, args []string) int {
 // continueRebase is `ezgit rebase --continue`: once every conflict is resolved and staged, it
 // commits the replayed commit and carries on with the rest.
 func continueRebase(root string) int {
-	if !rebaseInProgress(root, "continue") || !readyToContinue(root, gitpkg.OpRebase) {
+	if !rebaseInProgress(root, "continue") || !readyToContinue(root, git.OpRebase) {
 		return 1
 	}
-	return runRebaseStep(root, "Carrying on with the rebase", gitpkg.OpRebase.Args(gitpkg.StepContinue))
+	return runRebaseStep(root, "Carrying on with the rebase", git.OpRebase.Args(git.StepContinue))
 }
 
 // skipRebase is `ezgit rebase --skip`: it leaves out the commit the rebase stopped on (throwing
@@ -751,7 +743,7 @@ func skipRebase(root string) int {
 	if !rebaseInProgress(root, "skip") {
 		return 1
 	}
-	return runRebaseStep(root, "Skipping the commit it stopped on", gitpkg.OpRebase.Args(gitpkg.StepSkip))
+	return runRebaseStep(root, "Skipping the commit it stopped on", git.OpRebase.Args(git.StepSkip))
 }
 
 // abortRebase is `ezgit rebase --abort`: it cancels the rebase, putting the branch back to
@@ -760,10 +752,10 @@ func abortRebase(root string) int {
 	if !rebaseInProgress(root, "abort") {
 		return 1
 	}
-	args := gitpkg.OpRebase.Args(gitpkg.StepAbort)
+	args := git.OpRebase.Args(git.StepAbort)
 	fmt.Println()
 	ui.Say("DarkGray", "Cancelling the rebase: "+ui.DisplayCommand(args))
-	if !gitpkg.Run(root, args...) {
+	if !git.RunGit(root, args...) {
 		ui.ErrBlock("Error: git could not abort the rebase. Aborting.")
 		return 1
 	}
