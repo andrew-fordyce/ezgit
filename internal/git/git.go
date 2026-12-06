@@ -95,7 +95,7 @@ func RepoRoot() (string, error) {
 // gitInput runs a git command that reads from standard input, such as `git apply -` ("-" means
 // "read the patch from standard input"), and feeds it input. It returns everything git printed
 // (normal output and error messages together, so a failure can be explained) and whether it worked.
-func gitInput(root, input string, args ...string) (string, bool) {
+func GitInput(root, input string, args ...string) (string, bool) {
 	cmd := gitCommand(root, args...)
 	cmd.Stdin = strings.NewReader(input)
 	out, err := cmd.CombinedOutput()

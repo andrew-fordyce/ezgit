@@ -11,7 +11,7 @@
 package commands
 
 import (
-	gitpkg "ezgit/internal/git"
+	"ezgit/internal/git"
 	"ezgit/internal/ui"
 	"fmt"
 	"os"
@@ -76,7 +76,7 @@ func (r rmRequest) shownCommand(dryRun bool) string {
 // explainRmRefusal turns git's refusal (from the dry run) into plain English and the ways forward.
 func explainRmRefusal(r rmRequest, gitSaid string) int {
 	ui.ErrBlock("Error: Git refused to remove these files. Nothing was changed.")
-	for _, line := range gitpkg.NonEmptyLines(gitSaid) {
+	for _, line := range git.NonEmptyLines(gitSaid) {
 		ui.Say("DarkGray", "  "+line)
 	}
 	fmt.Println()
@@ -152,7 +152,7 @@ func offerGitignore(root string, paths []string) int {
 	var entries []string
 	for _, p := range paths {
 		// check-ignore exits 0 when the path is already ignored; --no-index checks the rules alone
-		if _, code := gitpkg.ExitCode(root, "check-ignore", "-q", "--no-index", "--", p); code == 0 {
+		if _, code := git.GitCode(root, "check-ignore", "-q", "--no-index", "--", p); code == 0 {
 			continue
 		}
 		// a path that exists as typed is a real name; one that doesn't is a pattern such as "*.log"
@@ -179,7 +179,7 @@ func offerGitignore(root string, paths []string) int {
 		return 1
 	}
 	ui.Say("DarkGray", "Staging .gitignore so it goes into the same commit: git add -- .gitignore")
-	if !gitpkg.Run(root, "add", "--", ".gitignore") {
+	if !git.RunGit(root, "add", "--", ".gitignore") {
 		ui.ErrBlock("Error: .gitignore was updated but Git could not stage it. Run: ezgit add")
 		return 1
 	}
@@ -261,14 +261,14 @@ func runRm(args []string) int {
 
 	// the dry run makes Git do all its safety checks without touching anything
 	ui.Say("DarkGray", "Checking Git is happy to remove them: "+req.shownCommand(true))
-	if out, fine := gitpkg.Input(root, req.input(), req.args(true)...); !fine {
+	if out, fine := git.GitInput(root, req.input(), req.args(true)...); !fine {
 		return explainRmRefusal(req, out)
 	}
 
 	codes := map[string]string{}
-	if entries, read := readStatus(root); read {
+	if entries, read := git.ReadStatus(root); read {
 		for _, e := range entries {
-			codes[e.path] = e.code
+			codes[e.Path] = e.Code
 		}
 	}
 	title := "These tracked files will be deleted from your computer, and the deletion staged:"
@@ -280,7 +280,7 @@ func runRm(args []string) int {
 	for i, f := range req.files {
 		label, color := "Unchanged", "DarkGray"
 		if c, changed := codes[f]; changed {
-			label, color = describe(c)
+			label, color = ui.Describe(c)
 			if c[1] == 'D' {
 				alreadyGone++
 			} else {
@@ -332,9 +332,9 @@ func runRm(args []string) int {
 	}
 
 	ui.Say("DarkGray", "Removing: "+req.shownCommand(false))
-	if out, done := gitpkg.Input(root, req.input(), req.args(false)...); !done {
+	if out, done := git.GitInput(root, req.input(), req.args(false)...); !done {
 		ui.ErrBlock("Error: git rm failed. Aborting.")
-		for _, line := range gitpkg.NonEmptyLines(out) {
+		for _, line := range git.NonEmptyLines(out) {
 			ui.Say("DarkGray", "  "+line)
 		}
 		return 1
@@ -350,7 +350,7 @@ func runRm(args []string) int {
 	}
 	fmt.Print("It's staged, not committed yet. To commit it, run: ")
 	ui.Say("Magenta", "ezgit commit")
-	if hasCommits(root) {
+	if git.HasCommits(root) {
 		restore := []string{"restore", "--staged"}
 		if !req.cached {
 			restore = []string{"restore", "--source=HEAD", "--staged", "--worktree"}
