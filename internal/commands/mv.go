@@ -11,7 +11,7 @@
 package commands
 
 import (
-	gitpkg "ezgit/internal/git"
+	"ezgit/internal/git"
 	"ezgit/internal/ui"
 	"fmt"
 	"os"
@@ -63,7 +63,7 @@ func repoPathFromHere(root, prefix, typed string) (string, bool) {
 
 // currentPrefix is the folder you're in, from the repository root ("" at the root, else e.g. "docs/").
 func currentPrefix() string {
-	prefix, _ := gitpkg.Output("", "rev-parse", "--show-prefix")
+	prefix, _ := git.Git("", "rev-parse", "--show-prefix")
 	return strings.TrimSpace(prefix)
 }
 
@@ -185,9 +185,9 @@ func runMv(args []string) int {
 	needFolder := os.IsNotExist(parentErr)
 
 	hasEdits := false
-	if entries, read := readStatus(root); read {
+	if entries, read := git.ReadStatus(root); read {
 		for _, e := range entries {
-			if e.code != "??" && (e.path == src || strings.HasPrefix(e.path, src+"/")) {
+			if e.Code != "??" && (e.Path == src || strings.HasPrefix(e.Path, src+"/")) {
 				hasEdits = true
 			}
 		}
@@ -224,7 +224,7 @@ func runMv(args []string) int {
 	}
 	mvArgs := []string{"mv", "--", src, final}
 	ui.Say("DarkGray", "Renaming: "+ui.DisplayCommand(mvArgs))
-	if !gitpkg.Run(root, mvArgs...) {
+	if !git.RunGit(root, mvArgs...) {
 		if needFolder {
 			_ = os.Remove(parentFull) // tidy up the folder made for it; only removed if it's still empty
 		}

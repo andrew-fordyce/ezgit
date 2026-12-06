@@ -10,7 +10,7 @@
 package commands
 
 import (
-	gitpkg "ezgit/internal/git"
+	"ezgit/internal/git"
 	"ezgit/internal/ui"
 	"fmt"
 	"strings"
@@ -19,7 +19,7 @@ import (
 // pullRebaseConfigured reads `git config pull.rebase`: true (or merges/interactive) means a plain
 // `git pull` rebases, so ezgit does the same unless told otherwise.
 func pullRebaseConfigured(root string) bool {
-	out, _ := gitpkg.Output(root, "config", "--get", "pull.rebase")
+	out, _ := git.Git(root, "config", "--get", "pull.rebase")
 	switch strings.ToLower(strings.TrimSpace(out)) {
 	case "true", "merges", "m", "interactive", "i":
 		return true
@@ -29,7 +29,7 @@ func pullRebaseConfigured(root string) bool {
 
 // pullFFOnlyConfigured reads `git config pull.ff`: "only" means never create a merge commit.
 func pullFFOnlyConfigured(root string) bool {
-	out, _ := gitpkg.Output(root, "config", "--get", "pull.ff")
+	out, _ := git.Git(root, "config", "--get", "pull.ff")
 	return strings.EqualFold(strings.TrimSpace(out), "only")
 }
 
@@ -55,14 +55,14 @@ func runPullCommand(args []string) int {
 		"It is a fetch followed by a merge (or a rebase). This command shows what is coming in before changing anything.")
 
 	// 1. we need a branch with commits, nothing half-finished, and an upstream to pull from
-	head := readHead(root)
+	head := git.ReadHead(root)
 	switch {
-	case head.detached:
+	case head.Detached:
 		ui.ErrBlock("Error: you are not on a branch (detached HEAD), so there is no upstream to pull from.")
 		fmt.Println("Go back to a branch with `ezgit switch`, then pull.")
 		fmt.Println()
 		return 1
-	case head.unborn:
+	case head.Unborn:
 		ui.ErrBlock("Error: this branch has no commits yet. To start from a remote branch, use `ezgit switch` and pick it.")
 		return 1
 	}
@@ -70,20 +70,20 @@ func runPullCommand(args []string) int {
 	// 	return 1
 	// }
 	branch, tracking := currentBranchTracking(root)
-	if !tracking.hasUpstream() {
+	if !tracking.HasUpstream() {
 		ui.ErrBlock(fmt.Sprintf("Error: '%s' isn't tracking a remote branch, so there is nothing to pull from.", branch))
 		fmt.Println("If this is a new branch, publish it with `ezgit push`.")
 		fmt.Println("To bring in a different branch, use `ezgit merge <branch>` instead.")
 		fmt.Println()
 		return 1
 	}
-	if tracking.gone {
-		ui.ErrBlock(fmt.Sprintf("Error: '%s' tracks '%s', which no longer exists on the remote.", branch, tracking.upstream))
+	if tracking.Gone {
+		ui.ErrBlock(fmt.Sprintf("Error: '%s' tracks '%s', which no longer exists on the remote.", branch, tracking.Upstream))
 		fmt.Println("It was probably merged and deleted: tidy up with `ezgit prune`, or publish this branch again with `ezgit push`.")
 		fmt.Println()
 		return 1
 	}
-	upstream := tracking.upstream
+	upstream := tracking.Upstream
 
 	if len(args) == 0 {
 		configured := "fast-forward, then merge"
@@ -113,11 +113,11 @@ func runPullCommand(args []string) int {
 
 	// 2. fetch, then compare
 	fmt.Println()
-	if !runFetch(root, "Fetching the latest commits", fetchRequest{remote: tracking.remote(), quiet: true}) {
+	if !runFetch(root, "Fetching the latest commits", fetchRequest{remote: tracking.Remote(), quiet: true}) {
 		ui.ErrBlock("Error: the fetch failed. Check your network connection and access to the remote, then try again.")
 		return 1
 	}
-	ahead, behind, ok := aheadBehind(root, "HEAD", upstream)
+	ahead, behind, ok := git.AheadBehind(root, "HEAD", upstream)
 	if !ok {
 		ui.ErrBlock(fmt.Sprintf("Error: could not compare '%s' with '%s'. Aborting.", branch, upstream))
 		return 1
@@ -146,7 +146,7 @@ func runPullCommand(args []string) int {
 	if !previewMerge(root, upstream, behind) {
 		return 1
 	}
-	dirty, clash, problem := mergeOverlap(root, upstream)
+	dirty, clash, problem := git.MergeOverlap(root, upstream)
 	if problem != "" {
 		ui.ErrBlock("Error: " + problem + " Aborting.")
 		return 1
@@ -193,7 +193,7 @@ func runPullCommand(args []string) int {
 	if rebasing {
 		args := rebaseRequest{upstream: upstream}.args()
 		ui.Say("DarkGray", "Replaying your commits on top of the upstream: "+ui.DisplayCommand(args))
-		if gitpkg.Run(root, args...) {
+		if git.RunGit(root, args...) {
 			return explainRebaseStop(root)
 		}
 		fmt.Println()

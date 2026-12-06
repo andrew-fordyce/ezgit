@@ -1355,10 +1355,10 @@ func (s *logSession) showFileHistory(f logFileRow, rangeArgs []string, rangeText
 func showRecentCommits(root string, count int, title string, revRange string, paths []string) (commits []CommitInfo, gitOk bool) {
 	ui.Say("Dark Gray", "Retrieving recent commits: "+recentCommitsEcho(count, revRange, paths))
 	commits, err := gitpkg.RecentCommits(root, count, revRange, paths)
-	if err != nil (
+	if err != nil {
 		ui.ErrBlock("Error: could not retrieve recent commits. Aborting.")
 		return nil, false
-	)
+	}
 	if title != "" && len(commits) > 0 {
 		ui.Say("DarkGray", title)
 		for i, c := range commits {
