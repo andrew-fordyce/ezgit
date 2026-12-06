@@ -1,7 +1,7 @@
 package commands
 
 import (
-	gitpkg "ezgit/internal/git"
+	"ezgit/internal/git"
 	"ezgit/internal/ui"
 	"fmt"
 	"os"
@@ -68,7 +68,7 @@ func runUnstage(args []string) int {
 	showTip(*o, "Unstaging takes a file back out of the index, your edits stay on disc as unstaged changes.")
 
 	ui.Say("DarkGray", "Checking working tree status: git status")
-	raw, ok := gitpkg.Output(root, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	raw, ok git.Git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all")
 	if !ok {
 		ui.ErrBlock("Error: could not retrieve git status. Aborting")
 		return 1
@@ -207,12 +207,7 @@ func runUnstage(args []string) int {
 		ui.Say("Green", fmt.Sprintf("Unstaging complete: all %d selected file(s) unstaged. Your edits are still on disk.", len(ids)))
 	} else {
 		ui.Say("Yellow", fmt.Sprintf("Unstaging complete. Warning: %d of %d selected file(s) still have staged changes.", remaining, len(ids)))
-	}
-	return 0
-}
 
-// unstageFileArgs is the git command that takes whole files back out of the staging area. Without
-// a HEAD there is nothing to restore them from, so they are removed from the index instead,
 // either way the files on disk are left alone.
 func unstageFileArgs(head bool, paths []string) []string {
 	if head {

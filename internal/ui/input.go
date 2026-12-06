@@ -20,10 +20,10 @@ var stdinIsTerminal = func() bool {
 	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }()
 
-// prompt shows text followed by ": " (like PowerShell's Read-Host) and reads one line. ok is false
+// Prompt shows text followed by ": " (like PowerShell's Read-Host) and reads one line. ok is false
 // if input ended before anything was typed (Ctrl-D, or a closed pipe), so callers can quit safely
 // instead of treating "no input at all" as an empty answer.
-func prompt(text string) (line string, ok bool) {
+func Prompt(text string) (line string, ok bool) {
 	fmt.Print(text + ": ")
 	line, err := stdin.ReadString('\n')
 	if err != nil && line == "" {
@@ -49,10 +49,10 @@ const maxRangeSpan = 1_000_000
 // At most this many out-of-range IDs are listed in the error message.
 const maxListedIDs = 20
 
-// resolveSelection turns text like "1-3 5 ^2" into a sorted, de-duplicated list of IDs, where a
+// ResolveSelection turns text like "1-3 5 ^2" into a sorted, de-duplicated list of IDs, where a
 // leading ^ excludes an ID or range. limit is the highest valid ID. On bad input it returns a
 // plain-English reason instead (the whole input is rejected; nothing is acted on partially).
-func resolveSelection(input string, limit int) (ids []int, reason string) {
+func ResolveSelection(input string, limit int) (ids []int, reason string) {
 	include := map[int]bool{}
 	exclude := map[int]bool{}
 

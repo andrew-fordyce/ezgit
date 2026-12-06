@@ -6,9 +6,9 @@ import (
 
 // entry is one record from Git's porcelain status output.
 // code contains Git's two status columns; path is the current path.
-type entry struct {
-	code string
-	path string
+type Entry struct {
+	Code string
+	Path string
 }
 
 // statusRecord is one record from Git's porcelain status output, including
@@ -19,16 +19,16 @@ type statusRecord struct {
 
 // ---------- git status parsing ----------
 
-// parseStatus reads `git status --porcelain=v1 -z` output: NUL-separated "XY path" records. A
+// ParseStatus reads `git status --porcelain=v1 -z` output: NUL-separated "XY path" records. A
 // rename or copy is followed by an extra field holding the original path, which we skip.
-func parseStatus(raw string) []entry {
+func ParseStatus(raw string) []Entry {
 	var fields []string
 	for _, f := range strings.Split(raw, "\x00") {
 		if f != "" {
 			fields = append(fields, f)
 		}
 	}
-	var out []entry
+	var out []Entry
 	for i := 0; i < len(fields); i++ {
 		f := fields[i]
 		if len(f) < 4 {
@@ -38,19 +38,19 @@ func parseStatus(raw string) []entry {
 		if strings.ContainsAny(code, "RC") && i+1 < len(fields) {
 			i++
 		}
-		out = append(out, entry{code, p})
+		out = append(out, Entry{code, p})
 	}
 	return out
 }
 
 // readStatus runs `git status --porcelain=v1 -z` and parses it: every file with uncommitted
 // changes (staged, unstaged or untracked). ok is false when git could not read the status.
-func readStatus(root string) (entries []entry, ok bool) {
+func readStatus(root string) (entries []Entry, ok bool) {
 	raw, ok := git(root, "status", "--porcelain=v1", "-z")
 	if !ok {
 		return nil, false
 	}
-	return parseStatus(raw), true
+	return ParseStatus(raw), true
 }
 
 // parseGitStatusZ parses NUL-delimited `git status --porcelain=v1 -z` output.

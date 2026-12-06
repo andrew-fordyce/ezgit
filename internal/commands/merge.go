@@ -9,7 +9,7 @@
 //
 // The drift check is also what `ezgit commit` runs before committing: commit calls resolveMerge
 // directly and acts on the mergeStatus it returns. Port of Resolve-GitMerge.ps1.
-package main
+package commands
 
 import (
 	gitpkg "ezgit/internal/git"
