@@ -10,7 +10,7 @@
 package commands
 
 import (
-	gitpkg "ezgit/internal/git"
+	"ezgit/internal/git"
 	"ezgit/internal/ui"
 	"fmt"
 	"regexp"
@@ -84,7 +84,7 @@ func matchesFilter(name, filter string) bool {
 // false if git failed (an error has been printed), which is different from a valid empty list.
 func getRefs(root, refPath, kind, filter string) (refs []branchRef, ok bool) {
 	ui.Say("DarkGray", "Getting list of "+strings.ToLower(kind)+" branches: git for-each-ref --sort=-committerdate")
-	out, code := gitpkg.ExitCode(root, "for-each-ref",
+	out, code := git.GitCode(root, "for-each-ref",
 		"--format=%(refname:short)\t%(committerdate:format:%Y-%m-%d %H:%M:%S)\t%(symref)",
 		"--sort=-committerdate", refPath)
 	if code != 0 {
@@ -99,7 +99,7 @@ func getRefs(root, refPath, kind, filter string) (refs []branchRef, ok bool) {
 		if !matchesFilter(parts[0], filter) {
 			continue
 		}
-		date, err := time.Parse(logDateLayout, parts[1])
+		date, err := time.Parse(git.LogDateLayout, parts[1])
 		if err != nil {
 			date = time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)
 		}
@@ -111,7 +111,7 @@ func getRefs(root, refPath, kind, filter string) (refs []branchRef, ok bool) {
 // fetchRemoteBranches updates the local view of a remote and lists its branches.
 func fetchRemoteBranches(root, remote, filter string) (refs []branchRef, ok bool) {
 	ui.Say("DarkGray", fmt.Sprintf("Updating local list of remote branches: git -C %s fetch %s", root, remote))
-	if !gitpkg.Run(root, "fetch", remote) {
+	if !git.RunGit(root, "fetch", remote) {
 		ui.ErrBlock(fmt.Sprintf("Error: Failed to fetch from %s. Aborting.", remote))
 		return nil, false
 	}
@@ -152,14 +152,14 @@ func branchTable(title string, branches []branchRef, latest time.Time) {
 		if b.date.Equal(latest) {
 			color = "Cyan"
 		}
-		rows[i] = []ui.Cell{{b.date.Format(logDateLayout), color}, {b.name, ""}, {b.kind, ""}}
+		rows[i] = []ui.Cell{{b.date.Format(git.LogDateLayout), color}, {b.name, ""}, {b.kind, ""}}
 	}
 	ui.Table(title, []string{"Latest Commit", "Branch Name", "Type"}, rows, true)
 }
 
 // stripRemote removes a leading "<remote>/" from a remote branch name.
 func stripRemote(name, remote string) string {
-	if hasPrefixFold(name, remote+"/") {
+	if git.HasPrefixFold(name, remote+"/") {
 		return name[len(remote)+1:]
 	}
 	return name
@@ -189,14 +189,14 @@ func runSwitch(args []string) int {
 	root := preflight()
 
 	// establish a default remote if one is configured
-	remotesOut, good := gitpkg.Output(root, "remote")
+	remotesOut, good := git.Git(root, "remote")
 	if !good {
 		ui.ErrBlock("Error: could not list configured Git remotes. Aborting.")
 		return 1
 	}
 	defaultRemoteName := ""
-	if len(gitpkg.NonEmptyLines(remotesOut)) > 0 {
-		name, ok := defaultRemote(root)
+	if len(git.NonEmptyLines(remotesOut)) > 0 {
+		name, ok := git.DefaultRemote(root)
 		if !ok {
 			ui.ErrBlock("Error: could not determine the default remote. Could not list configured Git remotes. Aborting.")
 			return 1
@@ -400,7 +400,7 @@ func runSwitch(args []string) int {
 	ui.Say("DarkGray", fmt.Sprintf("Checking if branch exists locally: git -C %s show-ref --verify --quiet 'refs/heads/%s'", root, localName))
 	// --quiet makes a missing ref exit 1 instead of a fatal 128, so 1 can mean "not found"
 	localExists := false
-	switch _, code := gitpkg.ExitCode(root, "show-ref", "--verify", "--quiet", "refs/heads/"+localName); code {
+	switch _, code := git.GitCode(root, "show-ref", "--verify", "--quiet", "refs/heads/"+localName); code {
 	case 0:
 		localExists = true
 	case 1:
@@ -412,16 +412,16 @@ func runSwitch(args []string) int {
 	// --- uncommitted changes would carry over to the new branch
 	changesStashed := false
 	ui.Say("DarkGray", "Checking for uncommitted changes: git status")
-	raw, ok := gitpkg.Output(root, "status", "--porcelain=v1", "-z")
+	raw, ok := git.Git(root, "status", "--porcelain=v1", "-z")
 	if !ok {
 		ui.ErrBlock("Error: failed to read git status. Aborting.")
 		return 1
 	}
-	if dirty := parseStatus(raw); len(dirty) > 0 {
+	if dirty := git.ParseStatus(raw); len(dirty) > 0 {
 		fmt.Println()
 		ui.Say("Yellow", fmt.Sprintf("Warning: You have uncommitted changes in %d file(s) on your current branch:", len(dirty)))
 		for _, e := range dirty {
-			ui.Say("DarkGray", " - "+e.path)
+			ui.Say("DarkGray", " - "+e.Path)
 		}
 		fmt.Println()
 		fmt.Println("If you switch branches, these changes normally remain in your working tree and will carry over to the branch you switch to.")
@@ -474,7 +474,7 @@ func runSwitch(args []string) int {
 	ui.Say("DarkGray", description+" "+shown)
 
 	// if git fails, rely on git's own error message above and just explain what happened to any stash
-	if !gitpkg.Run(root, gitArgs...) {
+	if !git.RunGit(root, gitArgs...) {
 		fmt.Println()
 		ui.Say("Red", "Error: git switch failed. Aborting.")
 		if changesStashed {
@@ -487,9 +487,9 @@ func runSwitch(args []string) int {
 	// PowerShell also adds the command to up-arrow history; here it is printed above, ready to copy.
 
 	// --- report the switch and check the upstream
-	branchOut, _ := gitpkg.Output(root, "branch", "--show-current")
+	branchOut, _ := git.Git(root, "branch", "--show-current")
 	currentBranch := strings.TrimSpace(branchOut)
-	upOut, _ := gitpkg.Output(root, "rev-parse", "--abbrev-ref", currentBranch+"@{u}")
+	upOut, _ := git.Git(root, "rev-parse", "--abbrev-ref", currentBranch+"@{u}")
 	upstreamFull := strings.TrimSpace(upOut)
 	fmt.Println()
 	ui.Say("Green", fmt.Sprintf("Switched to branch '%s'.", currentBranch))
@@ -509,7 +509,7 @@ func runSwitch(args []string) int {
 		upstreamRemote := strings.SplitN(upstreamFull, "/", 2)[0]
 		ui.Say("DarkGray", fmt.Sprintf("Checking current remote status: git -C %s fetch %s", root, upstreamRemote))
 		fmt.Println()
-		if !gitpkg.Run(root, "fetch", upstreamRemote, "--quiet") {
+		if !git.RunGit(root, "fetch", upstreamRemote, "--quiet") {
 			ui.Say("Yellow", "Warning: Git fetch failed, so the reported status of the remote branch may be stale.")
 		}
 
@@ -527,7 +527,7 @@ func runSwitch(args []string) int {
 			fmt.Println()
 		}
 
-		if counts, ok := gitpkg.Output(root, "rev-list", "--left-right", "--count", currentBranch+"..."+upstreamFull); ok {
+		if counts, ok := git.Git(root, "rev-list", "--left-right", "--count", currentBranch+"..."+upstreamFull); ok {
 			f := strings.Fields(counts)
 			if len(f) >= 2 {
 				ahead, _ := strconv.Atoi(f[0])
