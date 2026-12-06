@@ -7,7 +7,7 @@
 package commands
 
 import (
-	gitpkg "ezgit/internal/git"
+	"ezgit/internal/git"
 	"ezgit/internal/ui"
 	"fmt"
 	"sort"
@@ -25,8 +25,8 @@ func cleanArgs(ignored bool) (preview, clean string) {
 func cleanPreview(root string, ignored bool) ([]string, bool) {
 	// Git clean prints the paths it would remove when used with --dry-run.
 	preview, _ := cleanArgs(ignored)
-	out, ok := gitpkg.Output(root, "clean", preview)
-	return gitpkg.NonEmptyLines(out), ok
+	out, ok := git.Git(root, "clean", preview)
+	return git.NonEmptyLines(out), ok
 }
 
 func cleanCommand(root, arg string) string {
@@ -93,7 +93,7 @@ func runClean(args []string) int {
 		return 1
 	}
 	ui.Say("DarkGray", "Cleaning untracked paths: "+cleanCommand(root, cleanArg))
-	if !gitpkg.Run(root, "clean", cleanArg) {
+	if !git.RunGit(root, "clean", cleanArg) {
 		ui.ErrBlock("Error: git clean failed. Aborting.")
 		fmt.Println("Review Git's messages above; some paths may already have been removed.")
 		return 1
