@@ -9,9 +9,9 @@
 package commands
 
 import (
-	gitpkg "ezgit/internal/git"
-	"ezgit/internal/ui"
 	"errors"
+	"ezgit/internal/git"
+	"ezgit/internal/ui"
 	"flag"
 	"fmt"
 	"os"
@@ -79,7 +79,7 @@ func editCommitMessage(wantVim bool) (message string, ok bool) {
 	var editorArgs []string
 
 	if !wantVim {
-		out, _ := gitpkg.Output("", "var", "GIT_EDITOR")
+		out, _ := git.Git("", "var", "GIT_EDITOR")
 		editorSpec = strings.TrimSpace(out)
 		if editorSpec == "" {
 			editorSpec = "vi"
@@ -174,7 +174,7 @@ func quoteForDisplay(a string) string {
 // failed or the list came back empty (an error has been printed).
 func stagedChangesTable(root, title string) (ok bool) {
 	ui.Say("DarkGray", "Retrieving staged change details: git diff --cached --name-status")
-	diffOut, good := gitpkg.Output(root, "-c", "core.quotepath=off", "diff", "--cached", "--name-status")
+	diffOut, good := git.Git(root, "-c", "core.quotepath=off", "diff", "--cached", "--name-status")
 	if !good {
 		ui.ErrBlock("Error: could not retrieve staged change details. Aborting.")
 		return false
@@ -182,7 +182,7 @@ func stagedChangesTable(root, title string) (ok bool) {
 
 	// line-change volume for the +/- columns (staged changes = index vs HEAD)
 	ui.Say("DarkGray", "Retrieving staged line-change volume: git diff --cached --numstat")
-	numOut, _ := gitpkg.Output(root, "-c", "core.quotepath=off", "diff", "--cached", "--numstat")
+	numOut, _ := git.Git(root, "-c", "core.quotepath=off", "diff", "--cached", "--numstat")
 	stats := parseNumstat(numOut)
 
 	type row struct {
@@ -233,7 +233,7 @@ func stagedChangesTable(root, title string) (ok bool) {
 
 	cells := make([][]ui.Cell, len(rows))
 	for i, r := range rows {
-		label, color := nameStatus(r.code)
+		label, color := ui.NameStatus(r.code)
 		stamp, stampColor := "", "DarkGray"
 		if !r.modified.IsZero() {
 			stamp = r.modified.Format(timeLayout)
@@ -272,7 +272,7 @@ type pickerLevel struct {
 
 // countCommits runs `git rev-list --count ...` and returns the number (0 if git failed).
 func countCommits(root string, args ...string) (n int, ok bool) {
-	out, ok := gitpkg.Output(root, append([]string{"rev-list", "--count"}, args...)...)
+	out, ok := git.Git(root, append([]string{"rev-list", "--count"}, args...)...)
 	n, _ = strconv.Atoi(strings.TrimSpace(out))
 	return n, ok
 }
@@ -285,12 +285,12 @@ func countCommits(root string, args ...string) (n int, ok bool) {
 //  3. those branch commits plus the previous `fixupCount` commits
 //  4. the full repository history
 func chooseFixupTarget(root string, stagedCount, fixupCount int) (t fixupTarget, code int, ok bool) {
-	trunk := resolveTrunk(root)
+	trunk := git.ResolveTrunk(root)
 
 	branchRange, branchCount := "", 0
-	if trunk.ok {
-		if n, good := countCommits(root, trunk.remoteName+"..HEAD"); good && n > 0 {
-			branchRange, branchCount = trunk.remoteName+"..HEAD", n
+	if trunk.Ok {
+		if n, good := countCommits(root, trunk.RemoteName+"..HEAD"); good && n > 0 {
+			branchRange, branchCount = trunk.RemoteName+"..HEAD", n
 		}
 	}
 
@@ -304,8 +304,8 @@ func chooseFixupTarget(root string, stagedCount, fixupCount int) (t fixupTarget,
 	// --no-renames lists both the old and new path of a rename, so history under either name counts
 	var stagedPaths []string
 	if stagedCount > 0 {
-		if out, good := gitpkg.Output(root, "-c", "core.quotepath=off", "diff", "--cached", "--name-only", "--no-renames"); good {
-			stagedPaths = gitpkg.NonEmptyLines(out)
+		if out, good := git.Git(root, "-c", "core.quotepath=off", "diff", "--cached", "--name-only", "--no-renames"); good {
+			stagedPaths = git.NonEmptyLines(out)
 		}
 	}
 
@@ -336,7 +336,7 @@ func chooseFixupTarget(root string, stagedCount, fixupCount int) (t fixupTarget,
 	// level 2: every commit on this branch
 	if branchRange != "" && branchCount > 0 {
 		levels = append(levels, pickerLevel{
-			"Commits on this branch, not yet on " + trunk.remoteName + ":", "all commits on this branch", branchRange, nil, branchCount})
+			"Commits on this branch, not yet on " + trunk.RemoteName + ":", "all commits on this branch", branchRange, nil, branchCount})
 	}
 	// level 3: branch commits plus a chunk of older history (only if it shows more than level 2)
 	if branchRange != "" && expandedCount > branchCount {
@@ -354,12 +354,12 @@ func chooseFixupTarget(root string, stagedCount, fixupCount int) (t fixupTarget,
 
 	// pick a target, starting at the narrowest useful level
 	levelIndex := 0
-	var commits []commitInfo
+	var commits []git.Commit
 	pick := ""
 	for {
 		level := levels[levelIndex]
 		var good bool
-		commits, good = recentCommits(root, level.count, level.title, level.revRange, level.paths)
+		commits, good = git.RecentCommits(root, level.count, level.revRange, level.paths)
 		if !good {
 			return t, 1, false
 		}
@@ -401,10 +401,10 @@ func chooseFixupTarget(root string, stagedCount, fixupCount int) (t fixupTarget,
 		ui.ErrLine(fmt.Sprintf("Error: ID '%d' is out of range (1-%d). Aborting.", id, len(commits)))
 		return t, 1, false
 	}
-	t.hash, t.subject = commits[id-1].hash, commits[id-1].message
+	t.hash, t.subject = commits[id-1].Hash, commits[id-1].Message
 
 	// has the target already been pushed? only matters for the squash, not the fixup commit itself
-	pushedOK, pushed, upstream := commitPushed(root, t.hash)
+	pushedOK, pushed, upstream := git.CommitPushed(root, t.hash)
 	if !pushedOK {
 		ui.ErrLine(fmt.Sprintf("Error: could not check whether commit %s has been pushed. Aborting.", t.hash))
 		return t, 1, false
@@ -412,7 +412,7 @@ func chooseFixupTarget(root string, stagedCount, fixupCount int) (t fixupTarget,
 	t.pushed, t.upstream = pushed, upstream
 
 	// parent count: 0 = root commit (use rebase --root), 1 = normal, >1 = merge commit
-	parentLine, good := gitpkg.Output(root, "rev-list", "--parents", "-n", "1", t.hash)
+	parentLine, good := git.Git(root, "rev-list", "--parents", "-n", "1", t.hash)
 	if !good || strings.TrimSpace(parentLine) == "" {
 		ui.ErrLine(fmt.Sprintf("Error: could not inspect commit %s. Aborting.", t.hash))
 		return t, 1, false
@@ -420,7 +420,7 @@ func chooseFixupTarget(root string, stagedCount, fixupCount int) (t fixupTarget,
 	parentCount := len(strings.Fields(parentLine)) - 1
 
 	// any merge between the target and HEAD would be flattened by the rebase
-	mergesOut, good := gitpkg.Output(root, "rev-list", "--merges", t.hash+"..HEAD")
+	mergesOut, good := git.Git(root, "rev-list", "--merges", t.hash+"..HEAD")
 	if !good {
 		ui.ErrLine(fmt.Sprintf("Error: could not inspect the commits after %s. Aborting.", t.hash))
 		return t, 1, false
@@ -430,7 +430,7 @@ func chooseFixupTarget(root string, stagedCount, fixupCount int) (t fixupTarget,
 	switch {
 	case parentCount > 1:
 		t.canSquash, t.blockReason = false, fmt.Sprintf("commit %s is a merge commit", t.hash)
-	case len(gitpkg.NonEmptyLines(mergesOut)) > 0:
+	case len(git.NonEmptyLines(mergesOut)) > 0:
 		t.canSquash, t.blockReason = false, fmt.Sprintf("there is a merge commit between %s and your latest commit", t.hash)
 	}
 	if parentCount == 0 {
@@ -482,7 +482,7 @@ func afterCommit(root string, amend, fixup, wasPushed bool, target fixupTarget) 
 				ui.Say("DarkGray", "Squashing fixup: "+rebaseCmd)
 				// 'true' accepts the autosquashed todo list as-is instead of opening an editor
 				args := append([]string{"rebase", "-i", "--autosquash", "--autostash"}, target.rebaseBase...)
-				if !gitpkg.RunEnv(root, []string{"GIT_SEQUENCE_EDITOR=true"}, args...) {
+				if !git.RunGitEnv(root, []string{"GIT_SEQUENCE_EDITOR=true"}, args...) {
 					fmt.Println()
 					ui.Say("Red", "Error: the rebase did not complete. Your fixup commit has been made, but is not yet squashed.")
 					fmt.Println("If git stopped on conflicts, resolve them, stage the files, then run:")
@@ -504,7 +504,7 @@ func afterCommit(root string, amend, fixup, wasPushed bool, target fixupTarget) 
 		}
 	}
 
-	branchOut, code := gitpkg.ExitCode(root, "branch", "--show-current")
+	branchOut, code := git.GitCode(root, "branch", "--show-current")
 	if code != 0 {
 		fmt.Println()
 		ui.Say("Yellow", doneMsg+", but the current branch could not be determined, so push guidance was skipped.")
@@ -536,21 +536,21 @@ func afterCommit(root string, amend, fixup, wasPushed bool, target fixupTarget) 
 	}
 
 	// no upstream is a normal state (non-zero exit), so it is not treated as an error
-	upOut, upCode := gitpkg.ExitCode(root, "rev-parse", "--abbrev-ref", currentBranch+"@{u}")
+	upOut, upCode := git.GitCode(root, "rev-parse", "--abbrev-ref", currentBranch+"@{u}")
 	upstreamFull := strings.TrimSpace(upOut)
 	if upCode != 0 {
 		upstreamFull = ""
 	}
 
 	if upstreamFull == "" {
-		remotesOut, ok := gitpkg.Output(root, "remote")
+		remotesOut, ok := git.Git(root, "remote")
 		if !ok {
 			fmt.Println()
 			ui.Say("Yellow", doneMsg+", but the list of remotes could not be read, so push guidance was skipped.")
 			fmt.Println()
 			return 0
 		}
-		if len(gitpkg.NonEmptyLines(remotesOut)) == 0 {
+		if len(git.NonEmptyLines(remotesOut)) == 0 {
 			fmt.Println()
 			ui.Say("Yellow", doneMsg+". Warning: This repository does not have a remote yet.")
 			fmt.Println()
@@ -560,7 +560,7 @@ func afterCommit(root string, amend, fixup, wasPushed bool, target fixupTarget) 
 			fmt.Println()
 			fmt.Println("The first command links this local repository to the remote; the second uploads your branch and sets its upstream.")
 		} else {
-			remoteName, ok := defaultRemote(root)
+			remoteName, ok := git.DefaultRemote(root)
 			if !ok {
 				ui.ErrBlock("Error: could not determine the default remote. Could not list configured Git remotes. Aborting.")
 				return 1
@@ -653,15 +653,15 @@ func runCommit(args []string) int {
 
 	// 2. check for staged changes
 	ui.Say("DarkGray", "Checking working tree status: git status")
-	raw, ok := gitpkg.Output(root, "status", "--porcelain=v1", "-z")
+	raw, ok := git.Git(root, "status", "--porcelain=v1", "-z")
 	if !ok {
 		ui.ErrBlock("Error: could not inspect working tree status. Aborting.")
 		return 1
 	}
-	entries := parseStatus(raw)
+	entries := git.ParseStatus(raw)
 	stagedCount := 0
 	for _, e := range entries {
-		if len(e.code) >= 2 && !strings.ContainsRune(" ?!", rune(e.code[0])) {
+		if len(e.Code) >= 2 && !strings.ContainsRune(" ?!", rune(e.Code[0])) {
 			stagedCount++
 		}
 	}
@@ -671,7 +671,7 @@ func runCommit(args []string) int {
 	if stagedCount == 0 && !amend {
 		unstaged := 0
 		for _, e := range entries {
-			if len(e.code) >= 2 && e.code[1] != ' ' {
+			if len(e.Code) >= 2 && e.Code[1] != ' ' {
 				unstaged++
 			}
 		}
@@ -696,7 +696,7 @@ func runCommit(args []string) int {
 		}
 
 		fmt.Println()
-		recent, good := recentCommits(root, recentCount, "Your recent commits:", "", nil)
+		recent, good := git.RecentCommits(root, recentCount, "", nil)
 		if !good || len(recent) == 0 {
 			fmt.Println()
 			return 0
@@ -727,13 +727,13 @@ func runCommit(args []string) int {
 	// 3. amend preflight
 	wasPushed := false
 	if amend {
-		if _, ok := gitpkg.Output(root, "rev-parse", "--verify", "HEAD"); !ok {
+		if _, ok := git.Git(root, "rev-parse", "--verify", "HEAD"); !ok {
 			ui.ErrBlock("Error: there is no commit to amend yet. Aborting.")
 			return 1
 		}
 
 		ui.Say("DarkGray", "Retrieving the commit to amend: git log -1 --format=\"%h  %s\"")
-		lastOut, good := gitpkg.Output(root, "log", "-1", "--format=%h  %s")
+		lastOut, good := git.Git(root, "log", "-1", "--format=%h  %s")
 		lastCommit := strings.TrimRight(lastOut, "\r\n")
 		if !good || lastCommit == "" {
 			ui.ErrBlock("Error: could not read the commit to amend. Aborting.")
@@ -741,14 +741,14 @@ func runCommit(args []string) int {
 		}
 
 		// no upstream is a normal state (non-zero exit), so it is not treated as an error
-		upOut, upCode := gitpkg.ExitCode(root, "rev-parse", "--abbrev-ref", "@{u}")
+		upOut, upCode := git.GitCode(root, "rev-parse", "--abbrev-ref", "@{u}")
 		upstreamRef := strings.TrimSpace(upOut)
 		if upCode != 0 {
 			upstreamRef = ""
 		}
 		if upstreamRef != "" {
 			// exit 0 = HEAD is already on the upstream, 1 = it is not, anything else = a real error
-			switch _, code := gitpkg.ExitCode(root, "merge-base", "--is-ancestor", "HEAD", upstreamRef); code {
+			switch _, code := git.GitCode(root, "merge-base", "--is-ancestor", "HEAD", upstreamRef); code {
 			case 0:
 				wasPushed = true
 			case 1:
@@ -910,7 +910,7 @@ func runCommit(args []string) int {
 	}
 	ui.Say("DarkGray", "Making commit: git "+strings.Join(shown, " "))
 	// PowerShell also adds this command to up-arrow history; here it is printed above, ready to copy.
-	if !gitpkg.Run(root, commitArgs...) {
+	if !git.RunGit(root, commitArgs...) {
 		ui.ErrBlock("Error: Commit failed; check the output above for details.")
 		return 1
 	}
