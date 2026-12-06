@@ -6,8 +6,8 @@ import (
 
 // remoteInfo is one configured Git remote, such as "origin". A remote can
 // have different fetch and push URLs; a URL is empty if none is configured.
-type remoteInfo struct {
-	name, fetchURL, pushURL string
+type RemoteInfo struct {
+	Name, FetchURL, PushURL string
 }
 
 // parseGitRemotes reads `git remote -v` output. Git prints each remote twice,
