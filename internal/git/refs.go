@@ -11,25 +11,25 @@ type refKind string
 const (
 	refLocal  refKind = "Local"  // refs/heads/...
 	RefRemote refKind = "Remote" // refs/remotes/...
-	refTag    refKind = "Tag"    // refs/tags/...
+	RefTag    refKind = "Tag"    // refs/tags/...
 	refOther  refKind = "Other"  // anything else, e.g. refs/stash
 )
 
 // gitRef is one named pointer into history: a local branch, a remote-tracking branch, or a tag.
 type GitRef struct {
-	fullName string // e.g. "refs/remotes/origin/main"
+	FullName string // e.g. "refs/remotes/origin/main"
 	Name     string // short form, e.g. "origin/main"
 	Kind     refKind
 	Remote   string // remote branches only, e.g. "origin"
 
-	hash    string    // the object the ref points at (a tag object for annotated tags)
+	Hash    string    // the object the ref points at (a tag object for annotated tags)
 	Target  string    // the commit it ultimately points at
 	Date    time.Time // commit date, or the tag date for annotated tags
 	Subject string    // commit subject, or the tag message's first line
 
 	current  bool         // HEAD is this branch
 	Symref   string       // set when the ref is an alias, e.g. origin/HEAD -> refs/remotes/origin/main
-	tracking trackingInfo // local branches only
+	Tracking TrackingInfo // local branches only
 
 	Annotated bool   // annotated tags carry their own author and message
 	tagger    Person // annotated tags only

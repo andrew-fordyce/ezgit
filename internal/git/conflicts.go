@@ -63,7 +63,7 @@ func splitNullPaths(raw string) []string {
 // incomingMergeFiles lists the files changed on `branch` since it diverged from HEAD. Those are the
 // only files a merge could overwrite; diffing against HEAD would also list everything your own
 // branch has changed.
-func incomingMergeFiles(root, branch string) ([]string, string) {
+func IncomingMergeFiles(root, branch string) ([]string, string) {
 	base, ok := mergeBase(root, "HEAD", branch)
 	var raw string
 	if ok {
@@ -79,7 +79,7 @@ func incomingMergeFiles(root, branch string) ([]string, string) {
 }
 
 // overlapping returns the dirty files that the incoming files would also change.
-func overlapping(dirty []entry, incoming []string) []entry {
+func Overlapping(dirty []entry, incoming []string) []entry {
 	set := map[string]bool{}
 	for _, f := range incoming {
 		set[strings.ToLower(f)] = true
@@ -96,8 +96,8 @@ func overlapping(dirty []entry, incoming []string) []entry {
 // mergeOverlap finds which uncommitted files `branch` would also change. dirty is every uncommitted
 // file and clash is the subset the merge touches. problem is set when git failed; the incoming file
 // list is only worked out when there is something dirty to compare it with.
-func mergeOverlap(root, branch string) (dirty, clash []entry, problem string) {
-	dirty, ok := readStatus(root)
+func MergeOverlap(root, branch string) (dirty, clash []entry, problem string) {
+	dirty, ok := ReadStatus(root)
 	if !ok {
 		return nil, nil, "Failed to read git status."
 	}
