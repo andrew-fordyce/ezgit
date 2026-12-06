@@ -79,7 +79,7 @@ func runShow(args []string) int {
 			fmt.Println()
 			return 0
 		}
-		revision = picked.hash
+		revision = picked.Hash
 	}
 
 	// ^{commit} accepts anything that leads to a commit (a hash, branch, tag) and nothing else

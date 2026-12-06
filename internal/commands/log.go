@@ -19,7 +19,7 @@
 package commands
 
 import (
-	gitpkg "ezgit/internal/git"
+	"ezgit/internal/git"
 	"ezgit/internal/ui"
 	"errors"
 	"flag"
@@ -45,7 +45,7 @@ type logNameRecord struct{ marker, code, path string }
 // continuation line that only carries graph art.
 type logGraphRow struct {
 	prefix string
-	commitInfo
+	git.Commit
 	continuation bool
 }
 
@@ -82,9 +82,9 @@ func (s *logSession) tip() string {
 }
 
 // chooseCommit is also used by undo's commit picker.
-func chooseCommit(commits []commitInfo) (commitInfo, bool) {
+func chooseCommit(commits []git.Commit) (git.Commit, bool) {
 	if len(commits) == 0 {
-		return commitInfo{}, false
+		return git.Commit{}, false
 	}
 	index, _, ok := ui.PickIndex(ui.PickerConfig{
 		Prompt:       "Input commit ID, [blank] = 1, or 'q' to quit",
@@ -93,7 +93,7 @@ func chooseCommit(commits []commitInfo) (commitInfo, bool) {
 	})
 	fmt.Println()
 	if !ok {
-		return commitInfo{}, false
+		return git.Commit{}, false
 	}
 	return commits[index], true
 }
@@ -154,9 +154,9 @@ func parseLogGraphLines(raw string, remotes []string) []logGraphRow {
 	var out []logGraphRow
 	for _, line := range strings.Split(raw, "\n") {
 		line = strings.TrimRight(line, "\r")
-		if m := logLine.FindStringSubmatch(line); m != nil {
-			if cs := parseLogLines([]string{m[2] + "::" + m[3]}, remotes); len(cs) == 1 {
-				out = append(out, logGraphRow{prefix: m[1], commitInfo: cs[0]})
+		if m := git.LogLine.FindStringSubmatch(line); m != nil {
+			if cs := git.ParseLogLines([]string{m[2] + "::" + m[3]}, remotes); len(cs) == 1 {
+				out = append(out, logGraphRow{prefix: m[1], Commit: cs[0]})
 				continue
 			}
 		}
@@ -250,15 +250,15 @@ func logStatusColor(rawDecoration string) string {
 var logCommitHeaders = []string{"Hash", "Date", "Author", "Message", "Status"}
 
 // logCommitRows converts commit metadata into cells for the shared table renderer.
-func logCommitRows(commits []commitInfo) [][]ui.Cell {
+func logCommitRows(commits []git.Commit) [][]ui.Cell {
 	rows := make([][]ui.Cell, len(commits))
 	for i, c := range commits {
 		rows[i] = []ui.Cell{
-			{c.hash, ""},
-			{c.date.Format(logDateLayout), "DarkGray"},
-			{ui.Truncate(c.author, 25), "Gray"},
-			{ui.Truncate(c.message, 50), ""},
-			{c.decoration, logStatusColor(c.rawDecoration)},
+			{c.Hash, ""},
+			{c.Date.Format(git.LogDateLayout), "DarkGray"},
+			{ui.Truncate(c.Author, 25), "Gray"},
+			{ui.Truncate(c.Message, 50), ""},
+			{c.Decoration, logStatusColor(c.RawDecoration)},
 		}
 	}
 	return rows
@@ -278,9 +278,9 @@ func logShowCommitGraph(rows []logGraphRow) {
 			continue
 		}
 		count++
-		maxAuth = max(maxAuth, utf8.RuneCountInString(r.author))
-		maxMsg = max(maxMsg, min(msgLimit, utf8.RuneCountInString(r.message)))
-		maxStat = max(maxStat, utf8.RuneCountInString(r.decoration))
+		maxAuth = max(maxAuth, utf8.RuneCountInString(r.Author))
+		maxMsg = max(maxMsg, min(msgLimit, utf8.RuneCountInString(r.Message)))
+		maxStat = max(maxStat, utf8.RuneCountInString(r.Decoration))
 	}
 	idW := max(2, len(strconv.Itoa(count))) + 2
 	mapW := max(4, maxMap)
@@ -304,28 +304,28 @@ func logShowCommitGraph(rows []logGraphRow) {
 		id++
 		ui.SayInline("DarkGray", ui.Pad(strconv.Itoa(id), idW))
 		fmt.Print(ui.Pad(r.prefix, mapW))
-		fmt.Print(ui.Pad(r.hash, hashW))
-		ui.SayInline("DarkGray", ui.Pad(r.date.Format(logDateLayout), dateW))
-		author := []rune(r.author)
+		fmt.Print(ui.Pad(r.Hash, hashW))
+		ui.SayInline("DarkGray", ui.Pad(r.Date.Format(git.LogDateLayout), dateW))
+		author := []rune(r.Author)
 		if len(author) > authW {
 			ui.SayInline("Gray", string(author[:max(0, authW-2)])+"..  ")
 		} else {
-			ui.SayInline("Gray", ui.Pad(r.author, authW+2))
+			ui.SayInline("Gray", ui.Pad(r.Author, authW+2))
 		}
-		msg := []rune(r.message)
+		msg := []rune(r.Message)
 		if len(msg) > msgLimit {
 			fmt.Print(string(msg[:msgLimit-3]) + "...  ")
 		} else {
-			fmt.Print(ui.Pad(r.message, msgW+2))
+			fmt.Print(ui.Pad(r.Message, msgW+2))
 		}
-		ui.Say(logStatusColor(r.rawDecoration), r.decoration)
+		ui.Say(logStatusColor(r.RawDecoration), r.Decoration)
 	}
 	ui.Say("DarkGray", sep)
 }
 
 // logFileTable prints a file table. withStats adds the +/- line-volume columns.
 func logFileTable(title string, rows []logFileRow, withStats bool, status func(logFileRow) (string, string)) {
-	latest := noDate
+	latest := git.NoDate
 	for _, r := range rows {
 		if r.date.After(latest) {
 			latest = r.date
@@ -339,7 +339,7 @@ func logFileTable(title string, rows []logFileRow, withStats bool, status func(l
 	cells := make([][]ui.Cell, len(rows))
 	for i, r := range rows {
 		label, color := status(r)
-		dateText, dateColor := r.date.Format(logDateLayout), "Gray"
+		dateText, dateColor := r.date.Format(git.LogDateLayout), "Gray"
 		if r.date.Equal(latest) {
 			dateColor = "Cyan"
 		}
@@ -361,7 +361,7 @@ func logFileTable(title string, rows []logFileRow, withStats bool, status func(l
 
 // logColorArg supplies the color option supported by the installed Git version.
 func logColorArg() string {
-	if useColor {
+	if ui.UseColor {
 		return "color.diff=always"
 	}
 	return "color.diff=false"
@@ -403,7 +403,7 @@ func logShowFileDiffs(root, hash string, files []logFileRow, scope []string, sco
 		fmt.Println(label)
 		ui.Say("DarkGray", bar)
 		args := append([]string{"-c", logColorArg(), "show"}, scope...)
-		out, code := gitpkg.Combined(root, append(args, hash, "--", f.path)...)
+		out, code := git.GitCode(root, append(args, hash, "--", f.path)...)
 		logWriteHunks(out)
 		if code != 0 {
 			failed++
@@ -424,49 +424,49 @@ func logShowFileDiffs(root, hash string, files []logFileRow, scope []string, sco
 // files it changed, then the changes themselves. Naming paths limits the changes shown (not the
 // file list) to those files. It returns false, after printing an error, if git failed.
 func showCommit(root, revision string, paths ...string) bool {
-	detail, ok := readCommitDetail(root, revision)
+	detail, ok := git.ReadCommitDetail(root, revision)
 	if !ok {
 		ui.ErrBlock(fmt.Sprintf("Error: could not read the commit '%s'.", revision))
 		return false
 	}
-	when := detail.author.when
+	when := detail.Author.When
 	fmt.Println()
-	ui.Say("Cyan", "Commit "+detail.shortHash+": "+detail.subject)
-	fmt.Printf("Author: %s <%s>, %s (%s)\n", detail.author.name, detail.author.email, when.Format(logDateLayout), elapsed(when))
-	if detail.decoration != "" {
-		fmt.Println("Branches and tags pointing here: " + detail.decoration)
+	ui.Say("Cyan", "Commit "+detail.ShortHash+": "+detail.Subject)
+	fmt.Printf("Author: %s <%s>, %s (%s)\n", detail.Author.Name, detail.Author.Email, when.Format(git.LogDateLayout), ui.Elapsed(when))
+	if detail.Decoration != "" {
+		fmt.Println("Branches and tags pointing here: " + detail.Decoration)
 	}
-	if detail.isMerge() {
-		fmt.Printf("This is a merge commit joining %d lines of history; its changes are shown compared with the first (the branch merged into).\n", len(detail.parents))
+	if detail.IsMerge() {
+		fmt.Printf("This is a merge commit joining %d lines of history; its changes are shown compared with the first (the branch merged into).\n", len(detail.Parents))
 	}
-	if detail.body != "" {
+	if detail.Body != "" {
 		fmt.Println()
-		for _, line := range strings.Split(detail.body, "\n") {
+		for _, line := range strings.Split(detail.Body, "\n") {
 			ui.Say("Gray", "    "+strings.TrimRight(line, "\r"))
 		}
 	}
 
-	if len(detail.files) > 0 {
-		rows := make([][]ui.Cell, len(detail.files))
-		for i, f := range detail.files {
-			label, color := nameStatus(f.code)
-			ins, del := "+"+strconv.Itoa(f.ins), "-"+strconv.Itoa(f.del)
-			if f.binary {
+	if len(detail.Files) > 0 {
+		rows := make([][]ui.Cell, len(detail.Files))
+		for i, f := range detail.Files {
+			label, color := ui.NameStatus(f.Code)
+			ins, del := "+"+strconv.Itoa(f.Ins), "-"+strconv.Itoa(f.Del)
+			if f.Binary {
 				ins, del = "binary", ""
 			}
-			rows[i] = []ui.Cell{{filepath.FromSlash(f.path), ""}, {label, color}, {ins, "Green"}, {del, "Red"}}
+			rows[i] = []ui.Cell{{filepath.FromSlash(f.Path), ""}, {label, color}, {ins, "Green"}, {del, "Red"}}
 		}
-		ui.Table(fmt.Sprintf("Files changed (%d):", len(detail.files)), []string{"File", "Change", "Added", "Removed"}, rows, false)
+		ui.Table(fmt.Sprintf("Files changed (%d):", len(detail.Files)), []string{"File", "Change", "Added", "Removed"}, rows, false)
 	}
 
 	// --format= hides the header already printed above; -m --first-parent makes a merge show the
 	// same changes as the file list instead of only the lines where both sides were combined.
 	args := []string{"-c", logColorArg(), "show", "--format="}
-	if detail.isMerge() {
+	if detail.IsMerge() {
 		args = append(args, "-m", "--first-parent")
 	}
-	args = append(append(args, detail.hash, "--"), paths...)
-	out, code := gitpkg.Combined(root, args...)
+	args = append(append(args, detail.Hash, "--"), paths...)
+	out, code := git.GitCode(root, args...)
 	if strings.TrimSpace(out) != "" {
 		fmt.Println()
 		fmt.Println(strings.TrimRight(out, "\r\n"))
@@ -546,7 +546,7 @@ func runLog(args []string) int {
 	}
 
 	root := preflight()
-	remotes, ok := listRemotes(root)
+	remotes, ok := git.ListRemotes(root)
 	if !ok {
 		ui.ErrBlock("Error: could not list configured Git remotes. Aborting.")
 		return 1
@@ -555,7 +555,7 @@ func runLog(args []string) int {
 		ui.ErrBlock("Error: MaxCommits must be at least 1. Aborting.")
 		return 1
 	}
-	s := &logSession{root: root, remotes: remoteNames(remotes), max: maxCommits, graph: *graph, search: search}
+	s := &logSession{root: root, remotes: git.RemoteNames(remotes), max: maxCommits, graph: *graph, search: search}
 	s.filter = strings.TrimSpace(textFilter)
 	if len(pos) > 0 {
 		s.target = strings.TrimSpace(pos[0])
@@ -642,7 +642,7 @@ func (s *logSession) searchHeader() string {
 
 // verifyTarget checks that an explicitly requested revision or path can be resolved.
 func (s *logSession) verifyTarget() bool {
-	if !isCommit(s.root, s.target) {
+	if !git.IsCommit(s.root, s.target) {
 		ui.ErrBlock(fmt.Sprintf("Error: Revision target '%s' does not resolve to a commit. Aborting.", s.target))
 		return false
 	}
@@ -667,7 +667,7 @@ func (s *logSession) commitMode() (string, int) {
 		rangeArgs = []string{s.on, "-" + strconv.Itoa(s.max)}
 		header = "Recent commits on " + s.on
 	} else if s.target == "" {
-		out, ok := gitpkg.Output(s.root, "rev-parse", "--abbrev-ref", "HEAD")
+		out, ok := git.Git(s.root, "rev-parse", "--abbrev-ref", "HEAD")
 		branch := strings.TrimSpace(out)
 		if !ok || branch == "" {
 			ui.ErrBlock("Error: could not resolve the current branch. Aborting.")
@@ -684,7 +684,7 @@ func (s *logSession) commitMode() (string, int) {
 		}
 		tip := s.tip()
 		ui.Say("DarkGray", fmt.Sprintf("Counting commits between %s and %s: git rev-list --count %s..%s", s.target, tip, s.target, tip))
-		out, ok := gitpkg.Output(s.root, "rev-list", "--count", s.target+".."+tip)
+		out, ok := git.Git(s.root, "rev-list", "--count", s.target+".."+tip)
 		n, err := strconv.Atoi(strings.TrimSpace(out))
 		if !ok || err != nil {
 			ui.ErrBlock(fmt.Sprintf("Error: could not count commits between %s and %s. Aborting.", s.target, tip))
@@ -701,9 +701,9 @@ func (s *logSession) commitMode() (string, int) {
 	}
 	header += s.searchHeader()
 
-	var chosen commitInfo
+	var chosen git.Commit
 	for {
-		args := append([]string{"log"}, commitLogArgs()...)
+		args := append([]string{"log"}, git.CommitLogArgs()...)
 		action, graphEcho := "Retrieving formatted commit history", ""
 		if s.graph {
 			args = append(args, "--graph", "--topo-order")
@@ -712,8 +712,8 @@ func (s *logSession) commitMode() (string, int) {
 		args = append(args, s.searchArgs()...)
 		args = append(args, rangeArgs...)
 		ui.Say("DarkGray", fmt.Sprintf("%s: git log --format=%s %s --decorate=short %s%s%s",
-			action, commitLogFormat, commitLogDateEcho, graphEcho, s.searchEcho(), strings.Join(rangeArgs, " ")))
-		out, ok := gitpkg.Output(s.root, args...)
+			action, git.CommitLogFormat, git.CommitLogDateEcho, graphEcho, s.searchEcho(), strings.Join(rangeArgs, " ")))
+		out, ok := git.Git(s.root, args...)
 		if !ok {
 			ui.ErrBlock("Error: git log failed. Aborting.")
 			return "", 1
@@ -731,14 +731,14 @@ func (s *logSession) commitMode() (string, int) {
 		if s.graph {
 			rows = parseLogGraphLines(out, s.remotes)
 		} else {
-			for _, c := range parseLogLines(gitpkg.NonEmptyLines(out), s.remotes) {
-				rows = append(rows, logGraphRow{commitInfo: c})
+			for _, c := range git.ParseLogLines(git.NonEmptyLines(out), s.remotes) {
+				rows = append(rows, logGraphRow{Commit: c})
 			}
 		}
-		var commits []commitInfo
+		var commits []git.Commit
 		for _, r := range rows {
 			if !r.continuation {
-				commits = append(commits, r.commitInfo)
+				commits = append(commits, r.Commit)
 			}
 		}
 		if len(commits) == 0 {
@@ -806,12 +806,12 @@ func (s *logSession) commitMode() (string, int) {
 
 // showCommit lists what a commit changed, lets the person pick file(s) (filtered by the text
 // filter, re-filterable with 't'), and shows their diffs.
-func (s *logSession) showCommit(chosen commitInfo) (string, int) {
-	hash := chosen.hash
+func (s *logSession) showCommit(chosen git.Commit) (string, int) {
+	hash := chosen.Hash
 	// A merge lists nothing by default, so compare it explicitly with its first parent: diff-tree
 	// silently ignores --first-parent, so the parent hash is passed instead, which keeps this list to
 	// files that `git show -m --first-parent` can actually display. A root commit needs --root.
-	parents, ok := commitParents(s.root, hash)
+	parents, ok := git.CommitParents(s.root, hash)
 	if !ok {
 		ui.ErrBlock(fmt.Sprintf("Error: could not resolve parents for commit %s. Aborting.", hash))
 		return "", 1
@@ -826,7 +826,7 @@ func (s *logSession) showCommit(chosen commitInfo) (string, int) {
 
 	ui.Say("DarkGray", fmt.Sprintf("Listing files changed in commit %s: git diff-tree --name-status -r %s", hash, hash))
 	nsArgs := append([]string{"diff-tree", "--no-commit-id", "--name-status", "-r", "-z", "-M"}, treeScope...)
-	raw, ok := gitpkg.Output(s.root, append(nsArgs, hash)...)
+	raw, ok := git.Git(s.root, append(nsArgs, hash)...)
 	if !ok {
 		ui.ErrBlock(fmt.Sprintf("Error: could not retrieve files changed in commit %s. Aborting.", hash))
 		return "", 1
@@ -840,27 +840,27 @@ func (s *logSession) showCommit(chosen commitInfo) (string, int) {
 
 	ui.Say("DarkGray", fmt.Sprintf("Retrieving line-change volume for changed files: git diff-tree --numstat -r %s", hash))
 	numArgs := append([]string{"diff-tree", "--no-commit-id", "--numstat", "-r", "-z", "-M"}, treeScope...)
-	numRaw, ok := gitpkg.Output(s.root, append(numArgs, hash)...)
+	numRaw, ok := git.Git(s.root, append(numArgs, hash)...)
 	if !ok {
 		ui.ErrBlock(fmt.Sprintf("Error: could not retrieve line change volume for commit %s. Aborting.", hash))
 		return "", 1
 	}
-	stats := parseGitNumstatZ(numRaw)
+	stats := git.ParseGitNumstatZ(numRaw)
 	// name-status and numstat list the same files; a count mismatch means a parse problem
 	if len(stats) != len(records) {
 		ui.ErrBlock(fmt.Sprintf("Error: could not match line-change statistics to all changed files in commit %s. Aborting.", hash))
 		return "", 1
 	}
-	statByPath := map[string]fileDelta{}
+	statByPath := map[string]git.FileDelta{}
 	for _, st := range stats {
-		statByPath[st.path] = st
+		statByPath[st.Path] = st
 	}
 	all := make([]logFileRow, len(records))
 	for i, rec := range records {
 		name, parent := logSplitPath(rec.path)
 		st := statByPath[rec.path]
-		all[i] = logFileRow{code: rec.code, date: chosen.date, fileName: name, parent: parent, path: rec.path,
-			ins: st.ins, del: st.del, binary: st.binary}
+		all[i] = logFileRow{code: rec.code, date: chosen.Date, fileName: name, parent: parent, path: rec.path,
+			ins: st.Ins, del: st.Del, binary: st.Binary}
 	}
 	logSortRows(all)
 
@@ -873,13 +873,13 @@ func (s *logSession) showCommit(chosen commitInfo) (string, int) {
 	var selected []logFileRow
 	for {
 		view := logFilterRows(all, s.filter)
-		title := fmt.Sprintf("Files changed in %s (%s)", hash, chosen.message)
+		title := fmt.Sprintf("Files changed in %s (%s)", hash, chosen.Message)
 		if s.filter != "" {
 			title += fmt.Sprintf(" matching text filter: '%s'", s.filter)
 			fmt.Println()
 			ui.Say("Yellow", fmt.Sprintf("File table filtered by text: '%s'. Input 't' and press enter twice to view all files.", s.filter))
 		}
-		logFileTable(title+":", view, true, func(r logFileRow) (string, string) { return nameStatus(r.code) })
+		logFileTable(title+":", view, true, func(r logFileRow) (string, string) { return ui.NameStatus(r.code) })
 
 		ui.Say("DarkGray", "Syntax: separate by spaces for the listed IDs, hyphenate for the IDs in a range, prefix IDs with ^ to exclude them e.g. 1-3 5 ^2")
 		ui.Say("DarkGray", "Switches: you can input 't' to input a new text filter")
@@ -907,7 +907,7 @@ func (s *logSession) showCommit(chosen commitInfo) (string, int) {
 		case strings.EqualFold(sel, "a"):
 			selected = view
 		default:
-			ids, reason := resolveSelection(sel, len(view))
+			ids, reason := ui.ResolveSelection(sel, len(view))
 			if reason != "" {
 				ui.ErrBlock("Error: " + reason + " Aborting.")
 				return "", 1
@@ -958,7 +958,7 @@ func (s *logSession) fileMode() (string, int) {
 			return "", 1
 		}
 		ui.Say("DarkGray", fmt.Sprintf("Finding files changed vs %s: git log %s..%s --name-status -M", s.target, s.target, tip))
-		raw, ok := gitpkg.Output(s.root, "log", s.target+".."+tip, "--format=", "--name-status", "-z", "-M")
+		raw, ok := git.Git(s.root, "log", s.target+".."+tip, "--format=", "--name-status", "-z", "-M")
 		if !ok {
 			ui.ErrBlock(fmt.Sprintf("Error: could not retrieve files changed vs %s. Aborting.", s.target))
 			return "", 1
@@ -978,7 +978,7 @@ func (s *logSession) fileMode() (string, int) {
 	} else if s.on != "" {
 		// another branch's files: what its latest commit contains (your working folder isn't involved)
 		ui.Say("DarkGray", fmt.Sprintf("Finding files on %s: git ls-tree -r --name-only %s", s.on, s.on))
-		raw, ok := gitpkg.Output(s.root, "ls-tree", "-r", "--name-only", "-z", s.on)
+		raw, ok := git.Git(s.root, "ls-tree", "-r", "--name-only", "-z", s.on)
 		if !ok {
 			ui.ErrBlock(fmt.Sprintf("Error: could not list the files on %s. Aborting.", s.on))
 			return "", 1
@@ -987,12 +987,12 @@ func (s *logSession) fileMode() (string, int) {
 	} else {
 		ui.Say("DarkGray", "Finding tracked files: git ls-files")
 		ui.Say("DarkGray", "Finding untracked files: git ls-files --others --exclude-standard")
-		tracked, ok := gitpkg.Output(s.root, "ls-files", "-z")
+		tracked, ok := git.Git(s.root, "ls-files", "-z")
 		if !ok {
 			ui.ErrBlock("Error: git ls-files failed while retrieving tracked files. Aborting.")
 			return "", 1
 		}
-		others, ok := gitpkg.Output(s.root, "ls-files", "-z", "--others", "--exclude-standard")
+		others, ok := git.Git(s.root, "ls-files", "-z", "--others", "--exclude-standard")
 		if !ok {
 			ui.ErrBlock("Error: git ls-files --others failed while retrieving untracked files. Aborting.")
 			return "", 1
@@ -1012,13 +1012,13 @@ func (s *logSession) fileMode() (string, int) {
 			}
 		}
 		ui.Say("DarkGray", "Checking working tree status: git status")
-		st, ok := readStatus(s.root)
+		st, ok := git.ReadStatus(s.root)
 		if !ok {
 			ui.ErrBlock("Error: could not inspect working tree status. Aborting.")
 			return "", 1
 		}
 		for _, e := range st {
-			current[e.path] = e.code
+			current[e.Path] = e.Code
 		}
 	}
 	sort.SliceStable(all, func(i, j int) bool { return strings.ToLower(all[i]) < strings.ToLower(all[j]) })
@@ -1055,7 +1055,7 @@ func (s *logSession) fileMode() (string, int) {
 		return "", 0
 	}
 
-	hasHistory := hasCommits(s.root)
+	hasHistory := git.HasCommits(s.root)
 
 	// rows are cached across re-filters, so only newly revealed files cost a log walk
 	cache := map[string]logFileRow{}
@@ -1076,12 +1076,12 @@ func (s *logSession) fileMode() (string, int) {
 			}
 		}
 		untrackedTarget := len(toBuild) - trackedTarget
-		dates, codes, stats := map[string]time.Time{}, map[string]string{}, map[string]fileDelta{}
+		dates, codes, stats := map[string]time.Time{}, map[string]string{}, map[string]git.FileDelta{}
 
 		if trackedTarget > 0 && hasHistory {
 			ui.Say("DarkGray", fmt.Sprintf("Retrieving latest commit and status for %d tracked file(s): git log %s--name-status -z -M", trackedTarget, rangeText))
-			args := append(append([]string{"log"}, rangeArgs...), commitLogDateArg, "--format=C=%ad%x00", "--name-status", "-z", "-M")
-			raw, ok := gitpkg.Output(s.root, args...)
+			args := append(append([]string{"log"}, rangeArgs...), git.CommitLogDateArg, "--format=C=%ad%x00", "--name-status", "-z", "-M")
+			raw, ok := git.Git(s.root, args...)
 			if !ok {
 				ui.ErrBlock("Error: could not retrieve file commit/status information. Aborting.")
 				return "", 1
@@ -1089,7 +1089,7 @@ func (s *logSession) fileMode() (string, int) {
 			for _, rec := range parseLogNameStatusZ(raw, "C=") {
 				if need[rec.path] {
 					if _, done := dates[rec.path]; !done {
-						dates[rec.path], codes[rec.path] = parseLogDate(rec.marker), rec.code
+						dates[rec.path], codes[rec.path] = git.ParseLogDate(rec.marker), rec.code
 					}
 				}
 				if len(dates) >= trackedTarget {
@@ -1100,14 +1100,14 @@ func (s *logSession) fileMode() (string, int) {
 			if s.target != "" {
 				ui.Say("DarkGray", fmt.Sprintf("Retrieving line-change volume for %d tracked file(s): git log %s--numstat -z -M", trackedTarget, rangeText))
 				args := append(append([]string{"log"}, rangeArgs...), "--format=", "--numstat", "-z", "-M")
-				raw, ok := gitpkg.Output(s.root, args...)
+				raw, ok := git.Git(s.root, args...)
 				if !ok {
 					ui.ErrBlock("Error: could not retrieve file line-change statistics. Aborting.")
 					return "", 1
 				}
-				for _, st := range parseGitNumstatZ(raw) {
-					if _, done := stats[st.path]; need[st.path] && !done {
-						stats[st.path] = st
+				for _, st := range git.ParseGitNumstatZ(raw) {
+					if _, done := stats[st.Path]; need[st.Path] && !done {
+						stats[st.Path] = st
 					}
 					if len(stats) >= trackedTarget {
 						break
@@ -1125,7 +1125,7 @@ func (s *logSession) fileMode() (string, int) {
 		}
 		for _, p := range toBuild {
 			name, parent := logSplitPath(p)
-			row := logFileRow{code: "M", currentCode: current[p], date: noDate, fileName: name, parent: parent,
+			row := logFileRow{code: "M", currentCode: current[p], date: git.NoDate, fileName: name, parent: parent,
 				path: p, untracked: untracked[p]}
 			if c, ok := codes[p]; ok {
 				row.code = c
@@ -1134,7 +1134,7 @@ func (s *logSession) fileMode() (string, int) {
 				row.date = d
 			}
 			if st, ok := stats[p]; ok {
-				row.ins, row.del, row.binary = st.ins, st.del, st.binary
+				row.ins, row.del, row.binary = st.Ins, st.Del, st.Binary
 			}
 			cache[p] = row
 		}
@@ -1161,15 +1161,15 @@ func (s *logSession) fileMode() (string, int) {
 			case r.untracked:
 				return "Untracked", "Green"
 			case s.target != "":
-				return nameStatus(r.code)
+				return ui.NameStatus(r.code)
 			case r.currentCode != "":
-				return describe(r.currentCode)
+				return ui.Describe(r.currentCode)
 			}
 			return "Unmodified", "DarkGray"
 		})
 
 		// default to the most recently committed file
-		defaultID, latest := 1, noDate
+		defaultID, latest := 1, git.NoDate
 		for i, r := range rows {
 			if r.date.After(latest) {
 				defaultID, latest = i+1, r.date
@@ -1233,7 +1233,7 @@ func (s *logSession) showUntracked(f logFileRow) (string, int) {
 	fmt.Println(label)
 	ui.Say("DarkGray", bar)
 	// --no-index exits 1 when the files differ, which they always do against /dev/null
-	out, code := gitpkg.Combined(s.root, "-c", logColorArg(), "diff", "--no-index", "--", "/dev/null", f.path)
+	out, code := git.GitCode(s.root, "-c", logColorArg(), "diff", "--no-index", "--", "/dev/null", f.path)
 	if code < 0 || code > 1 {
 		ui.ErrBlock("Error: could not read untracked file diff. Aborting.")
 		return "", 1
@@ -1252,19 +1252,19 @@ func (s *logSession) showFileHistory(f logFileRow, rangeArgs []string, rangeText
 	rangeArgs = append(s.searchArgs(), rangeArgs...)
 	rangeText = s.searchEcho() + rangeText
 	ui.Say("DarkGray", fmt.Sprintf("Retrieving history for %s: git log --follow -n %s --format=\"%s\" %s --decorate=short %s-- \"%s\"",
-		f.path, n, commitLogFormat, commitLogDateEcho, rangeText, f.path))
-	args := append(append([]string{"log", "--follow", "-n", n}, commitLogArgs()...), rangeArgs...)
-	out, ok := gitpkg.Output(s.root, append(args, "--", f.path)...)
+		f.path, n, git.CommitLogFormat, git.CommitLogDateEcho, rangeText, f.path))
+	args := append(append([]string{"log", "--follow", "-n", n}, git.CommitLogArgs()...), rangeArgs...)
+	out, ok := git.Git(s.root, append(args, "--", f.path)...)
 	if !ok {
 		ui.ErrBlock("Error: could not load the file's commit history. Aborting.")
 		return "", 1
 	}
-	commits := parseLogLines(gitpkg.NonEmptyLines(out), s.remotes)
+	commits := git.ParseLogLines(git.NonEmptyLines(out), s.remotes)
 
 	ui.Say("DarkGray", fmt.Sprintf("Retrieving path history for %s: git log --follow -n %s --format=\"C=%%h%%x00\" --name-status -z -M %s-- \"%s\"",
 		f.path, n, rangeText, f.path))
 	nsArgs := append([]string{"log", "--follow", "-n", n, "--format=C=%h%x00", "--name-status", "-z", "-M"}, rangeArgs...)
-	nsRaw, ok := gitpkg.Output(s.root, append(nsArgs, "--", f.path)...)
+	nsRaw, ok := git.Git(s.root, append(nsArgs, "--", f.path)...)
 	if !ok {
 		ui.ErrBlock("Error: could not retrieve the file's path history. Aborting.")
 		return "", 1
@@ -1299,7 +1299,7 @@ func (s *logSession) showFileHistory(f logFileRow, rangeArgs []string, rangeText
 	// blank defaults to the most recently dated commit
 	defaultID := 1
 	for i, c := range commits {
-		if c.date.After(commits[defaultID-1].date) {
+		if c.Date.After(commits[defaultID-1].Date) {
 			defaultID = i + 1
 		}
 	}
@@ -1321,9 +1321,9 @@ func (s *logSession) showFileHistory(f logFileRow, rangeArgs []string, rangeText
 		ui.ErrBlock(fmt.Sprintf("Error: ID '%s' is out of range (1-%d). Aborting.", pick, len(commits)))
 		return "", 1
 	}
-	hash := commits[id-1].hash
+	hash := commits[id-1].Hash
 
-	parents, ok := commitParents(s.root, hash)
+	parents, ok := git.CommitParents(s.root, hash)
 	if !ok {
 		ui.ErrBlock(fmt.Sprintf("Error: could not inspect commit %s. Aborting.", hash))
 		return "", 1
@@ -1352,19 +1352,20 @@ func (s *logSession) showFileHistory(f logFileRow, rangeArgs []string, rangeText
 	return "", 0
 }
 
-func showRecentCommits(root string, count int, title string, revRange string, paths []string) (commits []CommitInfo, gitOk bool) {
-	ui.Say("Dark Gray", "Retrieving recent commits: "+recentCommitsEcho(count, revRange, paths))
-	commits, err := gitpkg.RecentCommits(root, count, revRange, paths)
+func showRecentCommits(root string, count int, title string, revRange string, paths []string) (commits []git.Commit, gitOk bool) {
+	ui.Say("Dark Gray", "Retrieving recent commits: "+git.RecentCommitsEcho(count, revRange, paths))
+	commits, err := git.RecentCommits(root, count, revRange, paths)
 	if err != nil {
 		ui.ErrBlock("Error: could not retrieve recent commits. Aborting.")
 		return nil, false
 	}
 	if title != "" && len(commits) > 0 {
 		ui.Say("DarkGray", title)
+		rows := make([][]ui.Cell, len(commits))
 		for i, c := range commits {
-			rows[i] := make([][]ui.Cell, len(commits))
+			rows[i] = []ui.Cell{
 				{Text: c.Hash},
-				{Text: c.Date.Format(gitpkg.LogDateLayout), Color: "DarkGray"},
+				{Text: c.Date.Format(git.LogDateLayout), Color: "DarkGray"},
 				{Text: ui.Truncate(c.Message, 50)},
 				{Text: c.Decoration, Color: decorationColor(c.RawDecoration)},
 			}

@@ -9,7 +9,7 @@ import (
 
 // ---------- output helpers ----------
 
-var useColor bool
+var UseColor bool
 
 // PowerShell's console colour names mapped to ANSI codes. As in PowerShell, plain names like
 // "Red" are the bright variants and "Gray"/"DarkGray" are the two greys.
@@ -20,7 +20,7 @@ var ansi = map[string]string{
 
 func Paint(color, s string) string {
 	code, ok := ansi[color]
-	if !useColor || !ok {
+	if !UseColor || !ok {
 		return s
 	}
 	return "\x1b[" + code + "m" + s + "\x1b[0m"

@@ -36,7 +36,7 @@ func ShortHash(hash string) string {
 // may itself contain "::".
 const (
 	CommitLogFormat   = "%h::%ad::%an::%d::%s"
-	commitLogDateArg  = "--date=format:%Y-%m-%d %H:%M:%S"
+	CommitLogDateArg  = "--date=format:%Y-%m-%d %H:%M:%S"
 	CommitLogDateEcho = "--date=format:'%Y-%m-%d %H:%M:%S'" // commitLogDateArg as shown to the user
 	// LogDateLayout is how ezgit asks git to write dates (--date=format:%Y-%m-%d %H:%M:%S and
 	// %(committerdate:format:...)), in Go's layout notation.
@@ -46,7 +46,7 @@ const (
 // CommitLogArgs returns the `git log` options that produce CommitLogFormat
 // output. Callers add their own limits, ranges, and paths around them.
 func CommitLogArgs() []string {
-	return []string{"--format=" + CommitLogFormat, commitLogDateArg, "--decorate=short"}
+	return []string{"--format=" + CommitLogFormat, CommitLogDateArg, "--decorate=short"}
 }
 
 // recentCommitsArgs builds the 'git log' arguments for RecentCommits
@@ -81,20 +81,20 @@ func RecentCommits(root string, count int, revRange string, paths []string) (com
 // ---------- Parsing ----------
 
 var (
-	logLine       = regexp.MustCompile(`^(.*?)([a-f0-9]{4,40})::(.*)$`)
+	LogLine       = regexp.MustCompile(`^(.*?)([a-f0-9]{4,40})::(.*)$`)
 	decorationCap = regexp.MustCompile(`^\s*\(|\)$`)
 )
 
 // noDate stands in for a missing or unreadable date; it sorts after every real date in a newest-first
 // list.
-var noDate = time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)
+var NoDate = time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // parseLogDate reads a date written in LogDateLayout, or returns noDate when it can't, so a row with a
 // malformed date is still shown instead of being dropped.
-func parseLogDate(s string) time.Time {
+func ParseLogDate(s string) time.Time {
 	t, err := time.Parse(LogDateLayout, strings.TrimSpace(s))
 	if err != nil {
-		return noDate
+		return NoDate
 	}
 	return t
 }
@@ -115,13 +115,13 @@ func ParseLog(out string, remotes []string) []Commit {
 // is the grpah art before the hash, which is empty without --graph, ok is false for a line that carries
 // only graph art
 func ParseLogGraphLine(line string, remotes []string) (prefix string, c Commit, ok bool) {
-	m := logLine.FindStringSubmatch(strings.TrimRight(line, "\r"))
+	m := LogLine.FindStringSubmatch(strings.TrimRight(line, "\r"))
 	if m == nil {
 		return "", Commit{}, false
 	}
 	parts := strings.SplitN(m[3], "::", 4)
 	// keep malformed dates displayed instead of discarding commit
-	c = Commit{Hash: m[2], Date: parseLogDate(parts[0])}
+	c = Commit{Hash: m[2], Date: ParseLogDate(parts[0])}
 	if len(parts) > 1 {
 		c.Author = strings.TrimSpace(parts[1])
 	}
@@ -189,4 +189,30 @@ func dedupeDecoration(raw string, remotes []string) string {
 		}
 	}
 	return strings.Join(kept, ", ")
+}
+
+// parseLogLines reads lines in the shared log format "hash::date::author::decoration::subject".
+func ParseLogLines(lines []string, remotes []string) []Commit {
+	var commits []Commit
+	for _, line := range lines {
+		m := LogLine.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		parts := strings.SplitN(m[3], "::", 4)
+		// Keep malformed dates displayable instead of discarding an otherwise useful commit.
+		c := Commit{Hash: m[2], Date: ParseLogDate(parts[0])}
+		if len(parts) > 1 {
+			c.Author = strings.TrimSpace(parts[1])
+		}
+		if len(parts) > 2 {
+			c.RawDecoration = decorationCap.ReplaceAllString(strings.TrimSpace(parts[2]), "")
+		}
+		c.Decoration = dedupeDecoration(c.RawDecoration, remotes)
+		if len(parts) > 3 {
+			c.Message = strings.TrimSpace(parts[3])
+		}
+		commits = append(commits, c)
+	}
+	return commits
 }
