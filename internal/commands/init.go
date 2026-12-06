@@ -11,13 +11,13 @@
 package commands
 
 import (
-	gitpkg "ezgit/internal/git"
+	"ezgit/internal/git"
+	"ezgit/internal/ui"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"ezgit/internal/ui"
 )
 
 // requireGit stops with an explanation when git isn't installed (or isn't on the PATH).
@@ -31,7 +31,7 @@ func requireGit() {
 // repoRootAt returns the top folder of the repository that dir is inside, or "" when it isn't in
 // one. dir must exist (git -C needs a real folder to start from).
 func repoRootAt(dir string) string {
-	out, code := gitpkg.ExitCode(dir, "rev-parse", "--show-toplevel")
+	out, code := git.ExitCode(dir, "rev-parse", "--show-toplevel")
 	if code != 0 {
 		return ""
 	}

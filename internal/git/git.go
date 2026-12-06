@@ -40,7 +40,7 @@ func gitCode(root string, args ...string) (string, int) {
 // git runs a git command, inside repo `root` when given, and returns its captured output and
 // whether it exited successfully. Errors are values in Go: we check the second result instead of
 // $LASTEXITCODE. Note the output is returned even when git exits non-zero.
-func git(root string, args ...string) (string, bool) {
+func Git(root string, args ...string) (string, bool) {
 	out, code := gitCode(root, args...)
 	return out, code == 0
 }
@@ -48,12 +48,12 @@ func git(root string, args ...string) (string, bool) {
 // runGit runs a git command inside `root` and lets its output go straight to the terminal (use
 // this when the person should see what git says, e.g. for `git add` or `git commit`). Git also
 // inherits our keyboard, so anything that needs an editor can open one.
-func runGit(root string, args ...string) bool {
+func RunGit(root string, args ...string) bool {
 	return runGitEnv(root, nil, args...)
 }
 
 // runGitQuiet is runGit with git's normal output thrown away (error messages are still shown).
-func runGitQuiet(root string, args ...string) bool {
+func RunGitQuiet(root string, args ...string) bool {
 	cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
 	cmd.Stdin, cmd.Stderr = os.Stdin, os.Stderr
 	return cmd.Run() == nil

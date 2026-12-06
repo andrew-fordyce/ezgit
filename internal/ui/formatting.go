@@ -13,8 +13,8 @@ import (
 func ErrBlock(msg string) { fmt.Println(); Say("Red", msg); fmt.Println() }
 func ErrLine(msg string)  { Say("Red", msg); fmt.Println() }
 
-// describe maps a two-character status code to a human label and a display colour.
-func describe(code string) (label, color string) {
+// Describe maps a two-character status code to a human label and a display colour.
+func Describe(code string) (label, color string) {
 	switch code {
 	case "M ":
 		return "Staged", "Green"

@@ -7,7 +7,7 @@
 package commands
 
 import (
-	gitpkg "ezgit/internal/git"
+	"ezgit/internal/git"
 	"ezgit/internal/ui"
 	"fmt"
 	"math"
@@ -75,7 +75,7 @@ func toNumstat(added, removed string) numstat {
 // untrackedStat measures a new file against an empty file, because untracked files aren't part of
 // a normal `git diff`.
 func untrackedStat(root, fullPath string) (numstat, bool) {
-	out, _ := gitpkg.Output(root, "diff", "--no-index", "--numstat", "--", "/dev/null", fullPath)
+	out, _ := git.Git(root, "diff", "--no-index", "--numstat", "--", "/dev/null", fullPath)
 	first := strings.TrimRight(strings.SplitN(out, "\n", 2)[0], "\r")
 	parts := strings.SplitN(first, "\t", 3)
 	if len(parts) < 3 {
@@ -95,9 +95,9 @@ func stashPush(root string, includeUntracked, quiet bool, message string) bool {
 		args = append(args, "-m", message)
 	}
 	ui.Say("DarkGray", "Stashing changes: "+ui.DisplayCommand(args))
-	run := gitpkg.Run
+	run := git.RunGit
 	if quiet {
-		run = gitpkg.RunQuiet
+		run = git.RunGitQuiet
 	}
 	if !run(root, args...) {
 		fmt.Println()
@@ -129,39 +129,39 @@ func runAdd(args []string) int {
 
 	// 2. changed files
 	ui.Say("DarkGray", "Checking working tree status: git status")
-	raw, ok := gitpkg.Output(root, "status", "--porcelain=v1", "-z")
+	raw, ok := git.Git(root, "status", "--porcelain=v1", "-z")
 	if !ok {
 		fmt.Println()
 		ui.Say("Red", "Error: could not retrieve Git status. Aborting.")
 		fmt.Println()
 		return 1
 	}
-	entries := parseStatus(raw)
+	entries := git.ParseStatus(raw)
 
 	// anything staged makes the 'u' hand-off to unstage worth offering
 	stagedExists := false
 	for _, e := range entries {
-		if e.code[0] != ' ' && e.code != "??" {
+		if e.Code[0] != ' ' && e.Code != "??" {
 			stagedExists = true
 		}
 	}
 
 	ui.Say("DarkGray", "Retrieving line-change volume: git diff --numstat")
-	numOut, _ := gitpkg.Output(root, "-c", "core.quotepath=off", "diff", "--numstat")
+	numOut, _ := git.Git(root, "-c", "core.quotepath=off", "diff", "--numstat")
 	stats := parseNumstat(numOut)
 
 	var files []changedFile
 	for _, e := range entries {
 		// porcelain status is XY: X = index (staged), Y = working tree (unstaged).
 		// only show entries that still have working-tree changes to stage
-		if e.code[1] == ' ' {
+		if e.Code[1] == ' ' {
 			continue
 		}
 
-		fullPath := filepath.Join(root, filepath.FromSlash(e.path))
-		state, _ := describe(e.code)
+		fullPath := filepath.Join(root, filepath.FromSlash(e.Path))
+		state, _ := ui.Describe(e.Code)
 
-		if e.code == "??" {
+		if e.Code == "??" {
 			if _, err := os.Lstat(fullPath); err != nil {
 				continue
 			}
@@ -174,20 +174,20 @@ func runAdd(args []string) int {
 			}
 		}
 
-		stat, haveStat := stats[e.path]
-		if e.code == "??" && !haveStat {
+		stat, haveStat := stats[e.Path]
+		if e.Code == "??" && !haveStat {
 			stat, _ = untrackedStat(root, fullPath)
 		}
 
-		trimmed := strings.TrimRight(e.path, "/") // untracked folders are reported as "dir/"
+		trimmed := strings.TrimRight(e.Path, "/") // untracked folders are reported as "dir/"
 		files = append(files, changedFile{
 			modified: modified,
 			state:    state,
-			raw:      e.code,
+			raw:      e.Code,
 			fileName: path.Base(trimmed),
 			dir:      path.Dir(trimmed),
 			stat:     stat,
-			full:     e.path,
+			full:     e.Path,
 		})
 	}
 
@@ -232,7 +232,7 @@ func runAdd(args []string) int {
 		if f.stat.binary {
 			plus, minus = "-", "-"
 		}
-		_, stateColor := describe(f.raw)
+		_, stateColor := ui.Describe(f.raw)
 		rows[i] = []ui.Cell{
 			{f.state, stateColor},
 			{stamp, stampColor},
@@ -314,7 +314,7 @@ func runAdd(args []string) int {
 	if is("a") {
 		valid = files
 	} else {
-		ids, reason := resolveSelection(selection, len(files))
+		ids, reason := ui.ResolveSelection(selection, len(files))
 		if reason != "" {
 			fmt.Println()
 			ui.Say("Red", "Error: "+reason+" Aborting.")
@@ -351,7 +351,7 @@ func runAdd(args []string) int {
 			ui.Say("DarkGray", fmt.Sprintf("Staging file %d of %d: git rm --quiet --ignore-unmatch -- \"%s\"", i+1, len(valid), clean))
 			// PowerShell also adds each command to up-arrow history. A standalone program can't touch
 			// the shell's history, so the exact command is printed above instead, ready to copy.
-			if !gitpkg.Run(root, "rm", "--quiet", "--ignore-unmatch", "--", clean) {
+			if !git.RunGit(root, "rm", "--quiet", "--ignore-unmatch", "--", clean) {
 				fmt.Println()
 				ui.Say("Red", fmt.Sprintf("Error: Git rm failed while staging '%s'. Aborting.", clean))
 				fmt.Println()
@@ -359,7 +359,7 @@ func runAdd(args []string) int {
 			}
 		} else if _, err := os.Lstat(onDisk); err == nil {
 			ui.Say("DarkGray", fmt.Sprintf("Staging file %d of %d: git add -- \"%s\"", i+1, len(valid), clean))
-			if !gitpkg.Run(root, "add", "--", clean) {
+			if !git.RunGit(root, "add", "--", clean) {
 				fmt.Println()
 				ui.Say("Red", fmt.Sprintf("Error: Git add failed while staging '%s'. Check for locked files. Aborting.", clean))
 				fmt.Println()
@@ -375,13 +375,13 @@ func runAdd(args []string) int {
 	fmt.Println()
 	ui.Say("DarkGray", "Checking staging result: git status")
 	notDone := 0
-	afterRaw, afterOK := gitpkg.Output(root, "status", "--porcelain=v1", "-z")
+	afterRaw, afterOK := git.Git(root, "status", "--porcelain=v1", "-z")
 	if afterOK {
-		after := parseStatus(afterRaw)
+		after := git.ParseStatus(afterRaw)
 		for _, item := range valid {
 			for _, e := range after {
-				if e.path == item.full {
-					if e.code[1] != ' ' {
+				if e.Path == item.full {
+					if e.Code[1] != ' ' {
 						notDone++
 					}
 					break
