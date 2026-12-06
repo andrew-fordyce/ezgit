@@ -11,7 +11,7 @@
 package commands
 
 import (
-	gitpkg "ezgit/internal/git"
+	"ezgit/internal/git"
 	"ezgit/internal/ui"
 	"fmt"
 	"strconv"
@@ -57,7 +57,7 @@ func parseReflog(raw, ref string) []reflogEntry {
 		e := reflogEntry{hash: p[0], selector: fmt.Sprintf("%s@{%d}", ref, len(out)), subject: p[3]}
 		// the time is between the braces of e.g. "HEAD@{1700000000}"
 		if open := strings.LastIndex(p[1], "@{"); open >= 0 {
-			e.when = unixTime(strings.TrimSuffix(p[1][open+2:], "}"))
+			e.when = git.UnixTime(strings.TrimSuffix(p[1][open+2:], "}"))
 		}
 		// "reset: moving to HEAD~1" -> action "reset", detail "moving to HEAD~1"
 		action, detail, _ := strings.Cut(p[2], ": ")
@@ -70,7 +70,7 @@ func parseReflog(raw, ref string) []reflogEntry {
 // readReflog lists the newest count entries of ref's reflog (ref is "HEAD" or a branch name).
 // ok is false when git failed, for example because there is no such branch.
 func readReflog(root, ref string, count int) (entries []reflogEntry, ok bool) {
-	out, ok := gitpkg.Output(root, reflogArgs(ref, count)...)
+	out, ok := git.Git(root, reflogArgs(ref, count)...)
 	if !ok {
 		return nil, false
 	}
@@ -130,7 +130,7 @@ func (e reflogEntry) describe() string {
 func commitsOffBranches(root string, hashes []string) (off map[string]bool, ok bool) {
 	// "these commits, but --not anything reachable from a ref" lists exactly the forgotten ones
 	args := append(append([]string{"rev-list"}, hashes...), "--not", "--all", "--")
-	out, ok := gitpkg.Output(root, args...)
+	out, ok := git.Git(root, args...)
 	if !ok {
 		return nil, false
 	}
@@ -150,7 +150,7 @@ func commitsOffBranches(root string, hashes []string) (off map[string]bool, ok b
 // reflogNewBranch puts a new branch at the entry's commit, so it is safe again (and easy to find).
 // Nothing about the current branch changes.
 func reflogNewBranch(root string, e reflogEntry) int {
-	suggested := "recovered-" + shortHash(e.hash)
+	suggested := "recovered-" + git.ShortHash(e.hash)
 	name, got := ui.Prompt(fmt.Sprintf("Input a name for the new branch, [blank] = default: %s, or 'q' to quit, and press enter", suggested))
 	name = normalizedBranchName(name)
 	switch {
@@ -161,22 +161,22 @@ func reflogNewBranch(root string, e reflogEntry) int {
 	case name == "":
 		name = suggested
 	}
-	if _, c := gitpkg.ExitCode(root, "check-ref-format", "--branch", name); c != 0 {
+	if _, c := git.GitCode(root, "check-ref-format", "--branch", name); c != 0 {
 		ui.ErrBlock(fmt.Sprintf("Error: '%s' isn't a valid branch name. Aborting.", name))
 		return 1
 	}
-	if refExists(root, "refs/heads/"+name) {
+	if git.RefExists(root, "refs/heads/"+name) {
 		ui.ErrBlock(fmt.Sprintf("Error: a branch called '%s' already exists. Choose another name. Aborting.", name))
 		return 1
 	}
 	args := []string{"branch", name, e.hash}
 	ui.Say("DarkGray", "Creating the branch: "+ui.DisplayCommand(args))
-	if !gitpkg.Run(root, args...) {
+	if !git.RunGit(root, args...) {
 		ui.ErrBlock(fmt.Sprintf("Error: git could not create the branch '%s'. Aborting.", name))
 		return 1
 	}
 	fmt.Println()
-	ui.Say("Green", fmt.Sprintf("Created the branch '%s' at %s (%s).", name, shortHash(e.hash), e.subject))
+	ui.Say("Green", fmt.Sprintf("Created the branch '%s' at %s (%s).", name, git.ShortHash(e.hash), e.subject))
 	fmt.Println("Your current branch hasn't changed. To start working on the new one, run:")
 	ui.Say("Magenta", "git switch "+name)
 	fmt.Println()
@@ -197,15 +197,15 @@ func reflogMoveBranch(root, current string, e reflogEntry, gained, lost int) int
 	if gained > 0 {
 		ui.Say("Gray", fmt.Sprintf("%d commit(s) will come back onto %s.", gained, current))
 	}
-	if upstream := upstreamOf(root, ""); upstream != "" {
-		countRaw, countCode := gitpkg.ExitCode(root, "rev-list", "--count", e.hash+".."+upstream)
+	if upstream := git.UpstreamOf(root, ""); upstream != "" {
+		countRaw, countCode := git.GitCode(root, "rev-list", "--count", e.hash+".."+upstream)
 		if count, _ := strconv.Atoi(strings.TrimSpace(countRaw)); countCode == 0 && count > 0 {
 			ui.Say("Red", fmt.Sprintf("Warning: %d of the commits leaving %s are already on '%s'. Afterwards your branch and the remote will disagree, and pushing will need --force.", count, current, upstream))
 		}
 	}
 	fmt.Println("Your uncommitted changes are kept. If one of them would be overwritten, Git stops without changing anything.")
 	fmt.Println()
-	if !confirmYes(fmt.Sprintf("Move %s to %s (%s)?", current, shortHash(e.hash), ui.Truncate(e.subject, 50))) {
+	if !confirmYes(fmt.Sprintf("Move %s to %s (%s)?", current, git.ShortHash(e.hash), ui.Truncate(e.subject, 50))) {
 		fmt.Println("Quit. Nothing was changed.")
 		fmt.Println()
 		return 0
@@ -218,7 +218,7 @@ func reflogMoveBranch(root, current string, e reflogEntry, gained, lost int) int
 	}
 	args := []string{"reset", "--keep", e.hash}
 	ui.Say("DarkGray", "Moving "+current+": "+ui.DisplayCommand(args))
-	if !gitpkg.Run(root, args...) {
+	if !git.RunGit(root, args...) {
 		ui.ErrBlock(fmt.Sprintf("Error: Git refused to move %s (its message above says why), so nothing was changed.", current))
 		fmt.Println("This usually means an uncommitted change would be overwritten. Commit it (ezgit commit) or put it aside (ezgit stash), then try again.")
 		fmt.Printf("The backup branch '%s' isn't needed; delete it with: git branch -D %s\n", backup, backup)
@@ -226,7 +226,7 @@ func reflogMoveBranch(root, current string, e reflogEntry, gained, lost int) int
 		return 1
 	}
 	fmt.Println()
-	ui.Say("Green", fmt.Sprintf("%s is now at %s (%s).", current, shortHash(e.hash), e.subject))
+	ui.Say("Green", fmt.Sprintf("%s is now at %s (%s).", current, git.ShortHash(e.hash), e.subject))
 	fmt.Printf("Where it was before is saved as the branch '%s' (and in this list), so you can always go back.\n", backup)
 	fmt.Println()
 	return 0
@@ -252,8 +252,8 @@ func runReflog(args []string) int {
 		"Commits that seem lost after a reset, rebase or amend are almost always still listed here.")
 
 	// 1. whose history: HEAD, or a branch that was named
-	head := readHead(root)
-	if head.unborn {
+	head := git.ReadHead(root)
+	if head.Unborn {
 		ui.ErrBlock("Error: this branch has no commits yet, so there is no history to look back through.")
 		return 1
 	}
@@ -261,7 +261,7 @@ func runReflog(args []string) int {
 	if len(pos) > 0 {
 		ref = strings.TrimSpace(pos[0])
 		title = fmt.Sprintf("Everywhere '%s' has pointed, newest first:", ref)
-		if !refExists(root, ref) {
+		if !git.RefExists(root, ref) {
 			ui.ErrBlock(fmt.Sprintf("Error: there is no branch called '%s'. Check the name (ezgit switch lists your branches). Aborting.", ref))
 			return 1
 		}
@@ -292,15 +292,15 @@ func runReflog(args []string) int {
 	for i, e := range entries {
 		note, color := "", ""
 		switch {
-		case e.hash == head.hash:
+		case e.hash == head.Hash:
 			note, color = "where you are now", "Cyan"
 		case off[e.hash]:
 			note, color = "not on any branch", "Yellow"
 			lostCount++
 		}
 		rows[i] = []ui.Cell{
-			{elapsed(e.when), "DarkGray"},
-			{shortHash(e.hash), color},
+			{ui.Elapsed(e.when), "DarkGray"},
+			{git.ShortHash(e.hash), color},
 			{ui.Truncate(e.describe(), 45), ""},
 			{ui.Truncate(e.subject, 50), color},
 			{note, color},
@@ -319,24 +319,24 @@ func runReflog(args []string) int {
 		fmt.Println()
 		return 0
 	}
-	index, reason, valid := parsePickerIndex(answer, -1, len(entries))
+	index, reason, valid := ui.ParsePickerIndex(answer, -1, len(entries))
 	if !valid {
 		ui.ErrBlock("Error: " + reason + ". Aborting.")
 		return 1
 	}
 	chosen := entries[index]
-	current := head.branch
+	current := head.Branch
 	if current == "" {
 		current = "HEAD (detached)"
 	}
 	// gained: commits at the entry that aren't where you are; lost: the other way round
-	gained, lost, _ := aheadBehind(root, chosen.hash, "HEAD")
-	here := chosen.hash == head.hash
+	gained, lost, _ := git.AheadBehind(root, chosen.hash, "HEAD")
+	here := chosen.hash == head.Hash
 
 	for {
 		fmt.Println()
-		ui.Say("Cyan", fmt.Sprintf("%s: %s (%s)", chosen.selector, shortHash(chosen.hash), chosen.subject))
-		fmt.Printf("%s, %s.\n", chosen.describe(), elapsed(chosen.when))
+		ui.Say("Cyan", fmt.Sprintf("%s: %s (%s)", chosen.selector, git.ShortHash(chosen.hash), chosen.subject))
+		fmt.Printf("%s, %s.\n", chosen.describe(), ui.Elapsed(chosen.when))
 		if here {
 			fmt.Println("This is where you are now.")
 		} else {
