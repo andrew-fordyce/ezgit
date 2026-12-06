@@ -171,10 +171,10 @@ func resolveMergeTarget(root, name string, remotes []remoteInfo, preferRemote bo
 // showMergeConflicts prints how to resolve conflicts. Returns CONFLICT, or ERROR when git aborted
 // the merge before it created any conflicts.
 func showMergeConflicts(root, branchName string) mergeStatus {
-	op := opMerge
+	op := gitpkg.OpMerge
 	// a squash never records MERGE_HEAD, so --continue/--abort can't finish or cancel it
-	if state, _ := readRepoState(root); !state.merging {
-		op = opNone
+	if state, _ := gitpkg.ReadRepoState(root); state.Operation() != gitpkg.OpMerge {
+		op = gitpkg.OpNone
 	}
 	if !showConflicts(root, op, branchName) {
 		fmt.Println("Git aborted the merge before it could start. No conflict markers were created.")
@@ -761,18 +761,18 @@ func mergeBranch(o options, root string, req mergeRequest, fetch bool) int {
 
 // abortMerge is `ezgit merge --abort`: it cancels the merge in progress.
 func abortMerge(root string) int {
-	state, ok := readRepoState(root)
+	state, ok := gitpkg.ReadRepoState(root)
 	if !ok {
 		ui.ErrBlock("Error: could not read the repository state. Aborting.")
 		return 1
 	}
-	if !state.merging {
+	if state.Operation() != gitpkg.OpMerge {
 		fmt.Println()
 		ui.Say("Yellow", "There is no merge in progress, so there is nothing to abort.")
 		fmt.Println()
 		return 1
 	}
-	args := opMerge.steps().abortArgs
+	args := gitpkg.OpMerge.Args(gitpkg.StepAbort)
 	fmt.Println()
 	ui.Say("DarkGray", "Cancelling the merge: "+ui.DisplayCommand(args))
 	if !gitpkg.Run(root, args...) {
@@ -787,23 +787,23 @@ func abortMerge(root string) int {
 // continueMerge is `ezgit merge --continue`: once every conflict is resolved and staged, it
 // commits the merge. It refuses while files are unresolved or still contain conflict markers.
 func continueMerge(root string) int {
-	state, ok := readRepoState(root)
+	state, ok := gitpkg.ReadRepoState(root)
 	if !ok {
 		ui.ErrBlock("Error: could not read the repository state. Aborting.")
 		return 1
 	}
-	if !state.merging {
+	if state.Operation() != gitpkg.OpMerge {
 		fmt.Println()
 		ui.Say("Yellow", "There is no merge in progress, so there is nothing to finish.")
 		fmt.Println()
 		return 1
 	}
 
-	if !readyToContinue(root, opMerge) {
+	if !readyToContinue(root, gitpkg.OpMerge) {
 		return 1
 	}
 
-	args := opMerge.steps().continueArgs
+	args := gitpkg.OpMerge.Args(gitpkg.StepContinue)
 	fmt.Println()
 	ui.Say("DarkGray", "Finishing the merge: "+ui.DisplayCommand(args))
 	if !gitpkg.Run(root, args...) {

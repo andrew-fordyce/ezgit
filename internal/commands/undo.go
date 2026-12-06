@@ -828,8 +828,7 @@ func runUndoCommitFlow(root string, max int) undoFlowResult {
 		if !gitpkg.Run(root, args...) {
 			ui.ErrBlock("Error: Revert failed.")
 			if unmerged, _ := unmergedPaths(root); len(unmerged) > 0 {
-				steps := opRevert.steps()
-				fmt.Printf("Revert produced conflicts. Resolve them and run `%s`, or cancel with `%s`.\n", steps.continueHint(), steps.abortHint())
+				fmt.Printf("Revert produced conflicts. Resolve them and run `%s`, or cancel with `%s`.\n", stepHint(gitpkg.OpRevert, gitpkg.StepContinue), stepHint(gitpkg.OpRevert, gitpkg.StepAbort))
 			} else {
 				fmt.Println("Check git status for details, then retry when ready.")
 			}
