@@ -10,28 +10,28 @@ import (
 
 // blameCommit is a commit that last changed one or more lines of a blamed file. It is shared
 // by all of that commit's lines.
-type blameCommit struct {
-	hash              string
-	author, committer person
-	summary           string // the commit subject
+type BlameCommit struct {
+	Hash              string
+	Author, committer person
+	Summary           string // the commit subject
 	boundary          bool   // the oldest commit blame looked at; lines may be older still
 }
 
 // blameLine is one line of the file and the commit it came from.
-type blameLine struct {
-	commit    *blameCommit
+type BlameLine struct {
+	Commit    *BlameCommit
 	origLine  int    // line number in that commit
-	finalLine int    // line number in the blamed version of the file
-	filename  string // the file's name in that commit, which differs after a rename
-	text      string
+	FinalLine int    // line number in the blamed version of the file
+	Filename  string // the file's name in that commit, which differs after a rename
+	Text      string
 }
 
 // parseBlamePorcelain reads `git blame --porcelain` (or --line-porcelain) output. Git describes
-// each commit in full only the first time it appears, so later lines reuse the same blameCommit.
+// each commit in full only the first time it appears, so later lines reuse the same BlameCommit.
 func parseBlamePorcelain(raw string) []blameLine {
 	var lines []blameLine
-	commits := map[string]*blameCommit{}
-	var current *blameCommit
+	commits := map[string]*BlameCommit{}
+	var current *BlameCommit
 	var pending blameLine
 	filenames := map[string]string{} // latest filename seen for each commit
 	expectHeader := true
@@ -58,7 +58,7 @@ func parseBlamePorcelain(raw string) []blameLine {
 			}
 			current = commits[fields[0]]
 			if current == nil {
-				current = &blameCommit{hash: fields[0]}
+				current = &BlameCommit{hash: fields[0]}
 				commits[fields[0]] = current
 			}
 			pending = blameLine{}
@@ -108,74 +108,74 @@ func unixTime(seconds string) time.Time {
 	return time.Unix(n, 0)
 }
 
-// isUncommitted reports whether these lines aren't in any commit yet. When the working tree
+// IsUncommitted reports whether these lines aren't in any commit yet. When the working tree
 // version is blamed, Git gives such lines the all-zero hash "0000000000000000000000000000000000000000".
-func (c *blameCommit) isUncommitted() bool {
-	return c != nil && c.hash != "" && strings.Trim(c.hash, "0") == ""
+func (c *BlameCommit) IsUncommitted() bool {
+	return c != nil && c.Hash != "" && strings.Trim(c.Hash, "0") == ""
 }
 
 // blameBlock is a run of neighbouring lines that came from the same commit, which is how blame
 // is usually shown: the commit once, then its lines.
-type blameBlock struct {
-	commit             *blameCommit
-	startLine, endLine int // first and last line numbers in the blamed file (inclusive)
-	lines              []blameLine
+type BlameBlock struct {
+	Commit             *BlameCommit
+	startLine, EndLine int // first and last line numbers in the blamed file (inclusive)
+	Lines              []BlameLine
 }
 
 // groupBlame joins neighbouring lines from the same commit into blocks, in file order.
-func groupBlame(lines []blameLine) []blameBlock {
-	var blocks []blameBlock
+func GroupBlame(lines []BlameLine) []BlameBlock {
+	var blocks []BlameBlock
 	for _, l := range lines {
 		// carry on the last block only if it's the same commit and this line follows straight on
-		if n := len(blocks); n > 0 && blocks[n-1].commit == l.commit && blocks[n-1].endLine+1 == l.finalLine {
-			blocks[n-1].endLine = l.finalLine
-			blocks[n-1].lines = append(blocks[n-1].lines, l)
+		if n := len(blocks); n > 0 && blocks[n-1].Commit == l.Commit && blocks[n-1].EndLine+1 == l.finalLine {
+			blocks[n-1].EndLine = l.finalLine
+			blocks[n-1].Lines = append(blocks[n-1].Lines, l)
 			continue
 		}
-		blocks = append(blocks, blameBlock{commit: l.commit, startLine: l.finalLine, endLine: l.finalLine, lines: []blameLine{l}})
+		blocks = append(blocks, BlameBlock{Commit: l.Commit, startLine: l.finalLine, EndLine: l.finalLine, Lines: []BlameLine{l}})
 	}
 	return blocks
 }
 
 // blameRequest describes one `git blame`.
-type blameRequest struct {
-	revision string // blame the file as it was in this commit; "" means the working tree version
-	path     string
+type BlameRequest struct {
+	Revision string // blame the file as it was in this commit; "" means the working tree version
+	Path     string
 	// only blame lines lineStart to lineEnd (1-based, inclusive). 0 means "from the top" and
 	// "to the end" respectively, so leaving both at 0 blames the whole file.
-	lineStart, lineEnd int
-	ignoreWhitespace   bool // -w: a change that only re-indented a line doesn't count
-	detectMoves        bool // -M -C: credit lines moved or copied (within or between files) to where they came from
+	LineStart, LineEnd int
+	IgnoreWhitespace   bool // -w: a change that only re-indented a line doesn't count
+	DetectMoves        bool // -M -C: credit lines moved or copied (within or between files) to where they came from
 }
 
 // args builds the git command for the request. --porcelain gives output parseBlamePorcelain can read.
-func (b blameRequest) args() []string {
+func (b BlameRequest) Args() []string {
 	args := []string{"blame", "--porcelain"}
-	if b.ignoreWhitespace {
+	if b.IgnoreWhitespace {
 		args = append(args, "-w")
 	}
-	if b.detectMoves {
+	if b.DetectMoves {
 		args = append(args, "-M", "-C")
 	}
-	if b.lineStart > 0 || b.lineEnd > 0 {
+	if b.LineStart > 0 || b.LineEnd > 0 {
 		// "-L 5,9" is lines 5 to 9; "-L 5," runs to the end of the file
-		start := max(b.lineStart, 1)
+		start := max(b.LineStart, 1)
 		end := ""
-		if b.lineEnd > 0 {
-			end = strconv.Itoa(b.lineEnd)
+		if b.LineEnd > 0 {
+			end = strconv.Itoa(b.LineEnd)
 		}
 		args = append(args, "-L", strconv.Itoa(start)+","+end)
 	}
-	if b.revision != "" {
-		args = append(args, b.revision)
+	if b.Revision != "" {
+		args = append(args, b.Revision)
 	}
 	// "--" tells git that what follows is a file, even if it looks like a branch name
-	return append(args, "--", b.path)
+	return append(args, "--", b.Path)
 }
 
 // blameFile runs the blame described by req and parses the result.
-func blameFile(root string, req blameRequest) ([]blameLine, bool) {
-	out, ok := git(root, req.args()...)
+func BlameFile(root string, req BlameRequest) ([]BlameLine, bool) {
+	out, ok := Git(root, req.Args()...)
 	if !ok {
 		return nil, false
 	}

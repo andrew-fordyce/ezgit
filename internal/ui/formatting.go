@@ -65,9 +65,9 @@ func elapsed(t time.Time) string {
 	return fmt.Sprintf("%d day(s) ago", int(d.Hours()/24))
 }
 
-// norm makes two paths comparable: git prints forward slashes even on Windows, and Windows
+// Norm makes two paths comparable: git prints forward slashes even on Windows, and Windows
 // paths are case-insensitive.
-func norm(p string) string {
+func Norm(p string) string {
 	p = strings.TrimRight(filepath.ToSlash(p), "/")
 	if runtime.GOOS == "windows" {
 		p = strings.ToLower(p)

@@ -160,7 +160,7 @@ func pickHunks(files []git.FilePatch, action string) (choices []git.HunkChoice, 
 			Say("DarkGray", "Switches: you can input 's' to split hunks into smaller pieces, so you can pick more precisely")
 			switches = "'s' to split, "
 		}
-		line, gotInput := prompt(fmt.Sprintf("Input ID(s) of hunks to %s, [blank] = all listed, 'n' for none, %s"+
+		line, gotInput := Prompt(fmt.Sprintf("Input ID(s) of hunks to %s, [blank] = all listed, 'n' for none, %s"+
 			"or 'q' to quit, and press enter", action, switches))
 		selection := strings.ToLower(strings.TrimSpace(line))
 		if !gotInput {
@@ -192,7 +192,7 @@ func pickHunks(files []git.FilePatch, action string) (choices []git.HunkChoice, 
 			}
 		default:
 			var reason string
-			ids, reason = resolveSelection(selection, len(rows))
+			ids, reason = ResolveSelection(selection, len(rows))
 			if reason != "" {
 				ErrBlock("Error: " + reason + " Aborting.")
 				return nil, 1, false

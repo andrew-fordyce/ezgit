@@ -10,7 +10,7 @@
 package commands
 
 import (
-	gitpkg "ezgit/internal/git"
+	"ezgit/internal/git"
 	"ezgit/internal/ui"
 	"fmt"
 	"path"
@@ -73,7 +73,7 @@ func trackedFiles(root, revision string, pathspecs ...string) ([]string, bool) {
 	if len(pathspecs) > 0 {
 		args = append(append(args, "--"), pathspecs...)
 	}
-	out, ok := gitpkg.Output(root, args...)
+	out, ok := git.Git(root, args...)
 	if !ok {
 		return nil, false
 	}
@@ -91,7 +91,7 @@ func matchBlameFiles(files []string, query, prefix string) []string {
 	// path.Clean tidies "docs/../README.md" into "README.md"
 	for _, candidate := range []string{path.Clean(prefix + q), path.Clean(q)} {
 		for _, f := range files {
-			if norm(f) == norm(candidate) {
+			if ui.Norm(f) == ui.Norm(candidate) {
 				return []string{f}
 			}
 		}
@@ -114,7 +114,7 @@ func chooseBlameFile(root, revision, query string) (file string, code int, ok bo
 		ui.ErrBlock("Error: could not list the tracked files. Aborting.")
 		return "", 1, false
 	}
-	prefix, _ := gitpkg.Output("", "rev-parse", "--show-prefix")
+	prefix, _ := git.Git("", "rev-parse", "--show-prefix")
 	matches := matchBlameFiles(files, query, strings.TrimSpace(prefix))
 	where := ""
 	if revision != "" {
@@ -166,65 +166,65 @@ func chooseBlameFile(root, revision, query string) (file string, code int, ok bo
 // ---------- showing the result ----------
 
 // printBlameHeader prints the line that introduces a block: the commit, its date, author and message.
-func printBlameHeader(c *blameCommit) {
-	if c == nil || c.isUncommitted() {
+func printBlameHeader(c *git.BlameCommit) {
+	if c == nil || c.IsUncommitted() {
 		ui.Say("Yellow", "Not committed yet (your own changes)")
 		return
 	}
-	ui.SayInline("Yellow", shortHash(c.hash)+"  ")
-	ui.SayInline("DarkGray", c.author.when.Format("2006-01-02")+"  ")
-	ui.SayInline("Cyan", ui.Truncate(c.author.name, 25)+"  ")
-	ui.Say("Gray", ui.Truncate(c.summary, 70))
+	ui.SayInline("Yellow", git.ShortHash(c.Hash)+"  ")
+	ui.SayInline("DarkGray", c.Author.when.Format("2006-01-02")+"  ")
+	ui.SayInline("Cyan", ui.Truncate(c.Author.Name, 25)+"  ")
+	ui.Say("Gray", ui.Truncate(c.Summary, 70))
 }
 
 // printBlame prints each block of lines under the commit that last changed them, e.g.
 //
 //	1a2b3c4  2024-05-01  Jane Doe  Fix the greeting
 //	  12 | fmt.Println("hello")
-func printBlame(blocks []blameBlock) {
+func printBlame(blocks []git.BlameBlock) {
 	width := 1
 	for _, b := range blocks {
-		width = max(width, len(strconv.Itoa(b.endLine)))
+		width = max(width, len(strconv.Itoa(b.EndLine)))
 	}
 	for _, b := range blocks {
-		printBlameHeader(b.commit)
-		for _, l := range b.lines {
+		printBlameHeader(b.Commit)
+		for _, l := range b.Lines {
 			// %*d pads the number to width, so the "|" lines up
-			ui.SayInline("DarkGray", fmt.Sprintf("  %*d | ", width, l.finalLine))
-			fmt.Println(l.text)
+			ui.SayInline("DarkGray", fmt.Sprintf("  %*d | ", width, l.FinalLine))
+			fmt.Println(l.Text)
 		}
 	}
 }
 
 // blameShare is one commit's part in a blamed file.
 type blameShare struct {
-	commit   *blameCommit
+	commit   *git.BlameCommit
 	lines    int    // how many of the blamed lines it last changed
 	filename string // the file's name in that commit, which differs if it was renamed since
 }
 
 // blameShares counts the lines each commit last changed, newest commit first. Lines that aren't
 // committed yet are counted separately in uncommitted.
-func blameShares(lines []blameLine) (shares []blameShare, uncommitted int) {
-	index := map[*blameCommit]int{}
+func blameShares(lines []git.BlameLine) (shares []blameShare, unCommitted int) {
+	index := map[*git.BlameCommit]int{}
 	for _, l := range lines {
-		if l.commit == nil || l.commit.isUncommitted() {
-			uncommitted++
+		if l.Commit == nil || l.Commit.IsUncommitted() {
+			unCommitted++
 			continue
 		}
-		i, seen := index[l.commit]
+		i, seen := index[l.Commit]
 		if !seen {
 			i = len(shares)
-			index[l.commit] = i
-			shares = append(shares, blameShare{commit: l.commit, filename: l.filename})
+			index[l.Commit] = i
+			shares = append(shares, blameShare{commit: l.Commit, filename: l.Filename})
 		}
 		shares[i].lines++
 	}
 	// SliceStable keeps commits with the same time in file order
 	sort.SliceStable(shares, func(a, b int) bool {
-		return shares[a].commit.author.when.After(shares[b].commit.author.when)
+		return shares[a].commit.Author.when.After(shares[b].commit.Author.when)
 	})
-	return shares, uncommitted
+	return shares, unCommitted
 }
 
 // ---------- the command ----------
@@ -255,13 +255,13 @@ func runBlame(args []string) int {
 		"It's a quick way to find out why a line is the way it is: pick a commit afterwards to see the whole change.")
 
 	// 1. which version, and which file?
-	if readHead(root).unborn {
+	if git.ReadHead(root).Unborn {
 		ui.ErrBlock("Error: this repository has no commits yet, so there is no history to blame.")
 		return 1
 	}
 	revision := strings.TrimSpace(*rev)
 	if revision != "" {
-		if !isCommit(root, revision) {
+		if !git.IsCommit(root, revision) {
 			ui.ErrBlock(fmt.Sprintf("Error: could not find a commit, branch or tag called '%s'. Aborting.", revision))
 			return 1
 		}
@@ -281,12 +281,12 @@ func runBlame(args []string) int {
 	}
 
 	// 2. blame it
-	req := blameRequest{revision: revision, path: file, lineStart: start, lineEnd: end, ignoreWhitespace: ignoreWhitespace, detectMoves: *moves}
+	req := git.BlameRequest{Revision: revision, Path: file, LineStart: start, LineEnd: end, IgnoreWhitespace: ignoreWhitespace, DetectMoves: *moves}
 	fmt.Println()
-	ui.Say("DarkGray", "Finding who last changed each line: "+ui.DisplayCommand(req.args()))
-	lines, ok := blameFile(root, req)
+	ui.Say("DarkGray", "Finding who last changed each line: "+ui.DisplayCommand(req.Args()))
+	lines, ok := git.BlameFile(root, req)
 	if !ok {
-		gitpkg.RunQuiet(root, req.args()...) // run it again with Git's error showing, so it can say why
+		git.RunGitQuiet(root, req.Args()...) // run it again with Git's error showing, so it can say why
 		ui.ErrBlock(fmt.Sprintf("Error: git could not blame '%s' (its message above says why).", filepath.FromSlash(file)))
 		return 1
 	}
@@ -302,7 +302,7 @@ func runBlame(args []string) int {
 		title += " (as it was at " + revision + ")"
 	}
 	ui.Say("Gray", title+":")
-	printBlame(groupBlame(lines))
+	printBlame(git.GroupBlame(lines))
 
 	// 3. the commits involved; pick one to see the whole change
 	shares, uncommitted := blameShares(lines)
@@ -317,11 +317,11 @@ func runBlame(args []string) int {
 	rows := make([][]ui.Cell, len(shares))
 	for i, s := range shares {
 		rows[i] = []ui.Cell{
-			{shortHash(s.commit.hash), "Yellow"},
-			{s.commit.author.when.Format("2006-01-02"), "DarkGray"},
-			{ui.Truncate(s.commit.author.name, 25), "Cyan"},
+			{git.ShortHash(s.commit.Hash), "Yellow"},
+			{s.commit.Author.when.Format("2006-01-02"), "DarkGray"},
+			{ui.Truncate(s.commit.Author.name, 25), "Cyan"},
 			{strconv.Itoa(s.lines), ""},
-			{ui.Truncate(s.commit.summary, 60), ""},
+			{ui.Truncate(s.commit.Summary, 60), ""},
 		}
 	}
 	ui.Table(fmt.Sprintf("Commits that last changed these lines, newest first (%d):", len(shares)),
@@ -333,13 +333,13 @@ func runBlame(args []string) int {
 			fmt.Println()
 			return 0
 		}
-		index, reason, valid := parsePickerIndex(answer, -1, len(shares))
+		index, reason, valid := ui.ParsePickerIndex(answer, -1, len(shares))
 		if !valid {
 			ui.ErrBlock("Error: " + reason + ". Aborting.")
 			return 1
 		}
 		s := shares[index]
-		if !showCommit(root, s.commit.hash, s.filename) {
+		if !showCommit(root, s.commit.Hash, s.filename) {
 			return 1
 		}
 		fmt.Println()

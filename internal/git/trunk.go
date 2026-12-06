@@ -39,7 +39,7 @@ func resolveTrunk(root string) trunkInfo {
 
 	// a remote's symbolic HEAD is the authoritative default branch, including unusual names
 	for _, remote := range remotes {
-		if ref, ok := git(root, "symbolic-ref", "--quiet", "refs/remotes/"+remote+"/HEAD"); ok {
+		if ref, ok := Git(root, "symbolic-ref", "--quiet", "refs/remotes/"+remote+"/HEAD"); ok {
 			if m := remoteHeadRef.FindStringSubmatch(strings.TrimSpace(ref)); m != nil {
 				if branch := strings.TrimSpace(m[1]); branch != "" {
 					return trunkInfo{ok: true, name: branch, remoteName: remote + "/" + branch}
@@ -49,14 +49,14 @@ func resolveTrunk(root string) trunkInfo {
 	}
 	for _, remote := range remotes {
 		for _, c := range candidates {
-			if _, ok := git(root, "show-ref", "--verify", "--quiet", "refs/remotes/"+remote+"/"+c); ok {
+			if _, ok := Git(root, "show-ref", "--verify", "--quiet", "refs/remotes/"+remote+"/"+c); ok {
 				return trunkInfo{ok: true, name: c, remoteName: remote + "/" + c}
 			}
 		}
 	}
 	// A local-only repository has no remote ref to prefer.
 	for _, c := range candidates {
-		if _, ok := git(root, "show-ref", "--verify", "--quiet", "refs/heads/"+c); ok {
+		if _, ok := Git(root, "show-ref", "--verify", "--quiet", "refs/heads/"+c); ok {
 			return trunkInfo{ok: true, name: c, remoteName: c}
 		}
 	}
