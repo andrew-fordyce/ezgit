@@ -136,7 +136,7 @@ func ParseLogGraphLine(line string, remotes []string) (prefix string, c Commit, 
 }
 
 // hasPrefixFold reports whether s starts with prefix, ignoring case (like PowerShell's -like).
-func hasPrefixFold(s, prefix string) bool {
+func HasPrefixFold(s, prefix string) bool {
 	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
 }
 
