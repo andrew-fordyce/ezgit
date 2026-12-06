@@ -38,14 +38,14 @@ type fileChange struct {
 // orig is populated for renames and copies. The display fields remain here for
 // now for compatibility with the existing diff workflow; they can move into
 // presentation rows in a later, smaller change.
-type fileDelta struct {
-	code, path, orig string
-	ins, del         int
-	binary           bool
-	date             time.Time
+type FileDelta struct {
+	Code, Path, Orig string
+	Ins, Del         int
+	Binary           bool
+	Date             time.Time
 
-	status, statusColor string
-	fileName, dir       string
+	Status, StatusColor string
+	FileName, Dir       string
 }
 
 // stats returns just the line counts, for callers that keep fileStats.
@@ -55,7 +55,7 @@ func (d fileDelta) stats() fileStats {
 
 // parseGitNameStatusZ parses NUL-delimited diff/log name-status output into
 // normalized file deltas. Rename and copy records preserve both paths.
-func parseGitNameStatusZ(raw string) []fileDelta {
+func ParseGitNameStatusZ(raw string) []fileDelta {
 	fields := strings.Split(raw, "\x00")
 	var out []fileDelta
 	for i := 0; i < len(fields); {
@@ -119,7 +119,7 @@ func parseGitNumstatLine(line string) (fileDelta, bool) {
 }
 
 // parseGitNumstatZ parses both normal and NUL-delimited numstat output.
-func parseGitNumstatZ(raw string) []fileDelta {
+func ParseGitNumstatZ(raw string) []fileDelta {
 	if !strings.Contains(raw, "\x00") {
 		var out []fileDelta
 		for _, line := range strings.Split(raw, "\n") {
@@ -165,7 +165,7 @@ func parseGitNumstat(raw string) map[string]fileStats {
 // untrackedNumstat measures a new file against an empty one, because untracked files aren't part of
 // a normal `git diff`. --no-index exits 1 when the files differ (always, here), so the exit code is
 // ignored and only the output matters.
-func untrackedNumstat(root, path string) (fileDelta, bool) {
+func UntrackedNumstat(root, path string) (fileDelta, bool) {
 	out, _ := gitCode(root, "diff", "--no-index", "--numstat", "--", "/dev/null", path)
 	return parseGitNumstatLine(strings.SplitN(out, "\n", 2)[0])
 }
