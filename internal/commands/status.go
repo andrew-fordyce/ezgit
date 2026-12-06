@@ -3,7 +3,7 @@
 package commands
 
 import (
-	gitpkg "ezgit/internal/git"
+	"ezgit/internal/git"
 	"ezgit/internal/ui"
 	"fmt"
 	"os"
@@ -15,11 +15,11 @@ import (
 )
 
 // statusTable prints one of the Status/Path tables used by `status`.
-func statusTable(title string, rows []entry) {
+func statusTable(title string, rows []git.Entry) {
 	cells := make([][]ui.Cell, len(rows))
 	for i, r := range rows {
-		label, color := describe(r.code)
-		cells[i] = []ui.Cell{{label, color}, {r.path, ""}}
+		label, color := ui.Describe(r.Code)
+		cells[i] = []ui.Cell{{label, color}, {r.Path, ""}}
 	}
 	ui.Table(title, []string{"Status", "Path"}, cells, false)
 }
@@ -38,42 +38,42 @@ func runStatus(args []string) int {
 		"The tables below split files the same way 'git status' does. Run 'whatdo' to also list every command in this toolbox.")
 
 	// 2. gather state
-	branchOut, _ := gitpkg.Output(root, "branch", "--show-current")
+	branchOut, _ := git.Git(root, "branch", "--show-current")
 	branch := strings.TrimSpace(branchOut)
 	detached := branch == ""
 
-	_, mergeInProgress := gitpkg.Output(root, "rev-parse", "-q", "--verify", "MERGE_HEAD")
+	_, mergeInProgress := git.Git(root, "rev-parse", "-q", "--verify", "MERGE_HEAD")
 
 	ui.Say("DarkGray", "Checking working tree status: git status --porcelain=v1 -z")
-	raw, ok := gitpkg.Output(root, "status", "--porcelain=v1", "-z")
+	raw, ok := git.Git(root, "status", "--porcelain=v1", "-z")
 	if !ok {
 		ui.Fail("Error: could not inspect working tree status. Aborting.")
 	}
-	entries := parseStatus(raw)
+	entries := git.ParseStatus(raw)
 	sort.SliceStable(entries, func(i, j int) bool {
-		a, b := strings.ToLower(entries[i].path), strings.ToLower(entries[j].path)
+		a, b := strings.ToLower(entries[i].Path), strings.ToLower(entries[j].Path)
 		if a != b {
 			return a < b
 		}
-		return entries[i].path < entries[j].path
+		return entries[i].Path < entries[j].Path
 	})
 
 	// bucket the way git status does: X is the index (staged) side, Y the working tree. A file
 	// with both lands in Staged and Not staged, each row keeping only its own side.
 	conflictCodes := map[string]bool{"UU": true, "AA": true, "DD": true, "UA": true, "AU": true, "UD": true, "DU": true}
-	var conflicts, staged, notStaged, untracked []entry
+	var conflicts, staged, notStaged, untracked []git.Entry
 	for _, e := range entries {
 		switch {
-		case conflictCodes[e.code]:
+		case conflictCodes[e.Code]:
 			conflicts = append(conflicts, e)
-		case e.code == "??":
+		case e.Code == "??":
 			untracked = append(untracked, e)
 		default:
-			if e.code[0] != ' ' {
-				staged = append(staged, entry{string(e.code[0]) + " ", e.path})
+			if e.Code[0] != ' ' {
+				staged = append(staged, git.Entry{string(e.Code[0]) + " ", e.Path})
 			}
-			if e.code[1] != ' ' {
-				notStaged = append(notStaged, entry{" " + string(e.code[1]), e.path})
+			if e.Code[1] != ' ' {
+				notStaged = append(notStaged, git.Entry{" " + string(e.Code[1]), e.Path})
 			}
 		}
 	}
@@ -82,14 +82,14 @@ func runStatus(args []string) int {
 	unstagedCount := len(notStaged) + len(untracked)
 	dirtyCount := len(entries)
 
-	upOut, upOK := gitpkg.Output(root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
+	upOut, upOK := git.Git(root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
 	upstream := strings.TrimSpace(upOut)
 	hasUpstream := upOK && upstream != ""
 
 	ahead, behind := 0, 0
 	if hasUpstream {
 		ui.Say("DarkGray", fmt.Sprintf("Comparing with %s: git rev-list --left-right --count %s...HEAD", upstream, upstream))
-		if out, ok := gitpkg.Output(root, "rev-list", "--left-right", "--count", upstream+"...HEAD"); ok {
+		if out, ok := git.Git(root, "rev-list", "--left-right", "--count", upstream+"...HEAD"); ok {
 			if p := strings.Fields(out); len(p) >= 2 {
 				behind, _ = strconv.Atoi(p[0])
 				ahead, _ = strconv.Atoi(p[1])
@@ -99,7 +99,7 @@ func runStatus(args []string) int {
 
 	ui.Say("DarkGray", "Counting stashes: git stash list")
 	stashCount := 0
-	stashOut, _ := gitpkg.Output(root, "stash", "list")
+	stashOut, _ := git.Git(root, "stash", "list")
 	for _, line := range strings.Split(stashOut, "\n") {
 		if strings.TrimSpace(line) != "" {
 			stashCount++
@@ -109,19 +109,19 @@ func runStatus(args []string) int {
 	// prefer 'origin', else the sole remote, else guess 'origin'. As in the PowerShell original,
 	// "has a remote" only means that listing remotes worked.
 	remoteName := "origin"
-	remotesOut, hasRemote := gitpkg.Output(root, "remote")
+	remotesOut, hasRemote := git.Git(root, "remote")
 	if names := strings.Fields(remotesOut); len(names) == 1 {
 		remoteName = names[0]
 	}
 
 	lastFetch := "never"
-	if p, ok := gitpkg.Output(root, "rev-parse", "--git-path", "FETCH_HEAD"); ok {
+	if p, ok := git.Git(root, "rev-parse", "--git-path", "FETCH_HEAD"); ok {
 		if p = strings.TrimSpace(p); p != "" {
 			if !filepath.IsAbs(p) {
 				p = filepath.Join(root, p)
 			}
 			if st, err := os.Stat(p); err == nil {
-				lastFetch = elapsed(st.ModTime())
+				lastFetch = ui.Elapsed(st.ModTime())
 			}
 		}
 	}
@@ -129,7 +129,7 @@ func runStatus(args []string) int {
 	// 3. status summary
 	fmt.Println()
 	if detached {
-		short, _ := gitpkg.Output(root, "rev-parse", "--short", "HEAD")
+		short, _ := git.Git(root, "rev-parse", "--short", "HEAD")
 		ui.Say("Yellow", fmt.Sprintf("HEAD detached at %s (you're not on any branch).", strings.TrimSpace(short)))
 	} else {
 		fmt.Print("On branch ")
@@ -168,7 +168,7 @@ func runStatus(args []string) int {
 	} else {
 		for _, t := range []struct {
 			title string
-			rows  []entry
+			rows  []git.Entry
 		}{
 			{"Conflicts - both sides changed these, fix them before committing", conflicts},
 			{"Staged changes - in the index, will go into your next commit", staged},
@@ -181,10 +181,10 @@ func runStatus(args []string) int {
 		}
 		stagedPaths := map[string]bool{}
 		for _, r := range staged {
-			stagedPaths[r.path] = true
+			stagedPaths[r.Path] = true
 		}
 		for _, r := range notStaged {
-			if stagedPaths[r.path] {
+			if stagedPaths[r.Path] {
 				ui.Say("DarkGray", "Note: a file with both Staged changes and Unstaged changes has more edits since you staged it; only the staged version will be committed.")
 				break
 			}
@@ -235,7 +235,7 @@ func runStatus(args []string) int {
 	}
 
 	// a dbt project between here and the repo root? then suggest the dbt entry point
-	rootNorm := norm(root)
+	rootNorm := ui.Norm(root)
 	if dir, err := os.Getwd(); err == nil {
 		for {
 			if _, err := os.Stat(filepath.Join(dir, "dbt_project.yml")); err == nil {
@@ -243,7 +243,7 @@ func runStatus(args []string) int {
 				break
 			}
 			parent := filepath.Dir(dir)
-			if norm(dir) == rootNorm || parent == dir {
+			if ui.Norm(dir) == rootNorm || parent == dir {
 				break
 			}
 			dir = parent
