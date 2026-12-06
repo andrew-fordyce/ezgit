@@ -144,12 +144,12 @@ func ParseUpstreamTrack(track string) (ahead, behind int, gone bool) {
 type gitOperation string
 
 const (
-	opNone       gitOperation = ""
-	opRebase     gitOperation = "rebase"
-	opMerge      gitOperation = "merge"
-	opCherryPick gitOperation = "cherry-pick"
-	opRevert     gitOperation = "revert"
-	opBisect     gitOperation = "bisect"
+	OpNone       gitOperation = ""
+	OpRebase     gitOperation = "rebase"
+	OpMerge      gitOperation = "merge"
+	OpCherryPick gitOperation = "cherry-pick"
+	OpRevert     gitOperation = "revert"
+	OpBisect     gitOperation = "bisect"
 )
 
 // operationSteps is how to move an operation on once it has stopped. A nil args slice means the
@@ -166,7 +166,7 @@ type OperationSteps struct {
 // operation (e.g. `ezgit rebase --continue`), fill in its ezgit commands here and every message
 // that gives advice about it updates automatically.
 var operationStepTable = map[gitOperation]OperationSteps{
-	opMerge: {
+	OpMerge: {
 		// `git merge --continue` opens an editor for the message; committing with --no-edit
 		// finishes the merge with the message Git has already prepared.
 		ContinueArgs:  []string{"commit", "--no-edit"},
@@ -174,7 +174,7 @@ var operationStepTable = map[gitOperation]OperationSteps{
 		EzgitContinue: "ezgit merge --continue",
 		EzgitAbort:    "ezgit merge --abort",
 	},
-	opRebase: {
+	OpRebase: {
 		ContinueArgs:  []string{"rebase", "--continue"},
 		AbortArgs:     []string{"rebase", "--abort"},
 		SkipArgs:      []string{"rebase", "--skip"},
@@ -182,7 +182,7 @@ var operationStepTable = map[gitOperation]OperationSteps{
 		EzgitAbort:    "ezgit rebase --abort",
 		EzgitSkip:     "ezgit rebase --skip",
 	},
-	opCherryPick: {
+	OpCherryPick: {
 		// --no-edit keeps the copied commit's message; otherwise Git opens an editor after a conflict.
 		ContinueArgs:  []string{"cherry-pick", "--no-edit", "--continue"},
 		AbortArgs:     []string{"cherry-pick", "--abort"},
@@ -191,19 +191,39 @@ var operationStepTable = map[gitOperation]OperationSteps{
 		EzgitAbort:    "ezgit cherry-pick --abort",
 		EzgitSkip:     "ezgit cherry-pick --skip",
 	},
-	opRevert: {
+	OpRevert: {
 		// --no-edit keeps the "Revert ..." message Git prepared; otherwise Git opens an editor after a conflict.
 		ContinueArgs: []string{"revert", "--no-edit", "--continue"},
 		AbortArgs:    []string{"revert", "--abort"},
 		SkipArgs:     []string{"revert", "--skip"},
 	},
-	opBisect: {
+	OpBisect: {
 		AbortArgs: []string{"bisect", "reset"},
 	},
 }
 
 // Steps returns how to continue cancel or skip the current operation, all empty for opNone
 func (op gitOperation) Steps() OperationSteps { return operationStepTable[op] }
+
+// continueHint is the command to suggest for finishing the operation, or "" if there isn't one.
+func (s OperationSteps) ContinueHint() string { return StepHint(s.EzgitContinue, s.ContinueArgs) }
+
+// abortHint is the command to suggest for cancelling the operation, or "" if there isn't one.
+func (s OperationSteps) AbortHint() string { return StepHint(s.EzgitAbort, s.AbortArgs) }
+
+// skipHint is the command to suggest for skipping the commit that stopped, or "" if there isn't one.
+func (s OperationSteps) SkipHint() string { return StepHint(s.EzgitSkip, s.SkipArgs) }
+
+// StepHint prefers ezgit's own command, falling back to the git command it would run.
+func StepHint(ezgitCommand string, args []string) string {
+	switch {
+	case ezgitCommand != "":
+		return ezgitCommand
+	case args != nil:
+		return DisplayCommand(args)
+	}
+	return ""
+}
 
 // ---------- repository operation state ----------
 
@@ -240,22 +260,22 @@ type sequenceProgress struct {
 
 // operation names the in-progress operation, or opNone when there is none. When more than one
 // marker exists, the outermost operation wins: a rebase is reported before anything it is doing.
-func (s repoState) operation() gitOperation {
+func (s repoState) Operation() gitOperation {
 	switch {
 	case s.rebase != nil:
-		return opRebase
+		return OpRebase
 	case s.merging:
-		return opMerge
+		return OpMerge
 	case s.cherryPicking:
-		return opCherryPick
+		return OpCherryPick
 	case s.reverting:
-		return opRevert
+		return OpRevert
 	case s.sequence != nil:
 		return s.sequence.op
 	case s.bisecting:
-		return opBisect
+		return OpBisect
 	}
-	return opNone
+	return OpNone
 }
 
 // readRepoState inspects the .git directory. ok is false only if git could not locate it.
@@ -320,10 +340,10 @@ func readSequenceProgress(gitDir string) *sequenceProgress {
 	if !pathExists(dir) {
 		return nil
 	}
-	s := &sequenceProgress{op: opCherryPick, remaining: parseRebaseTodo(readGitStateFile(dir, "todo"))}
+	s := &sequenceProgress{op: OpCherryPick, remaining: parseRebaseTodo(readGitStateFile(dir, "todo"))}
 	// the list uses the same format as a rebase todo, with "pick" or "revert" on every line
 	if len(s.remaining) > 0 && s.remaining[0].action == "revert" {
-		s.op = opRevert
+		s.op = OpRevert
 	}
 	return s
 }
