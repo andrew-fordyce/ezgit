@@ -288,10 +288,6 @@ func cherryPick(o options, root string, req cherryPickRequest, from string, limi
 	for i, t := range targets[:shown] {
 		hashes[i] = t.hash
 	}
-	title := fmt.Sprintf("Commits to copy onto %s, in order (%d):", into, len(targets))
-	if len(targets) > shown {
-		title = fmt.Sprintf("The first %d of %d commits to copy onto %s, in order:", shown, len(targets), into)
-	}
 	if _, ok := git.RecentCommits(root, shown, "--no-walk=unsorted "+strings.Join(hashes, " "), nil); !ok {
 		return 1
 	}
@@ -377,15 +373,14 @@ func explainCherryPickStop(root string) int {
 		return 1
 	}
 	// stopped with nothing to resolve: usually a commit whose changes are already on this branch
-	steps := op.Steps()
 	fmt.Println()
 	ui.Say("Yellow", "The cherry-pick stopped part-way (Git's message above says why).")
 	fmt.Println("If the commit it stopped on has nothing left to copy, leave it out and carry on with the rest by running:")
-	ui.Say("Magenta", steps.SkipHint())
+	ui.Say("Magenta", stepHint(git.OpCherryPick, git.StepSkip))
 	fmt.Println("Once you've sorted it out yourself, carry on by running:")
-	ui.Say("Magenta", steps.ContinueHint())
+	ui.Say("Magenta", stepHint(git.OpCherryPick, git.StepContinue))
 	fmt.Println("Or cancel the whole cherry-pick, putting everything back as it was, by running:")
-	ui.Say("Magenta", steps.AbortHint())
+	ui.Say("Magenta", stepHint(git.OpCherryPick, git.StepAbort))
 	fmt.Println()
 	return 1
 }
@@ -433,7 +428,7 @@ func continueCherryPick(root string) int {
 	if !cherryPickInProgress(root, "continue") || !readyToContinue(root, git.OpCherryPick) {
 		return 1
 	}
-	return runCherryPickStep(root, "Carrying on with the cherry-pick", git.OpCherryPick.Steps().ContinueArgs)
+	return runCherryPickStep(root, "Carrying on with the cherry-pick", git.OpCherryPick.Args(git.StepContinue))
 }
 
 // skipCherryPick is `ezgit cherry-pick --skip`: it leaves out the commit the cherry-pick stopped on
@@ -442,7 +437,7 @@ func skipCherryPick(root string) int {
 	if !cherryPickInProgress(root, "skip") {
 		return 1
 	}
-	return runCherryPickStep(root, "Skipping the commit it stopped on", git.OpCherryPick.Steps().SkipArgs)
+	return runCherryPickStep(root, "Skipping the commit it stopped on", git.OpCherryPick.Args(git.StepSkip))
 }
 
 // abortCherryPick is `ezgit cherry-pick --abort`: it cancels the cherry-pick, putting the branch
@@ -451,7 +446,7 @@ func abortCherryPick(root string) int {
 	if !cherryPickInProgress(root, "abort") {
 		return 1
 	}
-	args := git.OpCherryPick.Steps().AbortArgs
+	args := git.OpCherryPick.Args(git.StepAbort)
 	fmt.Println()
 	ui.Say("DarkGray", "Cancelling the cherry-pick: "+ui.DisplayCommand(args))
 	if !git.RunGit(root, args...) {

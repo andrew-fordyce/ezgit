@@ -113,24 +113,23 @@ func adviseForcePush() {
 // explainRebaseStop explains why a rebase didn't finish, after Git has printed its own message:
 // conflicts to resolve, a step that failed, or a rebase that couldn't start. It always returns 1.
 func explainRebaseStop(root string) int {
-	state, _ := readRepoState(root)
-	if state.rebase == nil {
+	state, _ := gitpkg.ReadRepoState(root)
+	if state.Operation() != gitpkg.OpRebase {
 		ui.ErrBlock("Error: Git could not carry out the rebase (its message above says why). Your branch was not changed.")
 		return 1
 	}
-	if showConflicts(root, opRebase, "") {
+	if showConflicts(root, gitpkg.OpRebase, "") {
 		return 1
 	}
 	// stopped with nothing to resolve: e.g. a commit became empty, or a step failed
-	steps := opRebase.steps()
 	fmt.Println()
 	ui.Say("Yellow", "The rebase stopped part-way (Git's message above says why).")
 	fmt.Println("Once you've sorted it out, carry on by running:")
-	ui.Say("Magenta", steps.continueHint())
+	ui.Say("Magenta", stepHint(gitpkg.OpRebase, gitpkg.StepContinue))
 	fmt.Println("If the commit it stopped on has nothing left to replay, leave it out and carry on with the rest by running:")
-	ui.Say("Magenta", steps.skipHint())
+	ui.Say("Magenta", stepHint(gitpkg.OpRebase, gitpkg.StepSkip))
 	fmt.Println("Or cancel the whole rebase, putting your branch back exactly as it was, by running:")
-	ui.Say("Magenta", steps.abortHint())
+	ui.Say("Magenta", stepHint(gitpkg.OpRebase, gitpkg.StepAbort))
 	fmt.Println()
 	return 1
 }
@@ -704,12 +703,12 @@ func tidyBranch(o options, root, base string, count int) int {
 // rebaseInProgress reports whether a rebase is part-way through, printing why not if it isn't.
 // doing describes the step that needs one, e.g. "continue".
 func rebaseInProgress(root, doing string) bool {
-	state, ok := readRepoState(root)
+	state, ok := gitpkg.ReadRepoState(root)
 	if !ok {
 		ui.ErrBlock("Error: could not read the repository state. Aborting.")
 		return false
 	}
-	if state.operation() != opRebase {
+	if state.Operation() != gitpkg.OpRebase {
 		fmt.Println()
 		ui.Say("Yellow", fmt.Sprintf("There is no rebase in progress, so there is nothing to %s.", doing))
 		fmt.Println()
@@ -726,7 +725,7 @@ func runRebaseStep(root, purpose string, args []string) int {
 	if !gitpkg.RunEnv(root, []string{"GIT_EDITOR=true"}, args...) {
 		return explainRebaseStop(root)
 	}
-	if state, _ := readRepoState(root); state.rebase != nil {
+	if state, _ := gitpkg.ReadRepoState(root); state.Operation() == gitpkg.OpRebase {
 		return explainRebaseStop(root)
 	}
 	removeRebasePlan(root)
@@ -740,10 +739,10 @@ func runRebaseStep(root, purpose string, args []string) int {
 // continueRebase is `ezgit rebase --continue`: once every conflict is resolved and staged, it
 // commits the replayed commit and carries on with the rest.
 func continueRebase(root string) int {
-	if !rebaseInProgress(root, "continue") || !readyToContinue(root, opRebase) {
+	if !rebaseInProgress(root, "continue") || !readyToContinue(root, gitpkg.OpRebase) {
 		return 1
 	}
-	return runRebaseStep(root, "Carrying on with the rebase", opRebase.steps().continueArgs)
+	return runRebaseStep(root, "Carrying on with the rebase", gitpkg.OpRebase.Args(gitpkg.StepContinue))
 }
 
 // skipRebase is `ezgit rebase --skip`: it leaves out the commit the rebase stopped on (throwing
@@ -752,7 +751,7 @@ func skipRebase(root string) int {
 	if !rebaseInProgress(root, "skip") {
 		return 1
 	}
-	return runRebaseStep(root, "Skipping the commit it stopped on", opRebase.steps().skipArgs)
+	return runRebaseStep(root, "Skipping the commit it stopped on", gitpkg.OpRebase.Args(gitpkg.StepSkip))
 }
 
 // abortRebase is `ezgit rebase --abort`: it cancels the rebase, putting the branch back to
@@ -761,7 +760,7 @@ func abortRebase(root string) int {
 	if !rebaseInProgress(root, "abort") {
 		return 1
 	}
-	args := opRebase.steps().abortArgs
+	args := gitpkg.OpRebase.Args(gitpkg.StepAbort)
 	fmt.Println()
 	ui.Say("DarkGray", "Cancelling the rebase: "+ui.DisplayCommand(args))
 	if !gitpkg.Run(root, args...) {

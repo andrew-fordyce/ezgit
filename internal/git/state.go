@@ -138,92 +138,65 @@ func ParseUpstreamTrack(track string) (ahead, behind int, gone bool) {
 
 // ---------- operations that can stop part-way ----------
 
-// gitOperation names a multi-step Git operation that can stop part-way (usually on a conflict)
+// Operation names a multi-step Git operation that can stop part-way (usually on a conflict)
 // and wait for you to finish it, skip a commit, or cancel it. It is a named string type, so the
 // constants below print nicely ("a rebase is in progress") but can't be mixed up with other text.
-type gitOperation string
+type Operation string
 
 const (
-	OpNone       gitOperation = ""
-	OpRebase     gitOperation = "rebase"
-	OpMerge      gitOperation = "merge"
-	OpCherryPick gitOperation = "cherry-pick"
-	OpRevert     gitOperation = "revert"
-	OpBisect     gitOperation = "bisect"
+	OpNone       Operation = ""
+	OpRebase     Operation = "rebase"
+	OpMerge      Operation = "merge"
+	OpCherryPick Operation = "cherry-pick"
+	OpRevert     Operation = "revert"
+	OpBisect     Operation = "bisect"
 )
 
-// operationSteps is how to move an operation on once it has stopped. A nil args slice means the
-// operation has no such step (a merge can't skip a commit; a bisect has nothing to continue).
-type OperationSteps struct {
-	ContinueArgs []string // finish (or move on to the next commit) once conflicts are resolved and staged
-	AbortArgs    []string // cancel everything and go back to how things were before it started
-	SkipArgs     []string // leave out the commit that stopped and carry on with the rest
-	// ezgit's own command for each step, when it has one; otherwise the git command is suggested.
-	EzgitContinue, EzgitAbort, EzgitSkip string
-}
+// Step names one way to move a stopped operation on.
+type Step int
 
-// operationStepTable lists the steps for every operation. When an ezgit command takes over an
-// operation (e.g. `ezgit rebase --continue`), fill in its ezgit commands here and every message
-// that gives advice about it updates automatically.
-var operationStepTable = map[gitOperation]OperationSteps{
+const (
+	StepContinue Step = iota // finish (or move on to the next commit) once conflicts are resolved and staged
+	StepAbort                // cancel everything and go back to how things were before it started
+	StepSkip                 // leave out the commit that stopped and carry on with the rest
+)
+
+// operationStepArgs lists the git command for each operation's steps. A step missing from an
+// operation's map means it has none (a merge can't skip a commit; a bisect has nothing to continue).
+var operationStepArgs = map[Operation]map[Step][]string{
 	OpMerge: {
 		// `git merge --continue` opens an editor for the message; committing with --no-edit
 		// finishes the merge with the message Git has already prepared.
-		ContinueArgs:  []string{"commit", "--no-edit"},
-		AbortArgs:     []string{"merge", "--abort"},
-		EzgitContinue: "ezgit merge --continue",
-		EzgitAbort:    "ezgit merge --abort",
+		StepContinue: {"commit", "--no-edit"},
+		StepAbort:    {"merge", "--abort"},
 	},
 	OpRebase: {
-		ContinueArgs:  []string{"rebase", "--continue"},
-		AbortArgs:     []string{"rebase", "--abort"},
-		SkipArgs:      []string{"rebase", "--skip"},
-		EzgitContinue: "ezgit rebase --continue",
-		EzgitAbort:    "ezgit rebase --abort",
-		EzgitSkip:     "ezgit rebase --skip",
+		StepContinue: {"rebase", "--continue"},
+		StepAbort:    {"rebase", "--abort"},
+		StepSkip:     {"rebase", "--skip"},
 	},
 	OpCherryPick: {
 		// --no-edit keeps the copied commit's message; otherwise Git opens an editor after a conflict.
-		ContinueArgs:  []string{"cherry-pick", "--no-edit", "--continue"},
-		AbortArgs:     []string{"cherry-pick", "--abort"},
-		SkipArgs:      []string{"cherry-pick", "--skip"},
-		EzgitContinue: "ezgit cherry-pick --continue",
-		EzgitAbort:    "ezgit cherry-pick --abort",
-		EzgitSkip:     "ezgit cherry-pick --skip",
+		StepContinue: {"cherry-pick", "--no-edit", "--continue"},
+		StepAbort:    {"cherry-pick", "--abort"},
+		StepSkip:     {"cherry-pick", "--skip"},
 	},
 	OpRevert: {
 		// --no-edit keeps the "Revert ..." message Git prepared; otherwise Git opens an editor after a conflict.
-		ContinueArgs: []string{"revert", "--no-edit", "--continue"},
-		AbortArgs:    []string{"revert", "--abort"},
-		SkipArgs:     []string{"revert", "--skip"},
+		StepContinue: {"revert", "--no-edit", "--continue"},
+		StepAbort:    {"revert", "--abort"},
+		StepSkip:     {"revert", "--skip"},
 	},
 	OpBisect: {
-		AbortArgs: []string{"bisect", "reset"},
+		StepAbort: {"bisect", "reset"},
 	},
 }
 
-// Steps returns how to continue cancel or skip the current operation, all empty for opNone
-func (op gitOperation) Steps() OperationSteps { return operationStepTable[op] }
-
-// continueHint is the command to suggest for finishing the operation, or "" if there isn't one.
-func (s OperationSteps) ContinueHint() string { return StepHint(s.EzgitContinue, s.ContinueArgs) }
-
-// abortHint is the command to suggest for cancelling the operation, or "" if there isn't one.
-func (s OperationSteps) AbortHint() string { return StepHint(s.EzgitAbort, s.AbortArgs) }
-
-// skipHint is the command to suggest for skipping the commit that stopped, or "" if there isn't one.
-func (s OperationSteps) SkipHint() string { return StepHint(s.EzgitSkip, s.SkipArgs) }
-
-// StepHint prefers ezgit's own command, falling back to the git command it would run.
-func StepHint(ezgitCommand string, args []string) string {
-	switch {
-	case ezgitCommand != "":
-		return ezgitCommand
-	case args != nil:
-		return DisplayCommand(args)
-	}
-	return ""
-}
+// Args returns the git arguments that move op on via step, or nil when op has no such step (e.g.
+// a merge can't skip a commit, and a bisect has nothing to continue). This is only the git side
+// of a hint: picking ezgit's own command over this, and rendering either for display, is up to
+// whichever package suggests the command to the person (see commands.stepHint).
+func (op Operation) Args(step Step) []string { return operationStepArgs[op][step] }
 
 // ---------- repository operation state ----------
 
@@ -254,13 +227,13 @@ type rebaseProgress struct {
 // can outlast CHERRY_PICK_HEAD/REVERT_HEAD: if you commit a resolved conflict yourself, Git still
 // waits for `--continue` to carry on with the remaining commits.
 type sequenceProgress struct {
-	op        gitOperation     // opCherryPick or opRevert
+	op        Operation        // OpCherryPick or OpRevert
 	remaining []rebaseTodoItem // commits still to do, starting with the one it stopped on
 }
 
-// operation names the in-progress operation, or opNone when there is none. When more than one
+// operation names the in-progress operation, or OpNone when there is none. When more than one
 // marker exists, the outermost operation wins: a rebase is reported before anything it is doing.
-func (s repoState) Operation() gitOperation {
+func (s repoState) Operation() Operation {
 	switch {
 	case s.rebase != nil:
 		return OpRebase
