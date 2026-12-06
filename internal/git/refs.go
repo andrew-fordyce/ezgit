@@ -23,15 +23,15 @@ type GitRef struct {
 	Remote   string // remote branches only, e.g. "origin"
 
 	hash    string    // the object the ref points at (a tag object for annotated tags)
-	target  string    // the commit it ultimately points at
-	date    time.Time // commit date, or the tag date for annotated tags
-	subject string    // commit subject, or the tag message's first line
+	Target  string    // the commit it ultimately points at
+	Date    time.Time // commit date, or the tag date for annotated tags
+	Subject string    // commit subject, or the tag message's first line
 
 	current  bool         // HEAD is this branch
 	Symref   string       // set when the ref is an alias, e.g. origin/HEAD -> refs/remotes/origin/main
 	tracking trackingInfo // local branches only
 
-	annotated bool   // annotated tags carry their own author and message
+	Annotated bool   // annotated tags carry their own author and message
 	tagger    Person // annotated tags only
 }
 
@@ -102,7 +102,7 @@ func ListRefs(root string, patterns ...string) ([]GitRef, bool) {
 }
 
 // listTags lists tags, newest first.
-func listTags(root string) ([]GitRef, bool) {
+func ListTags(root string) ([]GitRef, bool) {
 	return ListRefs(root, "refs/tags")
 }
 
