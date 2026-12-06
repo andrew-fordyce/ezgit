@@ -10,7 +10,7 @@
 package commands
 
 import (
-	gitpkg "ezgit/internal/git"
+	"ezgit/internal/git"
 	"ezgit/internal/ui"
 	"fmt"
 	"os"
@@ -61,9 +61,9 @@ func folderInTheWay(abs string) string {
 // clonedBranches lists the branches the new copy knows about on origin (without origin/HEAD,
 // which only points at the default branch).
 func clonedBranches(root string) []string {
-	out, _ := gitpkg.Output(root, "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin")
+	out, _ := git.Git(root, "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin")
 	var names []string
-	for _, n := range gitpkg.NonEmptyLines(out) {
+	for _, n := range git.NonEmptyLines(out) {
 		n = strings.TrimSpace(n)
 		if strings.Contains(n, "/") && !strings.HasSuffix(n, "/HEAD") {
 			names = append(names, n)
@@ -163,7 +163,7 @@ func runClone(args []string) int {
 	branch := strings.TrimSpace(*branchFlag)
 	req := cloneArgs(url, folder, branch)
 	ui.Say("DarkGray", "Cloning: "+ui.DisplayCommand(req))
-	if !gitpkg.Run("", req...) {
+	if !git.RunGit("", req...) {
 		ui.ErrBlock("Error: the clone failed (Git's message above says why).")
 		fmt.Println("Common causes: a typo in the URL, a private repository you haven't signed in to,")
 		fmt.Println("or no internet connection.")
@@ -176,11 +176,11 @@ func runClone(args []string) int {
 	// 4. what you've got, and what next
 	fmt.Println()
 	ui.Say("Green", fmt.Sprintf("Cloned into %s", abs))
-	head := readHead(abs)
-	if head.unborn {
+	head := git.ReadHead(abs)
+	if head.Unborn {
 		ui.Say("Yellow", "The repository is empty (no commits yet), so there are no files to see.")
 	} else {
-		fmt.Printf("You're on the branch '%s'.\n", head.branch)
+		fmt.Printf("You're on the branch '%s'.\n", head.Branch)
 		if names := clonedBranches(abs); len(names) > 1 {
 			shown := names
 			if len(shown) > 10 {
