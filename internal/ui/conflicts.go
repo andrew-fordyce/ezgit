@@ -47,7 +47,7 @@ func ShowConflictMarkerWarning(paths []string, finishLead, finishHint string) {
 
 // showConflicts explains how to resolve the conflicts an operation stopped on, then how to finish,
 // skip or cancel it
-func showConflicts(advice ConflictAdvice) {
+func ShowConflicts(advice ConflictAdvice) {
 
 	fmt.Println()
 	Say("Red", advice.Headline)
