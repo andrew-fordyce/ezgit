@@ -172,7 +172,7 @@ func printBlameHeader(c *git.BlameCommit) {
 		return
 	}
 	ui.SayInline("Yellow", git.ShortHash(c.Hash)+"  ")
-	ui.SayInline("DarkGray", c.Author.when.Format("2006-01-02")+"  ")
+	ui.SayInline("DarkGray", c.Author.When.Format("2006-01-02")+"  ")
 	ui.SayInline("Cyan", ui.Truncate(c.Author.Name, 25)+"  ")
 	ui.Say("Gray", ui.Truncate(c.Summary, 70))
 }
@@ -222,7 +222,7 @@ func blameShares(lines []git.BlameLine) (shares []blameShare, unCommitted int) {
 	}
 	// SliceStable keeps commits with the same time in file order
 	sort.SliceStable(shares, func(a, b int) bool {
-		return shares[a].commit.Author.when.After(shares[b].commit.Author.when)
+		return shares[a].commit.Author.When.After(shares[b].commit.Author.When)
 	})
 	return shares, unCommitted
 }
@@ -318,8 +318,8 @@ func runBlame(args []string) int {
 	for i, s := range shares {
 		rows[i] = []ui.Cell{
 			{git.ShortHash(s.commit.Hash), "Yellow"},
-			{s.commit.Author.when.Format("2006-01-02"), "DarkGray"},
-			{ui.Truncate(s.commit.Author.name, 25), "Cyan"},
+			{s.commit.Author.When.Format("2006-01-02"), "DarkGray"},
+			{ui.Truncate(s.commit.Author.Name, 25), "Cyan"},
 			{strconv.Itoa(s.lines), ""},
 			{ui.Truncate(s.commit.Summary, 60), ""},
 		}

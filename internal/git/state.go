@@ -37,15 +37,15 @@ func ReadHead(root string) HeadState {
 		h.Detached = true
 	}
 	if out, ok := Git(root, "rev-parse", "--quiet", "--verify", "HEAD^{commit}"); ok {
-		h.hash = strings.TrimSpace(out)
+		h.Hash = strings.TrimSpace(out)
 	}
-	h.Unborn = h.hash == "" && !h.Detached
+	h.Unborn = h.Hash == "" && !h.Detached
 	return h
 }
 
 // ---------- upstream tracking ----------
 
-// trackingInfo is how a local branch compares with its upstream (the remote branch it tracks).
+// TrackingInfo is how a local branch compares with its upstream (the remote branch it tracks).
 // gone means an upstream is configured but no longer exists on the remote, which only
 // for-each-ref can report (see parseUpstreamTrack).
 type TrackingInfo struct {
@@ -55,7 +55,7 @@ type TrackingInfo struct {
 }
 
 // hasUpstream reports whether the branch tracks a remote branch.
-func (t TrackingInfo) HasUpstream() bool { return t.upstream != "" }
+func (t TrackingInfo) HasUpstream() bool { return t.Upstream != "" }
 
 // remote is the remote part of the upstream, e.g. "origin" for "origin/main".
 func (t TrackingInfo) Remote() string {
@@ -92,7 +92,7 @@ func AheadBehind(root, local, upstream string) (ahead, behind int, ok bool) {
 	if !ok {
 		return 0, 0, false
 	}
-	return parseLeftRightCounts(out)
+	return ParseLeftRightCounts(out)
 }
 
 // mergeBase returns the newest commit that a and b both contain: the point where they split
@@ -105,14 +105,14 @@ func mergeBase(root, a, b string) (hash string, ok bool) {
 }
 
 // readTracking combines upstreamOf and aheadBehind for one branch ("" means the current branch).
-func readTracking(root, branch string) trackingInfo {
-	t := trackingInfo{upstream: UpstreamOf(root, branch)}
-	if t.hasUpstream() {
+func readTracking(root, branch string) TrackingInfo {
+	t := TrackingInfo{Upstream: UpstreamOf(root, branch)}
+	if t.HasUpstream() {
 		local := branch
 		if local == "" {
 			local = "HEAD"
 		}
-		t.ahead, t.behind, _ = aheadBehind(root, local, t.upstream)
+		t.Ahead, t.Behind, _ = AheadBehind(root, local, t.Upstream)
 	}
 	return t
 }
@@ -228,7 +228,7 @@ type rebaseProgress struct {
 // waits for `--continue` to carry on with the remaining commits.
 type sequenceProgress struct {
 	op        Operation        // OpCherryPick or OpRevert
-	remaining []rebaseTodoItem // commits still to do, starting with the one it stopped on
+	remaining []RebaseTodoItem // commits still to do, starting with the one it stopped on
 }
 
 // operation names the in-progress operation, or OpNone when there is none. When more than one
@@ -237,7 +237,7 @@ func (s repoState) Operation() Operation {
 	switch {
 	case s.rebase != nil:
 		return OpRebase
-	case s.merging:
+	case s.Merging:
 		return OpMerge
 	case s.cherryPicking:
 		return OpCherryPick
@@ -257,13 +257,13 @@ func ReadRepoState(root string) (state repoState, ok bool) {
 	if !ok {
 		return repoState{}, false
 	}
-	state.gitDir = strings.TrimSpace(out)
-	state.merging = pathExists(filepath.Join(state.gitDir, "MERGE_HEAD"))
-	state.cherryPicking = pathExists(filepath.Join(state.gitDir, "CHERRY_PICK_HEAD"))
-	state.reverting = pathExists(filepath.Join(state.gitDir, "REVERT_HEAD"))
-	state.bisecting = pathExists(filepath.Join(state.gitDir, "BISECT_LOG"))
-	state.rebase = readRebaseProgress(state.gitDir)
-	state.sequence = readSequenceProgress(state.gitDir)
+	state.GitDir = strings.TrimSpace(out)
+	state.Merging = pathExists(filepath.Join(state.GitDir, "MERGE_HEAD"))
+	state.cherryPicking = pathExists(filepath.Join(state.GitDir, "CHERRY_PICK_HEAD"))
+	state.reverting = pathExists(filepath.Join(state.GitDir, "REVERT_HEAD"))
+	state.bisecting = pathExists(filepath.Join(state.GitDir, "BISECT_LOG"))
+	state.rebase = readRebaseProgress(state.GitDir)
+	state.sequence = readSequenceProgress(state.GitDir)
 	return state, true
 }
 
@@ -301,7 +301,7 @@ func readRebaseProgress(gitDir string) *rebaseProgress {
 // readRebaseSteps reads the steps a rebase has already done (including the one it stopped on)
 // and the steps still to come. Only the default backend keeps these lists; for the older apply
 // backend, or when no rebase is running, both are empty.
-func readRebaseSteps(gitDir string) (done, remaining []rebaseTodoItem) {
+func readRebaseSteps(gitDir string) (done, remaining []RebaseTodoItem) {
 	dir := filepath.Join(gitDir, "rebase-merge")
 	return parseRebaseTodo(readGitStateFile(dir, "done")), parseRebaseTodo(readGitStateFile(dir, "git-rebase-todo"))
 }
@@ -315,7 +315,7 @@ func readSequenceProgress(gitDir string) *sequenceProgress {
 	}
 	s := &sequenceProgress{op: OpCherryPick, remaining: parseRebaseTodo(readGitStateFile(dir, "todo"))}
 	// the list uses the same format as a rebase todo, with "pick" or "revert" on every line
-	if len(s.remaining) > 0 && s.remaining[0].action == "revert" {
+	if len(s.remaining) > 0 && s.remaining[0].Action == "revert" {
 		s.op = OpRevert
 	}
 	return s
@@ -352,7 +352,7 @@ func UnmergedPaths(root string) ([]string, bool) {
 
 // ---------- rebase todo list ----------
 
-// rebaseTodoItem is one line of an interactive rebase todo list, e.g. "pick abc1234 Fix typo".
+// RebaseTodoItem is one line of an interactive rebase todo list, e.g. "pick abc1234 Fix typo".
 // Cherry-picks and reverts of several commits keep a list in the same format (.git/sequencer/todo).
 //   - Commit actions (pick, reword, edit, squash, fixup, drop, revert) use hash and subject.
 //   - fixup may carry an option: "-C" or "-c" to keep that commit's message.
@@ -379,8 +379,8 @@ func rebaseActionTakesCommit(action string) bool {
 }
 
 // parseRebaseTodo reads a todo list, skipping blank lines and # comments.
-func parseRebaseTodo(raw string) []rebaseTodoItem {
-	var items []rebaseTodoItem
+func parseRebaseTodo(raw string) []RebaseTodoItem {
+	var items []RebaseTodoItem
 	for _, line := range strings.Split(raw, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -392,32 +392,32 @@ func parseRebaseTodo(raw string) []rebaseTodoItem {
 			action = full
 		}
 		rest = strings.TrimSpace(rest)
-		item := rebaseTodoItem{action: action}
+		item := RebaseTodoItem{Action: action}
 		if !rebaseActionTakesCommit(action) {
-			item.arg = rest
+			item.Arg = rest
 			items = append(items, item)
 			continue
 		}
 		if action == "fixup" && (strings.HasPrefix(rest, "-C ") || strings.HasPrefix(rest, "-c ")) {
 			item.option, rest = rest[:2], strings.TrimSpace(rest[3:])
 		}
-		item.hash, item.subject, _ = strings.Cut(rest, " ")
+		item.Hash, item.Subject, _ = strings.Cut(rest, " ")
 		// Git writes "pick <hash> # <subject>" in the lists it saves; the "# " is only decoration.
-		item.subject = strings.TrimPrefix(strings.TrimSpace(item.subject), "# ")
+		item.Subject = strings.TrimPrefix(strings.TrimSpace(item.Subject), "# ")
 		items = append(items, item)
 	}
 	return items
 }
 
 // formatRebaseTodo writes items back in the format Git reads.
-func FormatRebaseTodo(items []rebaseTodoItem) string {
+func FormatRebaseTodo(items []RebaseTodoItem) string {
 	var b strings.Builder
 	for _, item := range items {
-		parts := []string{item.action}
-		if rebaseActionTakesCommit(item.action) {
-			parts = append(parts, item.option, item.hash, item.subject)
+		parts := []string{item.Action}
+		if rebaseActionTakesCommit(item.Action) {
+			parts = append(parts, item.option, item.Hash, item.Subject)
 		} else {
-			parts = append(parts, item.arg)
+			parts = append(parts, item.Arg)
 		}
 		var kept []string
 		for _, p := range parts {

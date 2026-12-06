@@ -27,7 +27,7 @@ func parseStagedRows(raw, root, numstat string) []stagedRow {
 	stats := git.ParseGitNumstat(numstat)
 	var rows []stagedRow
 	for _, record := range git.ParseGitNameStatusZ(raw) {
-		code, path, orig := record.code, record.path, record.orig
+		code, path, orig := record.Code, record.Path, record.Orig
 		// don't try to resolve conflicts with restore --staged
 		if code[0] == ' ' || code == "??" || unstageConflictCodes[code] {
 			continue

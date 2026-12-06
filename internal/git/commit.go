@@ -48,10 +48,10 @@ func parseGitZone(tz string) *time.Location {
 type commitDetail struct {
 	hash, shortHash   string
 	parents           []string // full hashes: none for a root commit, two or more for a merge
-	author, committer person
+	author, committer Person
 	decoration        string // refs pointing here, e.g. "HEAD -> main, origin/main"
 	subject, body     string
-	files             []fileDelta // compared with the first parent
+	files             []FileDelta // compared with the first parent
 }
 
 // commitDetailFormat puts NUL between fields and the body last, so a message can contain
@@ -70,8 +70,8 @@ func parseCommitDetail(raw string) (commitDetail, bool) {
 		hash:       strings.TrimSpace(p[0]),
 		shortHash:  p[1],
 		parents:    strings.Fields(p[2]),
-		author:     person{name: p[3], email: p[4], when: parseGitTime(p[5])},
-		committer:  person{name: p[6], email: p[7], when: parseGitTime(p[8])},
+		author:     Person{Name: p[3], Email: p[4], When: parseGitTime(p[5])},
+		committer:  Person{Name: p[6], Email: p[7], When: parseGitTime(p[8])},
 		decoration: p[9],
 		subject:    p[10],
 		body:       strings.TrimRight(p[11], "\r\n"),
@@ -85,8 +85,8 @@ func (c commitDetail) isMerge() bool { return len(c.parents) > 1 }
 func (c commitDetail) summary() Commit {
 	return Commit{
 		Hash:          c.shortHash,
-		Date:          c.author.when,
-		Author:        c.author.name,
+		Date:          c.author.When,
+		Author:        c.author.Name,
 		Decoration:    c.decoration,
 		RawDecoration: c.decoration,
 		Message:       c.subject,
@@ -97,7 +97,7 @@ func (c commitDetail) summary() Commit {
 // accepts, such as a hash, branch, tag, or "HEAD~2".
 func readCommitDetail(root, revision string) (commitDetail, bool) {
 	// `log -1` rather than `show`, which would also print a tag's own header for a tag name.
-	out, ok := git(root, "log", "-1", "--no-color", "--format="+commitDetailFormat, revision)
+	out, ok := Git(root, "log", "-1", "--no-color", "--format="+commitDetailFormat, revision)
 	if !ok {
 		return commitDetail{}, false
 	}
@@ -111,7 +111,7 @@ func readCommitDetail(root, revision string) (commitDetail, bool) {
 
 // commitFiles lists the files a commit changed, with line counts. A merge is compared with its
 // first parent, which is what was merged into; a root commit is compared with an empty tree.
-func commitFiles(root, hash string, parents []string) ([]fileDelta, bool) {
+func commitFiles(root, hash string, parents []string) ([]FileDelta, bool) {
 	diffTreeArgs := func(format string) []string {
 		args := []string{"diff-tree", "-r", "-M", "--no-commit-id", format, "-z"}
 		if len(parents) == 0 {
@@ -119,19 +119,19 @@ func commitFiles(root, hash string, parents []string) ([]fileDelta, bool) {
 		}
 		return append(args, parents[0], hash)
 	}
-	names, ok := git(root, diffTreeArgs("--name-status")...)
+	names, ok := Git(root, diffTreeArgs("--name-status")...)
 	if !ok {
 		return nil, false
 	}
-	counts, ok := git(root, diffTreeArgs("--numstat")...)
+	counts, ok := Git(root, diffTreeArgs("--numstat")...)
 	if !ok {
 		return nil, false
 	}
-	files := parseGitNameStatusZ(names)
-	stats := parseGitNumstat(counts)
+	files := ParseGitNameStatusZ(names)
+	stats := ParseGitNumstat(counts)
 	for i := range files {
-		if s, found := stats[files[i].path]; found {
-			files[i].ins, files[i].del, files[i].binary = s.insertions, s.deletions, s.binary
+		if s, found := stats[files[i].Path]; found {
+			files[i].Ins, files[i].Del, files[i].Binary = s.Insertions, s.Deletions, s.Binary
 		}
 	}
 	return files, true

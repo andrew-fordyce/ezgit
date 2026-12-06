@@ -472,7 +472,7 @@ func intentToAddArgs(paths []string) []string {
 // changes, or with staged their staged ones. Files with nothing to show are left out. ok is false
 // if git failed.
 func fileHunks(root string, paths []string, staged bool) ([]FilePatch, bool) {
-	out, ok := git(root, hunkDiffArgs(paths, staged)...)
+	out, ok := Git(root, hunkDiffArgs(paths, staged)...)
 	if !ok {
 		return nil, false
 	}
@@ -482,5 +482,5 @@ func fileHunks(root string, paths []string, staged bool) ([]FilePatch, bool) {
 // applyPatch stages a patch made by withHunks (or, with reverse, unstages it). On failure the
 // returned text is git's explanation.
 func applyPatch(root, patch string, reverse bool) (string, bool) {
-	return gitInput(root, patch, applyPatchArgs(reverse)...)
+	return GitInput(root, patch, applyPatchArgs(reverse)...)
 }

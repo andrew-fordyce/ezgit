@@ -13,7 +13,7 @@ var conflictMarker = regexp.MustCompile(`(?m)^(<<<<<<<|\|\|\|\|\|\|\||=======|>>
 
 // CommitLabel describes ref the way git labels the incoming side of a conflict or returns "" when the ref can't be resolved
 func CommitLabel(root, ref string) string {
-	out, ok := git(root, "log", "-1", "--format=%h (%s)", ref)
+	out, ok := Git(root, "log", "-1", "--format=%h (%s)", ref)
 	if label := strings.TrimSpace(out); ok && label != "" {
 		return label
 	}
@@ -22,7 +22,7 @@ func CommitLabel(root, ref string) string {
 
 // StagedPaths lists staged paths, -z keeps unusual file names exact
 func StagedPaths(root string) ([]string, bool) {
-	out, ok := git(root, "diff", "--cached", "--name-only", "-z")
+	out, ok := Git(root, "diff", "--cached", "--name-only", "-z")
 	if !ok {
 		return nil, false
 	}
@@ -67,10 +67,10 @@ func IncomingMergeFiles(root, branch string) ([]string, string) {
 	base, ok := mergeBase(root, "HEAD", branch)
 	var raw string
 	if ok {
-		raw, ok = git(root, "diff", "--name-only", "-z", base, branch)
+		raw, ok = Git(root, "diff", "--name-only", "-z", base, branch)
 	} else {
 		// no shared history (or merge-base failed): fall back to what branch has that HEAD hasn't
-		raw, ok = git(root, "diff", "--name-only", "-z", "HEAD.."+branch)
+		raw, ok = Git(root, "diff", "--name-only", "-z", "HEAD.."+branch)
 	}
 	if !ok {
 		return nil, fmt.Sprintf("Could not determine files changed on '%s'.", branch)
@@ -79,14 +79,14 @@ func IncomingMergeFiles(root, branch string) ([]string, string) {
 }
 
 // overlapping returns the dirty files that the incoming files would also change.
-func Overlapping(dirty []entry, incoming []string) []entry {
+func Overlapping(dirty []Entry, incoming []string) []Entry {
 	set := map[string]bool{}
 	for _, f := range incoming {
 		set[strings.ToLower(f)] = true
 	}
-	var out []entry
+	var out []Entry
 	for _, e := range dirty {
-		if set[strings.ToLower(e.path)] {
+		if set[strings.ToLower(e.Path)] {
 			out = append(out, e)
 		}
 	}
@@ -96,7 +96,7 @@ func Overlapping(dirty []entry, incoming []string) []entry {
 // mergeOverlap finds which uncommitted files `branch` would also change. dirty is every uncommitted
 // file and clash is the subset the merge touches. problem is set when git failed; the incoming file
 // list is only worked out when there is something dirty to compare it with.
-func MergeOverlap(root, branch string) (dirty, clash []entry, problem string) {
+func MergeOverlap(root, branch string) (dirty, clash []Entry, problem string) {
 	dirty, ok := ReadStatus(root)
 	if !ok {
 		return nil, nil, "Failed to read git status."
@@ -104,9 +104,9 @@ func MergeOverlap(root, branch string) (dirty, clash []entry, problem string) {
 	if len(dirty) == 0 {
 		return nil, nil, ""
 	}
-	incoming, problem := incomingMergeFiles(root, branch)
+	incoming, problem := IncomingMergeFiles(root, branch)
 	if problem != "" {
 		return dirty, nil, problem
 	}
-	return dirty, overlapping(dirty, incoming), ""
+	return dirty, Overlapping(dirty, incoming), ""
 }

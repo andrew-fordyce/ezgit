@@ -12,12 +12,12 @@ import (
 // by all of that commit's lines.
 type BlameCommit struct {
 	Hash              string
-	Author, committer person
+	Author, committer Person
 	Summary           string // the commit subject
 	boundary          bool   // the oldest commit blame looked at; lines may be older still
 }
 
-// blameLine is one line of the file and the commit it came from.
+// BlameLine is one line of the file and the commit it came from.
 type BlameLine struct {
 	Commit    *BlameCommit
 	origLine  int    // line number in that commit
@@ -28,20 +28,20 @@ type BlameLine struct {
 
 // parseBlamePorcelain reads `git blame --porcelain` (or --line-porcelain) output. Git describes
 // each commit in full only the first time it appears, so later lines reuse the same BlameCommit.
-func parseBlamePorcelain(raw string) []blameLine {
-	var lines []blameLine
+func parseBlamePorcelain(raw string) []BlameLine {
+	var lines []BlameLine
 	commits := map[string]*BlameCommit{}
 	var current *BlameCommit
-	var pending blameLine
+	var pending BlameLine
 	filenames := map[string]string{} // latest filename seen for each commit
 	expectHeader := true
 
 	for _, line := range strings.Split(raw, "\n") {
 		if strings.HasPrefix(line, "\t") {
-			pending.text = line[1:]
-			pending.commit = current
+			pending.Text = line[1:]
+			pending.Commit = current
 			if current != nil {
-				pending.filename = filenames[current.hash]
+				pending.Filename = filenames[current.Hash]
 			}
 			lines = append(lines, pending)
 			expectHeader = true
@@ -58,12 +58,12 @@ func parseBlamePorcelain(raw string) []blameLine {
 			}
 			current = commits[fields[0]]
 			if current == nil {
-				current = &BlameCommit{hash: fields[0]}
+				current = &BlameCommit{Hash: fields[0]}
 				commits[fields[0]] = current
 			}
-			pending = blameLine{}
+			pending = BlameLine{}
 			pending.origLine, _ = strconv.Atoi(fields[1])
-			pending.finalLine, _ = strconv.Atoi(fields[2])
+			pending.FinalLine, _ = strconv.Atoi(fields[2])
 			expectHeader = false
 			continue
 		}
@@ -73,27 +73,27 @@ func parseBlamePorcelain(raw string) []blameLine {
 		key, value, _ := strings.Cut(line, " ")
 		switch key {
 		case "author":
-			current.author.name = value
+			current.Author.Name = value
 		case "author-mail":
-			current.author.email = strings.Trim(value, "<>")
+			current.Author.Email = strings.Trim(value, "<>")
 		case "author-time":
-			current.author.when = unixTime(value)
+			current.Author.When = UnixTime(value)
 		case "author-tz":
-			current.author.when = current.author.when.In(parseGitZone(value))
+			current.Author.When = current.Author.When.In(parseGitZone(value))
 		case "committer":
-			current.committer.name = value
+			current.committer.Name = value
 		case "committer-mail":
-			current.committer.email = strings.Trim(value, "<>")
+			current.committer.Email = strings.Trim(value, "<>")
 		case "committer-time":
-			current.committer.when = unixTime(value)
+			current.committer.When = UnixTime(value)
 		case "committer-tz":
-			current.committer.when = current.committer.when.In(parseGitZone(value))
+			current.committer.When = current.committer.When.In(parseGitZone(value))
 		case "summary":
-			current.summary = value
+			current.Summary = value
 		case "boundary":
 			current.boundary = true
 		case "filename":
-			filenames[current.hash] = value
+			filenames[current.Hash] = value
 		}
 	}
 	return lines
@@ -127,12 +127,12 @@ func GroupBlame(lines []BlameLine) []BlameBlock {
 	var blocks []BlameBlock
 	for _, l := range lines {
 		// carry on the last block only if it's the same commit and this line follows straight on
-		if n := len(blocks); n > 0 && blocks[n-1].Commit == l.Commit && blocks[n-1].EndLine+1 == l.finalLine {
-			blocks[n-1].EndLine = l.finalLine
+		if n := len(blocks); n > 0 && blocks[n-1].Commit == l.Commit && blocks[n-1].EndLine+1 == l.FinalLine {
+			blocks[n-1].EndLine = l.FinalLine
 			blocks[n-1].Lines = append(blocks[n-1].Lines, l)
 			continue
 		}
-		blocks = append(blocks, BlameBlock{Commit: l.Commit, startLine: l.finalLine, EndLine: l.finalLine, Lines: []BlameLine{l}})
+		blocks = append(blocks, BlameBlock{Commit: l.Commit, startLine: l.FinalLine, EndLine: l.FinalLine, Lines: []BlameLine{l}})
 	}
 	return blocks
 }

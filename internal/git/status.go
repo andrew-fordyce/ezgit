@@ -72,7 +72,7 @@ func ParseGitStatusZ(raw string) []statusRecord {
 			path = fields[i]
 		}
 		if path != "" {
-			out = append(out, statusRecord{code: code, path: path, orig: orig})
+			out = append(out, statusRecord{Code: code, Path: path, Orig: orig})
 		}
 	}
 	return out
