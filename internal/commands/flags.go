@@ -2,6 +2,7 @@ package commands
 
 import (
 	"errors"
+	"ezgit/internal/ui"
 	"flag"
 	"fmt"
 	"os"
@@ -73,7 +74,7 @@ func parseFlagsPos(fs *flag.FlagSet, args []string, max int) (pos []string, code
 // so here it shows every time unless disabled.
 func showTip(o options, text string) {
 	if !o.noTip {
-		Say("Blue", text)
+		ui.Say("Blue", text)
 	}
 }
 
