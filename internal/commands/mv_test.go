@@ -5,6 +5,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -60,6 +61,39 @@ func TestRepoPathFromHere(t *testing.T) {
 		{"absolute path inside", "docs/", filepath.Join(root, "src", "b.go"), "src/b.go", true},
 		{"absolute path outside", "", filepath.Join(base, "other.txt"), "", false},
 		{"folder whose name starts like the root's", "", filepath.Join(base, "repo2", "c.go"), "", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := repoPathFromHere(root, tc.prefix, tc.typed)
+			if got != tc.want || ok != tc.wantOK {
+				t.Errorf("repoPathFromHere(%q, %q) = %q, %v, want %q, %v",
+					tc.prefix, tc.typed, got, ok, tc.want, tc.wantOK)
+			}
+		})
+	}
+}
+
+// On Windows, a path like `\docs\a.txt` is rooted on the current drive but, unlike `C:\docs\a.txt`,
+// has no drive letter, so filepath.IsAbs calls it relative. Other platforms have no such path shape.
+func TestRepoPathFromHereRootedNoVolume(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("rooted-but-no-volume paths only arise on Windows")
+	}
+	base := t.TempDir()
+	root := filepath.Join(base, "repo")
+	// strip the drive letter, e.g. "C:\Users\...\repo\src\b.go" -> "\Users\...\repo\src\b.go": still
+	// rooted, but with no drive letter, same as if it had been typed that way.
+	noVolume := func(full string) string { return strings.TrimPrefix(full, filepath.VolumeName(full)) }
+	tests := []struct {
+		name   string
+		prefix string
+		typed  string
+		want   string
+		wantOK bool
+	}{
+		{"backslash-rooted, no drive letter", "docs/", noVolume(filepath.Join(root, "src", "b.go")), "src/b.go", true},
+		{"forward-slash-rooted, no drive letter", "docs/", filepath.ToSlash(noVolume(filepath.Join(root, "src", "b.go"))), "src/b.go", true},
+		{"rooted path above the root", "", noVolume(filepath.Join(base, "other.txt")), "", false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

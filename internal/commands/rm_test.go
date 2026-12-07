@@ -101,6 +101,7 @@ func TestExplainRmRefusal(t *testing.T) {
 	tests := []struct {
 		name    string
 		typed   []string
+		cached  bool
 		gitSaid string
 		want    []string
 		notWant []string
@@ -113,6 +114,17 @@ func TestExplainRmRefusal(t *testing.T) {
 			want: []string{
 				"Error: Git refused to remove these files. Nothing was changed.",
 				"  error: the following file has local modifications:",
+				"ezgit rm --cached mod.txt",
+				"ezgit rm --force mod.txt",
+			},
+			notWant: []string{"ezgit unstage", "Read Git's message above"},
+		},
+		{
+			name:  "changes staged in the index",
+			typed: []string{"mod.txt"},
+			gitSaid: "error: the following file has changes staged in the index:\n    mod.txt\n" +
+				"(use --cached to keep the file, or -f to force removal)\n",
+			want: []string{
 				"ezgit rm --cached mod.txt",
 				"ezgit rm --force mod.txt",
 			},
@@ -146,11 +158,22 @@ func TestExplainRmRefusal(t *testing.T) {
 			},
 			notWant: []string{"ezgit rm --force", "ezgit rm --cached"},
 		},
+		{
+			// a --cached run that still refuses must suggest --cached --force, not bare --force:
+			// --force alone deletes the file from disk too, which --cached was meant to avoid
+			name:   "already --cached: the force suggestion keeps --cached",
+			typed:  []string{"mod.txt"},
+			cached: true,
+			gitSaid: "error: the following file has local modifications:\n    mod.txt\n" +
+				"(use --cached to keep the file, or -f to force removal)\n",
+			want:    []string{"ezgit rm --cached --force mod.txt"},
+			notWant: []string{"ezgit rm --force mod.txt"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var code int
-			out := rmCaptureStdout(t, func() { code = explainRmRefusal(rmRequest{typed: tt.typed}, tt.gitSaid) })
+			out := rmCaptureStdout(t, func() { code = explainRmRefusal(rmRequest{typed: tt.typed, cached: tt.cached}, tt.gitSaid) })
 			if code != 1 {
 				t.Errorf("explainRmRefusal(%q) = %d, want 1", tt.gitSaid, code)
 			}
@@ -183,7 +206,11 @@ func TestGitignoreEntry(t *testing.T) {
 		{"wildcards are escaped", "we*ird?.txt", false, true, `/we\*ird\?.txt`},
 		{"backslash is escaped", `back\slash.txt`, false, true, `/back\\slash.txt`},
 		{"leading # needs no escape", "#notes.txt", false, true, "/#notes.txt"},
-		{"typed pattern is kept", "logs/*.log", false, false, "/logs/*.log"},
+		{"typed pattern with a folder is kept anchored", "logs/*.log", false, false, "/logs/*.log"},
+		{"a bare typed pattern is left unanchored, so it still matches in every subfolder",
+			"*.log", false, false, "*.log"},
+		{"a trailing space is escaped so Git doesn't trim it", "trailer ", false, true, `/trailer\ `},
+		{"several trailing spaces are each escaped", "trailer  ", false, true, `/trailer\ \ `},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

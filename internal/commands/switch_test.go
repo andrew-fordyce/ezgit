@@ -30,6 +30,10 @@ func TestPsWildcard(t *testing.T) {
 		{"a negated set excludes its characters", "[!ab]*", "about", false},
 		{"a negated set ignores case", "[!ab]*", "About", false},
 		{"an unclosed [ is literal", "fix[1", "fix[1", true},
+		{"an empty set is literal, not an invalid regex", "fix[]1", "fix[]1", true},
+		{"a fully negated (empty) set is literal", "fix[!]1", "fix[!]1", true},
+		{"literal non-ASCII characters in the pattern", "café", "café", true},
+		{"non-ASCII with a wildcard", "caf*", "café", true},
 		{"a dot isn't any character", "v1.0", "v1x0", false},
 		{"+ isn't a repeat", "a+b", "aab", false},
 		{"| isn't alternation", "a|b", "a", false},
@@ -150,6 +154,50 @@ func TestStripRemote(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := stripRemote(tt.branch, tt.remote); got != tt.want {
 				t.Errorf("stripRemote(%q, %q) = %q, want %q", tt.branch, tt.remote, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestAddNewRemoteBranches(t *testing.T) {
+	tests := []struct {
+		name       string
+		branches   []branchRef
+		remoteRefs []branchRef
+		remote     string
+		want       []string // names, in order
+	}{
+		{
+			"a genuinely new remote branch is added",
+			[]branchRef{{name: "main"}},
+			[]branchRef{{name: "origin/feature"}},
+			"origin",
+			[]string{"main", "origin/feature"},
+		},
+		{
+			"a remote branch already shown locally is skipped",
+			[]branchRef{{name: "feature"}},
+			[]branchRef{{name: "origin/feature"}},
+			"origin",
+			[]string{"feature"},
+		},
+		{
+			"branch names are case-sensitive, so a differently-cased remote branch is kept",
+			[]branchRef{{name: "Fix"}},
+			[]branchRef{{name: "origin/fix"}},
+			"origin",
+			[]string{"Fix", "origin/fix"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := addNewRemoteBranches(tt.branches, tt.remoteRefs, tt.remote)
+			names := make([]string, len(got))
+			for i, b := range got {
+				names[i] = b.name
+			}
+			if !slices.Equal(names, tt.want) {
+				t.Errorf("addNewRemoteBranches() names = %q, want %q", names, tt.want)
 			}
 		})
 	}

@@ -49,6 +49,19 @@ func TestE2EStashPushIncludeUntracked(t *testing.T) {
 	}
 }
 
+// TestE2EStashPushCleanTree checks that `ezgit stash --push` on a clean tree doesn't falsely claim
+// a stash was created: Git itself says nothing was stashed, and prints only that.
+func TestE2EStashPushCleanTree(t *testing.T) {
+	t.Parallel()
+	repo := e2eRepo(t)
+	out, code := runEzgit(t, repo, "", "stash", "--push")
+	ezgitCheck(t, out, code, 0, "No local changes to save")
+	ezgitCheckAbsent(t, out, "Stash created successfully")
+	if got := e2eStashes(repo); got != "" {
+		t.Errorf("stash list is %q, want no stashes", got)
+	}
+}
+
 func TestE2EStashNothingToDo(t *testing.T) {
 	t.Parallel()
 	repo := e2eRepo(t)

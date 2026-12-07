@@ -50,8 +50,9 @@ const maxRangeSpan = 1_000_000
 const maxListedIDs = 20
 
 // ResolveSelection turns text like "1-3 5 ^2" into a sorted, de-duplicated list of IDs, where a
-// leading ^ excludes an ID or range. limit is the highest valid ID. On bad input it returns a
-// plain-English reason instead (the whole input is rejected; nothing is acted on partially).
+// leading ^ excludes an ID or range. Excluding with nothing included (e.g. just "^2") starts from
+// every ID from 1 to limit. limit is the highest valid ID. On bad input it returns a plain-English
+// reason instead (the whole input is rejected; nothing is acted on partially).
 func ResolveSelection(input string, limit int) (ids []int, reason string) {
 	include := map[int]bool{}
 	exclude := map[int]bool{}
@@ -87,6 +88,14 @@ func ResolveSelection(input string, limit int) (ids []int, reason string) {
 			target[n] = true
 		} else {
 			return nil, invalid
+		}
+	}
+
+	// An exclusion only makes sense against something: with no plain IDs given, "^2" means
+	// "everything except 2", not "nothing at all".
+	if len(include) == 0 && len(exclude) > 0 {
+		for i := 1; i <= limit; i++ {
+			include[i] = true
 		}
 	}
 

@@ -24,6 +24,7 @@ func TestParseNumstat(t *testing.T) {
 		{"renamed folder", "0\t0\t{a => b}/c.go\n", "b/c.go", numstat{}},
 		{"renamed inside a folder", "1\t1\tsrc/{ui => cli}/x.go\n", "src/cli/x.go", numstat{insertions: 1, deletions: 1}},
 		{"moved into a subfolder", "0\t0\tsrc/{ => sub}/y.go\n", "src/sub/y.go", numstat{}},
+		{"moved out to the parent folder", "0\t0\tsrc/{old => }/z.go\n", "src/z.go", numstat{}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

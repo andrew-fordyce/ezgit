@@ -23,10 +23,9 @@ var unstageConflictCodes = map[string]bool{
 
 func parseStagedRows(raw, root, numstat string) []stagedRow {
 	// Match numstat paths to porcelain entries so the table can show line counts
-	// can probably use z in the future, just porting rn
 	stats := git.ParseGitNumstat(numstat)
 	var rows []stagedRow
-	for _, record := range git.ParseGitNameStatusZ(raw) {
+	for _, record := range git.ParseGitStatusZ(raw) {
 		code, path, orig := record.Code, record.Path, record.Orig
 		// don't try to resolve conflicts with restore --staged
 		if code[0] == ' ' || code == "??" || unstageConflictCodes[code] {
@@ -36,7 +35,7 @@ func parseStagedRows(raw, root, numstat string) []stagedRow {
 		// a file deleted in the working tree has nothing to stat so skip it
 		if code[1] != 'D' {
 			if st, err := os.Stat(filepath.Join(root, filepath.FromSlash(path))); err == nil {
-				st.ModTime()
+				t = st.ModTime()
 			}
 		}
 		rows = append(rows, stagedRow{
@@ -213,8 +212,9 @@ func RunUnstage(args []string) int {
 
 // either way the files on disk are left alone.
 func unstageFileArgs(head bool, paths []string) []string {
+	// --literal-pathspecs stops a name such as a[1].txt from being read as a pattern
 	if head {
-		return append([]string{"restore", "--staged", "--"}, paths...)
+		return append([]string{"--literal-pathspecs", "restore", "--staged", "--"}, paths...)
 	}
-	return append([]string{"rm", "--cached", "--quiet", "--"}, paths...)
+	return append([]string{"--literal-pathspecs", "rm", "--cached", "--quiet", "--"}, paths...)
 }

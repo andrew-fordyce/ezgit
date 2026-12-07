@@ -53,7 +53,10 @@ func (s mergeStatus) stops() bool {
 var (
 	// the lines Git writes around a conflict; "|||||||" starts the common-ancestor section that the
 	// diff3 and zdiff3 conflict styles (merge.conflictStyle) add between the two sides
-	mergeMsgBranch = regexp.MustCompile(`Merge (?:branch|remote-tracking branch|commit) '(.*?)'`)
+	//
+	// the capture is greedy so a name containing an apostrophe (e.g. "it's") still matches in full:
+	// the line has only one closing quote to match against, right before " into <branch>" or the end
+	mergeMsgBranch = regexp.MustCompile(`Merge (?:branch|tag|remote-tracking branch|commit) '(.*)'`)
 )
 
 // ---------- building a merge ----------
@@ -141,6 +144,21 @@ func splitRemoteRef(name string, remotes []string) (remote, branch string) {
 		return "", name
 	}
 	return remote, name[len(remote)+1:]
+}
+
+// commitNoun returns "commit" or "commits" so drift-check messages read naturally for one commit.
+func commitNoun(n int) string {
+	if n == 1 {
+		return "commit"
+	}
+	return "commits"
+}
+
+// isRemoteRef reports whether name is a remote-tracking ref such as "origin/main", as opposed to a
+// plain local branch name (which trunk.RemoteName can also be, when the repository has no remote).
+func isRemoteRef(name string, remotes []git.RemoteInfo) bool {
+	remote, _ := splitRemoteRef(name, git.RemoteNames(remotes))
+	return remote != ""
 }
 
 // resolveMergeTarget turns what the person typed into a name Git can merge. A name that already
@@ -472,7 +490,11 @@ func resolveMerge(o options, root string, fetch bool, branchTarget string, embed
 	}
 	if behind > 0 {
 		fmt.Println()
-		ui.Say("Yellow", fmt.Sprintf("Your branch is %d commits behind its remote counterpart (%s).", behind, branchTarget))
+		target := "its remote counterpart (" + branchTarget + ")"
+		if !isRemoteRef(branchTarget, remotes) {
+			target = "your local branch (" + branchTarget + ")"
+		}
+		ui.Say("Yellow", fmt.Sprintf("Your branch is %d %s behind %s.", behind, commitNoun(behind), target))
 		question := fmt.Sprintf("Merge from %s? Input 'y' for yes, 'n' for no, 'd' to inspect changes, or 'q' to quit, and press enter", branchTarget)
 		if stop := offerMerge(root, branchTarget, question, true, &blocked, &declined); stop != "" {
 			return stop
@@ -576,7 +598,7 @@ func pickOtherBranch(root, title, none string) (ref string, code int, ok bool) {
 func previewMerge(root, branch string, behind int) bool {
 	fmt.Println()
 	shown := min(behind, mergePreviewLimit)
-	if _, ok := git.RecentCommits(root, shown, "HEAD.."+branch, nil); !ok {
+	if !previewCommitList(root, shown, behind, "HEAD.."+branch, fmt.Sprintf("Commits %s will bring in, newest first (%d):", branch, behind)) {
 		return false
 	}
 
@@ -622,7 +644,9 @@ func describeMerge(m mergeRequest, into string, ahead int) string {
 	default:
 		text = fmt.Sprintf("Merge commit: %s and %s both have new commits, so Git will create a merge commit that joins them.", into, m.branch)
 	}
-	if m.noCommit && !m.squash {
+	// --no-commit only has something to stop for when a merge commit will actually be made; a
+	// true fast-forward moves the branch pointer straight away, with nothing left to review
+	if m.noCommit && !m.squash && !(ahead == 0 && !m.noFF) {
 		text += " With --no-commit, Git stops before committing so you can review the result first."
 	}
 	return text
@@ -838,18 +862,18 @@ func RunMerge(args []string) int {
 	}
 	switch {
 	case *abort && *cont:
-		return usageError("--abort and --continue can't be used together")
+		return usageError(*o, "--abort and --continue can't be used together")
 	case (*abort || *cont) && (req.branch != "" || *pick || *target != "" || *fetch || req.hasOptions()):
-		return usageError("--abort and --continue don't take a branch or other options")
+		return usageError(*o, "--abort and --continue don't take a branch or other options")
 	case req.branch != "" && *target != "":
-		return usageError("give either a branch to merge or --branch-target, not both")
+		return usageError(*o, "give either a branch to merge or --branch-target, not both")
 	case *pick && (req.branch != "" || *target != ""):
-		return usageError("--pick chooses the branch from a list, so don't name one as well")
+		return usageError(*o, "--pick chooses the branch from a list, so don't name one as well")
 	case req.hasOptions() && req.branch == "" && !*pick:
-		return usageError("--squash, --no-ff, --ff-only and --no-commit need a branch to merge (or --pick)")
+		return usageError(*o, "--squash, --no-ff, --ff-only and --no-commit need a branch to merge (or --pick)")
 	}
 	if p := req.problem(); p != "" {
-		return usageError(p)
+		return usageError(*o, p)
 	}
 
 	root := preflight()
@@ -860,7 +884,7 @@ func RunMerge(args []string) int {
 		return continueMerge(root)
 	case req.branch == "" && !*pick:
 		switch resolveMerge(*o, root, *fetch, *target, false) {
-		case mergeOK, mergeContinue:
+		case mergeOK, mergeContinue, mergeQuit:
 			return 0
 		}
 		return 1

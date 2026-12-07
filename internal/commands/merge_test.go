@@ -1,6 +1,7 @@
 package commands
 
 import (
+	git "ezgit/internal/git"
 	"os"
 	"path/filepath"
 	"slices"
@@ -131,6 +132,46 @@ func TestSplitRemoteRef(t *testing.T) {
 	}
 }
 
+func TestCommitNoun(t *testing.T) {
+	tests := []struct {
+		n    int
+		want string
+	}{
+		{0, "commits"},
+		{1, "commit"},
+		{2, "commits"},
+		{-1, "commits"},
+	}
+	for _, tc := range tests {
+		if got := commitNoun(tc.n); got != tc.want {
+			t.Errorf("commitNoun(%d) = %q, want %q", tc.n, got, tc.want)
+		}
+	}
+}
+
+func TestIsRemoteRef(t *testing.T) {
+	remotes := []git.RemoteInfo{{Name: "origin"}, {Name: "upstream"}}
+	tests := []struct {
+		name string
+		ref  string
+		want bool
+	}{
+		{"remote-tracking branch", "origin/main", true},
+		{"another configured remote", "upstream/main", true},
+		// trunkInfo.RemoteName is just the branch name when there is no remote, so a plain name
+		// must not be mistaken for a remote-tracking ref
+		{"local-only trunk name", "main", false},
+		{"no remotes configured", "main", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isRemoteRef(tc.ref, remotes); got != tc.want {
+				t.Errorf("isRemoteRef(%q, %v) = %t, want %t", tc.ref, remotes, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSortedUnique(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -174,6 +215,9 @@ func TestDescribeMerge(t *testing.T) {
 		{"both branches have new commits", mergeRequest{branch: "feature"}, 3, mergeCommit},
 		{"no-commit", mergeRequest{branch: "feature", noCommit: true}, 3, mergeCommit + noCommitNote},
 		{"no-ff and no-commit", mergeRequest{branch: "feature", noFF: true, noCommit: true}, 0, noFFMerge + noCommitNote},
+		// a true fast-forward has nothing to stop for: --no-commit shouldn't claim it will
+		{"fast-forward with no-commit has nothing to stop for", mergeRequest{branch: "feature", noCommit: true}, 0, fastForward},
+		{"fast-forward only with no-commit has nothing to stop for", mergeRequest{branch: "feature", ffOnly: true, noCommit: true}, 0, fastForward},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -193,9 +237,13 @@ func TestMergeIncomingName(t *testing.T) {
 	}{
 		{"branch, with the conflicts listed", "Merge branch 'feature/x'\n\n# Conflicts:\n#\ta.txt\n", "feature/x"},
 		{"branch merged into another branch", "Merge branch 'feature/x' into topic\n", "feature/x"},
+		{"branch name containing an apostrophe", "Merge branch 'it's'\n", "it's"},
+		{"branch name with an apostrophe, merged into another branch", "Merge branch 'it's' into topic\n", "it's"},
 		{"remote-tracking branch", "Merge remote-tracking branch 'origin/feature/x'\n", "origin/feature/x"},
 		{"remotes/ prefix is dropped", "Merge remote-tracking branch 'remotes/origin/feature/x'\n", "origin/feature/x"},
 		{"commit", "Merge commit 'fa24074'\n", "fa24074"},
+		{"tag", "Merge tag 'v1.0'\n\nRelease 1.0\n", "v1.0"},
+		{"tag merged into another branch", "Merge tag 'v1.0' into topic\n", "v1.0"},
 		{"HEAD names no branch, so the fallback is used", "Merge remote-tracking branch 'origin/HEAD'\n", "origin/main"},
 	}
 	for _, tc := range tests {

@@ -43,6 +43,20 @@ func TestE2ERebaseOntoBranch(t *testing.T) {
 	}
 }
 
+// TestE2ERebasePreviewListsCommits checks that the commits new on the target branch, and the
+// commits that will be replayed, are actually printed: ezgit used to fetch them with
+// git.RecentCommits and then discard the result without ever showing them.
+func TestE2ERebasePreviewListsCommits(t *testing.T) {
+	t.Parallel()
+	repo := e2eFeatureRepo(t, true)
+	repo.Git("switch", "-q", "feature")
+	out, code := runEzgit(t, repo, "y\n", "rebase", "main")
+	ezgitCheck(t, out, code, 0,
+		"Commits new on 'main' (1):", "main work",
+		"Your commits that will be replayed on top of 'main' (1):", "feature work",
+	)
+}
+
 func TestE2ERebaseNotConfirmed(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

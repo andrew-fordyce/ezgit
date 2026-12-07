@@ -115,6 +115,31 @@ func TestDedupeDecoration(t *testing.T) {
 	}
 }
 
+func TestDecorationHasRemote(t *testing.T) {
+	tests := []struct {
+		name    string
+		raw     string
+		remotes []string
+		want    bool
+	}{
+		{"a remote ref", "main, origin/main", []string{"origin"}, true},
+		{"only local refs", "main, feature", []string{"origin"}, false},
+		{"a non-origin remote is recognised", "upstream/feature", []string{"origin", "upstream"}, true},
+		{"a ref matching no configured remote isn't mistaken for one", "fork/feature", []string{"origin"}, false},
+		{"HEAD pointing at a remote", "HEAD -> origin/main", []string{"origin"}, true},
+		{"tags are never remote refs", "tag: origin/v1", []string{"origin"}, false},
+		{"no configured remotes", "origin/main", nil, false},
+		{"empty", "", []string{"origin"}, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := DecorationHasRemote(tc.raw, tc.remotes); got != tc.want {
+				t.Errorf("DecorationHasRemote(%q, %v) = %v, want %v", tc.raw, tc.remotes, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestRecentCommitsArgs(t *testing.T) {
 	logArgs := CommitLogArgs()
 	tests := []struct {

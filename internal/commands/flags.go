@@ -2,6 +2,7 @@ package commands
 
 import (
 	"errors"
+	"ezgit/internal/git"
 	"ezgit/internal/ui"
 	"flag"
 	"fmt"
@@ -12,13 +13,16 @@ import (
 // ---------- commands ----------
 
 // options are the settings every command shares.
-type options struct{ noTip bool }
+type options struct {
+	noTip bool
+	name  string // "ezgit <command>", for usageError's prefix
+}
 
 // flagsFor starts a flag set for a command. Every command understands --no-tip; a command adds its
 // own flags to the returned set before calling parseFlags.
 func flagsFor(name string, usageArgs ...string) (*flag.FlagSet, *options) {
-	o := &options{noTip: os.Getenv("NONSENSE_NO_TIPS") != ""}
-	commandName := "ezgit " + name
+	o := &options{noTip: os.Getenv("NONSENSE_NO_TIPS") != "", name: "ezgit " + name}
+	commandName := o.name
 	if len(usageArgs) > 0 {
 		commandName += " " + strings.Join(usageArgs, " ")
 	}
@@ -53,20 +57,11 @@ func parseFlags(fs *flag.FlagSet, args []string) (code int, ok bool) {
 	return 0, true
 }
 
-// parseFlagsPos parses flags plus up to max positional arguments.
+// parseFlagsPos parses flags plus up to max positional arguments; a negative max allows any number.
+// Flags are allowed on either side of the positional arguments (e.g. `ezgit diff main --direct`),
+// since Go's flag package alone stops parsing at the first non-flag argument.
 func parseFlagsPos(fs *flag.FlagSet, args []string, max int) (pos []string, code int, ok bool) {
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil, 0, false
-		}
-		return nil, 2, false
-	}
-	if fs.NArg() > max {
-		fmt.Fprintf(os.Stderr, "%s: unexpected argument %q\n", fs.Name(), fs.Arg(max))
-		return nil, 2, false
-	}
-	pos = append(pos, fs.Args()...)
-	return pos, 0, true
+	return logParseArgs(fs, args, max)
 }
 
 // showTip prints an explanatory tip unless tips are switched off (--no-tip or NONSENSE_NO_TIPS).
@@ -97,4 +92,19 @@ func expandAllSelection(input string, limit int) string {
 		return fmt.Sprintf("1-%d", limit)
 	}
 	return input
+}
+
+// previewCommitList prints up to shown commits from revRange under title, as a table, followed by
+// a summary line when total is more than shown. It returns false if git failed.
+func previewCommitList(root string, shown, total int, revRange, title string) bool {
+	commits, ok := git.RecentCommits(root, shown, revRange, nil)
+	if !ok {
+		return false
+	}
+	remotes, _ := git.ListRemotes(root)
+	ui.Table(title, logCommitHeaders, logCommitRows(commits, git.RemoteNames(remotes)), false)
+	if total > shown {
+		ui.Say("DarkGray", fmt.Sprintf("... and %d more.", total-shown))
+	}
+	return true
 }

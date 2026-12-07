@@ -76,6 +76,11 @@ func TestReflogEntryDescribe(t *testing.T) {
 		{"amend", "commit (amend)", "second, amended", "Amended (replaced) the last commit"},
 		{"merge commit", "commit (merge)", "Merge branch 'clash'", "Committed a merge"},
 		{"switch", "checkout", "moving from main to feature", "Switched from main to feature"},
+		{
+			"switch with a long from branch keeps the destination visible", "checkout",
+			"moving from feature/a-really-quite-long-branch-name-for-testing to main",
+			"Switched from feature/a-really-qui... to main",
+		},
 		{"reset", "reset", "moving to HEAD~1", "Reset to HEAD~1"},
 		{"merge", "merge feature", "Merge made by the 'ort' strategy.", "Merged feature"},
 		{"pull", "pull -q --no-rebase", "Fast-forward", "Pulled"},
@@ -95,6 +100,38 @@ func TestReflogEntryDescribe(t *testing.T) {
 			e := reflogEntry{action: tt.action, detail: tt.detail}
 			if got := e.describe(); got != tt.want {
 				t.Errorf("describe() of %q: %q = %q, want %q", tt.action, tt.detail, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestCheckoutDescription checks that a switch message never gets cut off before "to <branch>":
+// that part is what tells you where you actually ended up.
+func TestCheckoutDescription(t *testing.T) {
+	tests := []struct {
+		name     string
+		from, to string
+		want     string
+	}{
+		{"short names fit as-is", "main", "feature", "Switched from main to feature"},
+		{
+			"a long from branch is truncated, the destination stays whole",
+			"feature/a-really-quite-long-branch-name-for-testing", "main",
+			"Switched from feature/a-really-qui... to main",
+		},
+		{
+			"a from and to both long still keep as much of the destination as fits",
+			"main", "a-really-extremely-ridiculously-long-destination-branch-name",
+			"Switched from main to a-really-extremely-r...",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := checkoutDescription(tt.from, tt.to); got != tt.want {
+				t.Errorf("checkoutDescription(%q, %q) = %q, want %q", tt.from, tt.to, got, tt.want)
+			}
+			if n := len([]rune(got)); n > reflogWhatHappenedWidth {
+				t.Errorf("checkoutDescription(%q, %q) is %d runes, want at most %d", tt.from, tt.to, n, reflogWhatHappenedWidth)
 			}
 		})
 	}

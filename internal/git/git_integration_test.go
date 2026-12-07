@@ -115,6 +115,19 @@ func TestParseGitStatusZWithRealRename(t *testing.T) {
 	}
 }
 
+func TestGitEnvPassesExtraEnvironment(t *testing.T) {
+	repo := newTestRepo(t)
+	// GIT_AUTHOR_NAME/EMAIL only take effect through the environment, not a flag, so this proves
+	// GitEnv's extra variables really reach the git process.
+	out, ok := GitEnv(repo.Root, []string{"GIT_AUTHOR_NAME=Custom Name", "GIT_AUTHOR_EMAIL=custom@example.com"}, "var", "GIT_AUTHOR_IDENT")
+	if !ok {
+		t.Fatalf("GitEnv() ok = false, out = %q", out)
+	}
+	if !strings.Contains(out, "Custom Name") || !strings.Contains(out, "custom@example.com") {
+		t.Errorf("GitEnv() = %q, want it to reflect the extra environment", out)
+	}
+}
+
 func TestListRefsWithRemoteBranch(t *testing.T) {
 	repo := newTestRepo(t)
 	repo.WriteFile("a.txt", "a\n")

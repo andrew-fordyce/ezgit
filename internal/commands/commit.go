@@ -603,8 +603,8 @@ func afterCommit(root string, amend, fixup, wasPushed bool, target fixupTarget) 
 
 // ---------- the command ----------
 
-func usageError(msg string) int {
-	fmt.Fprintln(os.Stderr, "ezgit commit: "+msg)
+func usageError(o options, msg string) int {
+	fmt.Fprintln(os.Stderr, o.name+": "+msg)
 	return 2
 }
 
@@ -628,11 +628,11 @@ func RunCommit(args []string) int {
 	})
 	switch {
 	case *amendFlag && *fixupFlag:
-		return usageError("--amend and --fixup can't be used together")
+		return usageError(*o, "--amend and --fixup can't be used together")
 	case (*amendFlag || *fixupFlag) && (*fetch || *branchTarget != ""):
-		return usageError("--fetch and --branch-target only apply to a normal commit (the drift check is skipped when amending or fixing up)")
+		return usageError(*o, "--fetch and --branch-target only apply to a normal commit (the drift check is skipped when amending or fixing up)")
 	case maxCommits < 1 || maxCommits > 200:
-		return usageError("--max-commits must be between 1 and 200")
+		return usageError(*o, "--max-commits must be between 1 and 200")
 	}
 	amend, fixup := *amendFlag, *fixupFlag
 

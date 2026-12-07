@@ -94,7 +94,23 @@ func TestE2EAddNothingToStage(t *testing.T) {
 	ezgitCheckAbsent(t, out, "Unstaged changes ready to stage:")
 }
 
-// TestE2EAddStashSwitch checks that 's' stashes every change, untracked files included, instead of
+// TestE2EAddUnstageSwitch checks that 'u' hands straight over to ezgit unstage for files already
+// staged, instead of claiming unstage isn't available.
+func TestE2EAddUnstageSwitch(t *testing.T) {
+	t.Parallel()
+	repo := e2eAddRepo(t)
+	repo.Git("add", "a.txt")
+	out, code := runEzgit(t, repo, "u\nq\n", "add")
+	ezgitCheck(t, out, code, 0,
+		"'u' to unstage files instead (hands over to gitunstage)",
+		"Handing over to: gitunstage",
+		"Staged changes that can be unstaged:",
+	)
+	ezgitCheckAbsent(t, out, "isn't available yet")
+	if got := e2eGit(repo, "diff", "--cached", "--name-only"); got != "a.txt" {
+		t.Errorf("staged files are %q, want %q (quitting unstage shouldn't change anything)", got, "a.txt")
+	}
+}
 // staging anything.
 func TestE2EAddStashSwitch(t *testing.T) {
 	t.Parallel()

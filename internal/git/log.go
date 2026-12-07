@@ -140,6 +140,31 @@ func HasPrefixFold(s, prefix string) bool {
 	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
 }
 
+// DecorationHasRemote reports whether raw (a commit's full ref decoration, as from
+// Commit.RawDecoration) names a ref on one of the given remotes, so callers can tell a commit
+// that only a remote has from one on a local branch, whatever the remote is named.
+func DecorationHasRemote(raw string, remotes []string) bool {
+	if raw == "" || len(remotes) == 0 {
+		return false
+	}
+	for _, r := range regexp.MustCompile(`,\s*`).Split(raw, -1) {
+		r = strings.TrimSpace(r)
+		if r == "" || HasPrefixFold(r, "tag: ") {
+			continue
+		}
+		name := r
+		if HasPrefixFold(name, "HEAD -> ") {
+			name = name[len("HEAD -> "):]
+		}
+		for _, rn := range remotes {
+			if HasPrefixFold(name, rn+"/") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // dedupeDecoration drops 'origin/x' from a ref list when a local 'x' is on the same commit, so the
 // table doesn't show the same branch name twice.
 func dedupeDecoration(raw string, remotes []string) string {

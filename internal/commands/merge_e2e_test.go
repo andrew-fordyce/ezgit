@@ -40,7 +40,7 @@ func TestE2EMergeBranch(t *testing.T) {
 			t.Parallel()
 			repo := e2eFeatureRepo(t, tc.mainMoved)
 			out, code := runEzgit(t, repo, "y\n", "merge", "feature")
-			ezgitCheck(t, out, code, 0, "Files the merge will change (1):", "b.txt", tc.want, "Merge successful, no conflicts detected.")
+			ezgitCheck(t, out, code, 0, "Commits feature will bring in, newest first (1):", "feature work", "Files the merge will change (1):", "b.txt", tc.want, "Merge successful, no conflicts detected.")
 			if got := e2eParents(repo); got != tc.wantParents {
 				t.Errorf("HEAD has %d parent(s), want %d", got, tc.wantParents)
 			}
@@ -79,6 +79,23 @@ func TestE2EMergeBranchNotConfirmed(t *testing.T) {
 				t.Errorf("HEAD moved from %s to %s, but nothing should have been merged", before, after)
 			}
 		})
+	}
+}
+
+// TestE2EMergeNoCommitFastForward checks that `ezgit merge --no-commit` on a branch that merges by
+// fast-forward doesn't falsely claim Git stops before committing: a true fast-forward has nothing
+// left to review, and the merge finishes straight away with no MERGE_HEAD.
+func TestE2EMergeNoCommitFastForward(t *testing.T) {
+	t.Parallel()
+	repo := e2eFeatureRepo(t, false)
+	out, code := runEzgit(t, repo, "y\n", "merge", "feature", "--no-commit")
+	ezgitCheck(t, out, code, 0,
+		"Fast-forward: main has no commits of its own since feature split off, so it will simply move up to match it. No merge commit is needed.",
+		"Merge prepared without committing, no conflicts detected.",
+	)
+	ezgitCheckAbsent(t, out, "Git stops before committing", "ezgit merge --continue", "ezgit merge --abort")
+	if e2eExists(t, repo, ".git/MERGE_HEAD") {
+		t.Error("MERGE_HEAD should not exist after a fast-forward")
 	}
 }
 
@@ -251,7 +268,7 @@ func TestE2EMergeDuringARebase(t *testing.T) {
 // With no remote, feature is compared with the local main.
 func TestE2EMergeDriftCheck(t *testing.T) {
 	t.Parallel()
-	const behind = "Your branch is 1 commits behind its remote counterpart (main)."
+	const behind = "Your branch is 1 commit behind your local branch (main)."
 	tests := []struct {
 		name        string
 		input       string
@@ -261,9 +278,9 @@ func TestE2EMergeDriftCheck(t *testing.T) {
 	}{
 		{"merge", "y\n", 0, []string{behind, "Merge successful, no conflicts detected.", "Drift check and merge resolution complete, no blocking issues detected."}, 2},
 		{"decline", "n\n", 0, []string{behind, "Skipping merge from 'main' for now.", "Drift check complete. You chose not to merge updates from the following branch(es):", " - main"}, 1},
-		// unlike quitting anywhere else, quitting the drift check exits 1
-		{"quit", "q\n", 1, []string{behind, "Quit."}, 1},
-		{"end of input", "", 1, []string{behind, "Quit."}, 1},
+		// quitting the drift check exits 0, same as quitting anywhere else
+		{"quit", "q\n", 0, []string{behind, "Quit."}, 1},
+		{"end of input", "", 0, []string{behind, "Quit."}, 1},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -288,4 +305,30 @@ func TestE2EMergeDriftCheckUpToDate(t *testing.T) {
 	out, code := runEzgit(t, repo, "", "merge")
 	ezgitCheck(t, out, code, 0, "Drift check and merge resolution complete, no blocking issues detected.")
 	ezgitCheckAbsent(t, out, "commits behind")
+}
+
+// TestE2EMergeDriftCheckRemoteUpstream checks the wording used when the upstream being compared
+// against really is a remote-tracking branch, unlike TestE2EMergeDriftCheck's local-only trunk.
+func TestE2EMergeDriftCheckRemoteUpstream(t *testing.T) {
+	t.Parallel()
+	repo := e2eRepo(t)
+	remote := gittest.NewBareRepo(t)
+	repo.Git("remote", "add", "origin", remote.Root)
+	repo.Git("push", "-q", "-u", "origin", "main")
+
+	// advance the remote-tracking ref past main without touching main itself, so the drift check
+	// reports main as one commit behind origin/main
+	repo.Git("switch", "-q", "-c", "ahead")
+	repo.WriteFile("d.txt", "ahead\n")
+	repo.CommitAll("ahead work")
+	aheadSHA := strings.TrimSpace(e2eGit(repo, "rev-parse", "ahead"))
+	repo.Git("switch", "-q", "main")
+	repo.Git("branch", "-D", "ahead")
+	repo.Git("update-ref", "refs/remotes/origin/main", aheadSHA)
+
+	out, code := runEzgit(t, repo, "n\n", "merge")
+	ezgitCheck(t, out, code, 0,
+		"Your branch is 1 commit behind its remote counterpart (origin/main).",
+	)
+	ezgitCheckAbsent(t, out, "your local branch")
 }

@@ -41,9 +41,6 @@ func TestE2ENotARepository(t *testing.T) {
 	for _, name := range e2eRepoCommands() {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			if name == "fetch" {
-				t.Skip("known bug: ezgit fetch exits 2 on every run, because it parses its arguments with parseFlagsPos(fs, args, -1) and so always finds an unexpected argument (fetch.go)")
-			}
 			out, code := runEzgitIn(t, dir, env, "", name)
 			ezgitCheck(t, out, code, 1, "Error: not inside a Git working tree. Aborting")
 		})
@@ -58,9 +55,6 @@ func TestE2EGitMissing(t *testing.T) {
 	for _, name := range e2eRepoCommands() {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			if name == "fetch" {
-				t.Skip("known bug: ezgit fetch exits 2 on every run, because it parses its arguments with parseFlagsPos(fs, args, -1) and so always finds an unexpected argument (fetch.go)")
-			}
 			out, code := runEzgitIn(t, repo.Root, env, "", name)
 			ezgitCheck(t, out, code, 1, "Error: git not found in PATH. Aborting")
 		})

@@ -247,7 +247,7 @@ func RunBlame(args []string) int {
 	}
 	start, end, problem := parseLineRange(lineRange)
 	if problem != "" {
-		return usageError(problem)
+		return usageError(*o, problem)
 	}
 
 	root := preflight()

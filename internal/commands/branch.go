@@ -28,7 +28,7 @@ func branchChoices(root string) ([]git.BranchItem, bool) {
 			// Only origin's prefix is dropped, so upstream/foo can't be mistaken for your own foo.
 			choice.Name = r.Name
 		}
-		key := strings.ToLower(choice.Name)
+		key := choice.Name // branch refs are case-sensitive in Git, so "Fix" and "fix" are distinct
 		// Prefer a local branch when its remote counterpart has the same display name.
 		if previous, exists := seen[key]; exists {
 			// A local ref is the useful choice when both local and origin/foo exist.
@@ -289,11 +289,11 @@ func RunBranch(args []string) int {
 		return code
 	}
 	if maxBranches < 1 {
-		return usageError("--max-branches must be at least 1")
+		return usageError(*o, "--max-branches must be at least 1")
 	}
 	if *deleteFlag || *forceDelete {
 		if *fetch {
-			return usageError("-d deletes a local branch, so --fetch isn't needed")
+			return usageError(*o, "-d deletes a local branch, so --fetch isn't needed")
 		}
 		name := ""
 		if len(pos) > 0 {
