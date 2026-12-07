@@ -16,27 +16,27 @@ import (
 type workChange = git.FileChange
 
 type stashRow struct {
-	ref, message string
-	created      time.Time
-	files        int // -1 = unknown, shown as "?"
+	ref, fullRef, message string
+	created               time.Time
+	files                 int
 }
 
 func listStashes(root string) ([]stashRow, bool) {
 	// keep the ref and message together; stash indexes change after every push or drop
-	// no --date option: it would also turn %gd into a date selector (stash@{2024-05-01 14:30:00}),
+	// no --date option: it would also turn %gD into a date selector (stash@{2024-05-01 14:30:00}),
 	// which pop, drop and branch read as "the stash as it was at that time", not this entry
 	//
 	// the displayed command below uses %x00 (a NUL byte), same as the one actually run: a message
 	// containing a literal "|" would otherwise be split in the wrong place
-	ui.Say("DarkGray", `Listing stash entries: git stash list --pretty=format:"%gd%x00%ct%x00%gs"`)
-	out, ok := git.Git(root, "stash", "list", "--pretty=format:%gd%x00%ct%x00%gs")
+	ui.Say("DarkGray", `Listing stash entries: git stash list --pretty=format:%gd%x00%gD%x00%ct%x00%gs"`)
+	out, ok := git.Git(root, "stash", "list", "--pretty=format:%gd%x00%gD%x00%ct%x00%gs")
 	if !ok {
 		return nil, false
 	}
 	var rows []stashRow
 	for _, l := range git.NonEmptyLines(out) {
-		p := strings.SplitN(l, "\x00", 3)
-		if len(p) < 3 {
+		p := strings.SplitN(l, "\x00", 4)
+		if len(p) < 4 {
 			continue
 		}
 		var t time.Time // zero time (shown blank) if unreadable
@@ -45,10 +45,10 @@ func listStashes(root string) ([]stashRow, bool) {
 		}
 		count := -1
 		// a failed stash show shouldn't hide the stash; -1 means the file count is unknown
-		if files, good := git.Git(root, "stash", "show", "--name-only", "--include-untracked", p[0]); good {
+		if files, good := git.Git(root, "stash", "show", "--name-only", "--include-untracked", p[1]); good {
 			count = len(git.NonEmptyLines(files))
 		}
-		rows = append(rows, stashRow{p[0], p[2], t, count})
+		rows = append(rows, stashRow{p[0], p[1], p[3], t, count})
 	}
 	return rows, true
 }
