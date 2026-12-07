@@ -209,6 +209,10 @@ commands too.
  -  tidy up the printout when you type ezgit
  -  find a way to alias ezgit to eg more simply rather than relying on
     powershell on my work laptop
+ -  write the history/rationale for the project in the readme, perhaps
+    archive the old powershell scripts? idk that doesn't seem worthwhile
+ -  needs better colours for terminals, currently the tables are a bit
+    hard to read, but let's not go too crazy with rgb vomit
 
 I don't have any plans to wrap Git's plumbing commands, `cat-file`, 
 `hash-object`, `update-index`,`rev-parse`, and others, they are for scripts, 
