@@ -72,7 +72,9 @@ func TestResolveSelection(t *testing.T) {
 		{"duplicates are removed", "2 2 1-2", 5, []int{1, 2}, ""},
 		{"exclude an ID", "1-5 ^2", 5, []int{1, 3, 4, 5}, ""},
 		{"exclude a range", "1-5 ^2-4", 5, []int{1, 5}, ""},
-		{"exclude only selects nothing", "^2", 5, nil, ""},
+		{"exclude only means everything except that", "^2", 5, []int{1, 3, 4, 5}, ""},
+		{"exclude-only range means everything except that range", "^2-4", 5, []int{1, 5}, ""},
+		{"excluding everything leaves nothing, with no error", "^1-5", 5, nil, ""},
 		{"empty input selects nothing", "  ", 5, nil, ""},
 		{"word", "abc", 5, nil, "'abc' is not a valid ID or range."},
 		{"one bad token rejects everything", "1 2x", 5, nil, "'2x' is not a valid ID or range."},
@@ -81,6 +83,7 @@ func TestResolveSelection(t *testing.T) {
 		{"range too wide to expand", "1-2000000", 5, nil, "'1-2000000' is not a valid ID or range."},
 		{"out of range IDs are all reported", "7 0 2", 5, nil, "ID(s) 0, 7 are out of range (1-5)."},
 		{"out of range exclude", "1 ^9", 5, nil, "ID(s) 9 are out of range (1-5)."},
+		{"exclude-only out of range is still rejected", "^9", 5, nil, "ID(s) 9 are out of range (1-5)."},
 		{"out of range ID reported once", "7 ^7", 5, nil, "ID(s) 7 are out of range (1-5)."},
 		{
 			"long list of out of range IDs is shortened", "30-60", 5, nil,

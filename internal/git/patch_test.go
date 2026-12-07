@@ -204,8 +204,8 @@ func TestUnquoteGitPath(t *testing.T) {
 		{`"unterminated`, `"unterminated`}, // not valid quoting: left alone
 	}
 	for _, tc := range tests {
-		if got := unquoteGitPath(tc.in); got != tc.want {
-			t.Errorf("unquoteGitPath(%q) = %q, want %q", tc.in, got, tc.want)
+		if got := UnquoteGitPath(tc.in); got != tc.want {
+			t.Errorf("UnquoteGitPath(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
 }

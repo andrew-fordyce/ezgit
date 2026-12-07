@@ -47,8 +47,7 @@ func TestStashPushArgs(t *testing.T) {
 		{"nothing extra", false, false, "", nil, []string{"stash", "push"}},
 		{"blank message is left out", false, false, "  ", nil, []string{"stash", "push"}},
 		{"options before the message", true, true, "wip: login", nil, []string{"stash", "push", "-u", "--keep-index", "-m", "wip: login"}},
-		// known bug (README, To do > Bugs): no --literal-pathspecs yet, so this changes when it's fixed
-		{"paths after --", false, false, "wip", []string{"a.txt", "b.txt"}, []string{"stash", "push", "-m", "wip", "--", "a.txt", "b.txt"}},
+		{"paths after --", false, false, "wip", []string{"a.txt", "b.txt"}, []string{"--literal-pathspecs", "stash", "push", "-m", "wip", "--", "a.txt", "b.txt"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -62,7 +61,6 @@ func TestStashPushArgs(t *testing.T) {
 
 func TestBuildStashPushArgs(t *testing.T) {
 	// the interactive flow always passes a message (includeEmpty) and puts -m first
-	// known bug (README, To do > Bugs): no --literal-pathspecs yet, so these change when it's fixed
 	tests := []struct {
 		name         string
 		message      string
@@ -70,9 +68,9 @@ func TestBuildStashPushArgs(t *testing.T) {
 		messageFirst bool
 		want         []string
 	}{
-		{"message first", "wip", false, true, []string{"stash", "push", "-m", "wip", "-u", "--", "a.txt"}},
-		{"empty message kept when asked", "", true, true, []string{"stash", "push", "-m", "", "-u", "--", "a.txt"}},
-		{"empty message dropped otherwise", "", false, true, []string{"stash", "push", "-u", "--", "a.txt"}},
+		{"message first", "wip", false, true, []string{"--literal-pathspecs", "stash", "push", "-m", "wip", "-u", "--", "a.txt"}},
+		{"empty message kept when asked", "", true, true, []string{"--literal-pathspecs", "stash", "push", "-m", "", "-u", "--", "a.txt"}},
+		{"empty message dropped otherwise", "", false, true, []string{"--literal-pathspecs", "stash", "push", "-u", "--", "a.txt"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

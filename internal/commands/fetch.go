@@ -265,7 +265,7 @@ func RunFetchCommand(args []string) int {
 		return code
 	}
 	if *all && len(pos) > 0 {
-		return usageError("--all fetches every remote, so it can't be combined with a remote name")
+		return usageError(*o, "--all fetches every remote, so it can't be combined with a remote name")
 	}
 
 	root := preflight()

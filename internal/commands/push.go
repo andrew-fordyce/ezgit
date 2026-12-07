@@ -203,7 +203,7 @@ func RunPushCommand(args []string) int {
 		count, _ := strconv.Atoi(strings.TrimSpace(out)) // 0 if git failed: the preview is only a courtesy
 		if count > 0 {
 			shown := min(count, pushPreviewLimit)
-			if _, ok := git.RecentCommits(root, shown, newCommits, nil); !ok {
+			if !previewCommitList(root, shown, count, newCommits, fmt.Sprintf("Commits that will be pushed (%d):", count)) {
 				return 1
 			}
 		}
@@ -235,14 +235,14 @@ func RunPushCommand(args []string) int {
 			}
 		} else if ahead > 0 {
 			shown := min(ahead, pushPreviewLimit)
-			if _, ok := git.RecentCommits(root, shown, target+"..HEAD", nil); !ok {
+			if !previewCommitList(root, shown, ahead, target+"..HEAD", fmt.Sprintf("Commits that will be pushed (%d):", ahead)) {
 				return 1
 			}
 		}
 		if behind > 0 {
 			// --force with commits on the remote that we don't have: show exactly what will be lost
 			fmt.Println()
-			if _, ok := git.RecentCommits(root, min(behind, pushPreviewLimit), "HEAD.."+target, nil); !ok {
+			if !previewCommitList(root, min(behind, pushPreviewLimit), behind, "HEAD.."+target, fmt.Sprintf("Commits that will be removed from '%s' (%d):", target, behind)) {
 				return 1
 			}
 			ui.Say("Red", fmt.Sprintf("Warning: force pushing replaces '%s' with your branch. The %d commit(s) above will be removed from it, for everyone.", target, behind))

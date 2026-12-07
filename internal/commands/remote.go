@@ -448,7 +448,9 @@ func pruneRemote(root, name string, remotes []git.RemoteInfo) int {
 	}
 	dry := []string{"remote", "prune", "--dry-run", "--", r.Name}
 	ui.Say("DarkGray", "Checking what the server no longer has (this contacts it): "+ui.DisplayCommand(dry))
-	out, ok := git.Git(root, dry...)
+	// Force the untranslated "[would prune]" wording regardless of the user's locale, since we
+	// parse it below.
+	out, ok := git.GitEnv(root, []string{"LC_ALL=C"}, dry...)
 	if !ok {
 		ui.ErrBlock(fmt.Sprintf("Error: could not check '%s'. Check your connection and access to the remote. Aborting.", r.Name))
 		return 1
@@ -601,14 +603,14 @@ func RunRemote(args []string) int {
 		}
 		limit, known := remoteActionArgs[action]
 		if !known {
-			return usageError(fmt.Sprintf("unknown remote action '%s'; use add, remove, rename, set-url, prune, show or set-head, or no action for the menu", pos[0]))
+			return usageError(*o, fmt.Sprintf("unknown remote action '%s'; use add, remove, rename, set-url, prune, show or set-head, or no action for the menu", pos[0]))
 		}
 		if len(pos)-1 > limit {
-			return usageError(fmt.Sprintf("'ezgit remote %s' takes at most %d argument(s)", action, limit))
+			return usageError(*o, fmt.Sprintf("'ezgit remote %s' takes at most %d argument(s)", action, limit))
 		}
 	}
 	if *push && action != "set-url" {
-		return usageError("--push only applies to 'ezgit remote set-url'")
+		return usageError(*o, "--push only applies to 'ezgit remote set-url'")
 	}
 
 	root := preflight()

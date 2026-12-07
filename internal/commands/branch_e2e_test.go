@@ -10,6 +10,20 @@ func e2eBranches(repo *gittest.Repo) string {
 	return e2eGit(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads")
 }
 
+// TestE2EBranchChoicesCaseSensitive checks that a local branch and a differently-cased
+// remote-tracking branch (two distinct refs; Git branch names are case-sensitive) both show up
+// as separate choices, rather than one hiding the other.
+func TestE2EBranchChoicesCaseSensitive(t *testing.T) {
+	t.Parallel()
+	repo := e2eRepo(t)
+	repo.Git("branch", "Fix")
+	head := e2eGit(repo, "rev-parse", "HEAD")
+	repo.Git("update-ref", "refs/remotes/origin/fix", head)
+
+	out, code := runEzgit(t, repo, "q\n", "branch", "new-feature")
+	ezgitCheck(t, out, code, 0, "Branches available as a base:", "Fix", "fix")
+}
+
 // TestE2EBranchCreate names the new branch on the command line, and answers the base picker
 // (blank picks the current branch, main).
 func TestE2EBranchCreate(t *testing.T) {

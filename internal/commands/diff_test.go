@@ -2,6 +2,9 @@ package commands
 
 import (
 	"ezgit/internal/git"
+	"ezgit/internal/ui"
+	"io"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -49,6 +52,7 @@ func TestFilterDiffFiles(t *testing.T) {
 		{"case is ignored", "readme", []string{"README.md"}},
 		{"wildcards", "*.md", []string{"README.md", "docs/guide.md"}},
 		{"no match", "zzz", nil},
+		{"folder and name together as one path", "src/main", []string{"src/main.go"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -138,6 +142,12 @@ func TestDiffComparisonFor(t *testing.T) {
 	if want := []string{"main..HEAD"}; !slices.Equal(got.logArgs, want) {
 		t.Errorf("branch comparison logArgs = %q, want %q", got.logArgs, want)
 	}
+	// --direct compares the tips directly, so either side may have new commits: dates come from
+	// what's unique to each side (main...HEAD), not each side's whole history (main HEAD)
+	direct := diffComparisonFor(false, true, "main")
+	if want := []string{"main...HEAD"}; !slices.Equal(direct.logArgs, want) {
+		t.Errorf("--direct logArgs = %q, want %q", direct.logArgs, want)
+	}
 }
 
 func TestDiffLatestDates(t *testing.T) {
@@ -162,6 +172,11 @@ func TestDiffLatestDates(t *testing.T) {
 		"__DATE__2026-12-04T12:00:00Z\n" +
 		"\n" +
 		"a.txt\n"
+	// Git always C-quotes a path containing a tab or a double-quote, regardless of core.quotePath.
+	quoted := "__DATE__2026-12-04T12:00:00Z\n" +
+		"\n" +
+		`"weird\tname.txt"` + "\n" +
+		`"dir/quote\"d.txt"` + "\n"
 	fourth := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 	third := time.Date(2026, 12, 3, 16, 30, 0, 0, time.UTC) // 11:00 at -05:30
 	tests := []struct {
@@ -178,6 +193,10 @@ func TestDiffLatestDates(t *testing.T) {
 		}},
 		{"files under an unreadable date are skipped", unreadable, map[string]time.Time{"a.txt": fourth}},
 		{"no commits", "", map[string]time.Time{}},
+		{"quoted names (containing a tab or a double-quote) are unquoted", quoted, map[string]time.Time{
+			"weird\tname.txt":  fourth,
+			"dir/quote\"d.txt": fourth,
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -265,5 +284,48 @@ func TestDiffVolumeBar(t *testing.T) {
 					tt.ins, tt.del, tt.binaries, tt.maxVolume, got, tt.want)
 			}
 		})
+	}
+}
+
+// diffCaptureStdout runs f and returns everything it printed.
+func diffCaptureStdout(t *testing.T, f func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := os.Stdout
+	os.Stdout = w
+	defer func() { os.Stdout = original }()
+
+	done := make(chan string)
+	go func() {
+		b, _ := io.ReadAll(r)
+		done <- string(b)
+	}()
+	f()
+	w.Close()
+	out := <-done
+	r.Close()
+	return out
+}
+
+// TestDiffPathTableBinaryOnly checks that a path with only binary changes draws its one block
+// in a neutral colour, not green: green would wrongly read as a text insertion.
+func TestDiffPathTableBinaryOnly(t *testing.T) {
+	original := ui.UseColor
+	ui.UseColor = true
+	t.Cleanup(func() { ui.UseColor = original })
+
+	files := []git.FileDelta{
+		{Dir: "assets", FileName: "logo.png", Binary: true, Date: time.Unix(0, 0)},
+	}
+	cmp := diffComparison{title: "Changes", dateHeader: "Date"}
+	out := diffCaptureStdout(t, func() { diffPathTable(files, cmp) })
+	if strings.Contains(out, "\x1b[92m\u2588") {
+		t.Errorf("diffPathTable() drew the binary-only block in green:\n%s", out)
+	}
+	if !strings.Contains(out, "\x1b[38m\u2588") {
+		t.Errorf("diffPathTable() did not draw the binary-only block in a neutral colour:\n%s", out)
 	}
 }

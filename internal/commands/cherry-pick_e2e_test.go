@@ -27,9 +27,11 @@ func TestE2ECherryPick(t *testing.T) {
 			original := e2eGit(repo, "rev-parse", "feature")
 			out, code := runEzgit(t, repo, tc.input, append([]string{"cherry-pick"}, tc.args...)...)
 			ezgitCheck(t, out, code, 0, append([]string{
+				"Commits that will be copied onto main (1):",
 				"Each commit will be copied onto main as a new commit with the same changes and message.",
 				"Copy 1 commit(s) onto main?",
 				"Copied 1 commit(s) onto main.",
+				"Commits on main now, newest first (1):",
 			}, tc.wants...)...)
 			if got := e2eGit(repo, "log", "-1", "--format=%s"); got != "feature work" {
 				t.Errorf("the last commit is %q, want the copied feature work", got)

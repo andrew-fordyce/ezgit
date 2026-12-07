@@ -255,18 +255,22 @@ func TestLogStatusColor(t *testing.T) {
 	tests := []struct {
 		name          string
 		rawDecoration string
+		remotes       []string
 		want          string
 	}{
-		{"HEAD in sync with the remote", "HEAD -> main, origin/main", "Green"},
-		{"HEAD only", "HEAD -> feature", "Cyan"},
-		{"remote branch only", "origin/feature", "Blue"},
-		{"tag", "tag: v1.0", "Gray"},
-		{"no decoration", "", "Gray"},
+		{"HEAD in sync with the remote", "HEAD -> main, origin/main", []string{"origin"}, "Green"},
+		{"HEAD only", "HEAD -> feature", []string{"origin"}, "Cyan"},
+		{"remote branch only", "origin/feature", []string{"origin"}, "Blue"},
+		{"a non-origin remote is recognised too", "upstream/feature", []string{"origin", "upstream"}, "Blue"},
+		{"a ref matching no configured remote isn't mistaken for one", "fork/feature", []string{"origin"}, "Gray"},
+		{"tag", "tag: v1.0", []string{"origin"}, "Gray"},
+		{"no decoration", "", []string{"origin"}, "Gray"},
+		{"no configured remotes", "origin/feature", nil, "Gray"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := logStatusColor(tt.rawDecoration); got != tt.want {
-				t.Errorf("logStatusColor(%q) = %q, want %q", tt.rawDecoration, got, tt.want)
+			if got := logStatusColor(tt.rawDecoration, tt.remotes); got != tt.want {
+				t.Errorf("logStatusColor(%q, %q) = %q, want %q", tt.rawDecoration, tt.remotes, got, tt.want)
 			}
 		})
 	}
@@ -275,7 +279,7 @@ func TestLogStatusColor(t *testing.T) {
 func TestLogCommitRows(t *testing.T) {
 	commits := []git.Commit{
 		{Hash: "18e1f16", Date: time.Date(2026, 12, 7, 11, 45, 22, 0, time.UTC), Author: "Ann Example",
-			Decoration: "HEAD -> feature", RawDecoration: "HEAD -> feature, origin/feature", Message: "more cafe"},
+			Decoration: "HEAD -> feature", RawDecoration: "HEAD -> feature, upstream/feature", Message: "more cafe"},
 		// a long author and message are cut short
 		{Hash: "4b7d832", Date: time.Date(2026, 12, 3, 11, 0, 0, 0, time.UTC), Author: "Bartholomew Montgomery-Smythe",
 			Message: "Move the settings loader into its own package so tests can stub it"},
@@ -296,7 +300,9 @@ func TestLogCommitRows(t *testing.T) {
 			{Text: "", Color: "Gray"},
 		},
 	}
-	if got := logCommitRows(commits); !reflect.DeepEqual(got, want) {
+	// "upstream" (not "origin") is this repository's only configured remote, confirming the Status
+	// colour recognises whichever remote is actually configured.
+	if got := logCommitRows(commits, []string{"upstream"}); !reflect.DeepEqual(got, want) {
 		t.Errorf("logCommitRows() =\n%v\nwant\n%v", got, want)
 	}
 }
@@ -385,6 +391,41 @@ func TestLogParseArgs(t *testing.T) {
 			if *graph != tt.wantGraph || *n != tt.wantN {
 				t.Errorf("logParseArgs(%q, %d) set --graph=%v -n=%d, want --graph=%v -n=%d",
 					tt.args, tt.maxPos, *graph, *n, tt.wantGraph, tt.wantN)
+			}
+		})
+	}
+}
+
+// TestLogParseArgsDashDashAsFlagValue checks that "--" right after a flag that takes a value
+// (e.g. -G) is consumed as that value, not mistaken for the end-of-flags marker: searching for the
+// literal text "--" (ezgit log -G --) should work, not report an unexpected argument.
+func TestLogParseArgsDashDashAsFlagValue(t *testing.T) {
+	tests := []struct {
+		name       string
+		args       []string
+		wantPos    []string
+		wantSearch string
+	}{
+		{"a value flag consumes a literal --", []string{"-G", "--"}, nil, "--"},
+		{"-- still separates flags from positionals otherwise", []string{"--", "--graph"}, []string{"--graph"}, ""},
+		{"a value flag consumes -- even with a positional after", []string{"develop", "-G", "--"}, []string{"develop"}, "--"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fs := flag.NewFlagSet("log", flag.ContinueOnError)
+			fs.SetOutput(io.Discard)
+			fs.Bool("graph", false, "")
+			var search string
+			fs.StringVar(&search, "G", "", "")
+			pos, code, ok := logParseArgs(fs, tt.args, -1)
+			if !ok || code != 0 {
+				t.Fatalf("logParseArgs(%q) = %d, %v, want 0, true", tt.args, code, ok)
+			}
+			if !slices.Equal(pos, tt.wantPos) {
+				t.Errorf("logParseArgs(%q) pos = %q, want %q", tt.args, pos, tt.wantPos)
+			}
+			if search != tt.wantSearch {
+				t.Errorf("logParseArgs(%q) set -G=%q, want %q", tt.args, search, tt.wantSearch)
 			}
 		})
 	}
