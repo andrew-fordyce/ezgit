@@ -127,6 +127,7 @@ func TestCheckoutDescription(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			got := checkoutDescription(tt. from, tt.to)
 			if got := checkoutDescription(tt.from, tt.to); got != tt.want {
 				t.Errorf("checkoutDescription(%q, %q) = %q, want %q", tt.from, tt.to, got, tt.want)
 			}
