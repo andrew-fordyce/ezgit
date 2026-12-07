@@ -28,7 +28,7 @@ func listStashes(root string) ([]stashRow, bool) {
 	//
 	// the displayed command below uses %x00 (a NUL byte), same as the one actually run: a message
 	// containing a literal "|" would otherwise be split in the wrong place
-	ui.Say("DarkGray", `Listing stash entries: git stash list --pretty=format:%gd%x00%gD%x00%ct%x00%gs"`)
+	ui.Say("DarkGray", `Listing stash entries: git stash list --pretty=format:"%gd%x00%gD%x00%ct%x00%gs"`)
 	out, ok := git.Git(root, "stash", "list", "--pretty=format:%gd%x00%gD%x00%ct%x00%gs")
 	if !ok {
 		return nil, false
@@ -40,7 +40,7 @@ func listStashes(root string) ([]stashRow, bool) {
 			continue
 		}
 		var t time.Time // zero time (shown blank) if unreadable
-		if secs, err := strconv.ParseInt(p[1], 10, 64); err == nil {
+		if secs, err := strconv.ParseInt(p[2], 10, 64); err == nil {
 			t = time.Unix(secs, 0)
 		}
 		count := -1
@@ -360,50 +360,50 @@ func RunStash(args []string) int {
 
 	switch action {
 	case "f":
-		cmd := []string{"stash", "show", "--name-only", "--include-untracked", r.ref}
+		cmd := []string{"stash", "show", "--name-only", "--include-untracked", r.fullRef}
 		ui.Say("DarkGray", "Showing files: "+ui.DisplayCommand(cmd))
 		if !git.RunGit(root, cmd...) {
-			ui.ErrBlock(fmt.Sprintf("Error: Failed to show files for stash '%s'. Aborting.", r.ref))
+			ui.ErrBlock(fmt.Sprintf("Error: Failed to show files for stash '%s'. Aborting.", r.fullRef))
 			return 1
 		}
 	case "v":
-		cmd := []string{"stash", "show", "-p", r.ref}
+		cmd := []string{"stash", "show", "-p", r.fullRef}
 		ui.Say("DarkGray", "Showing patch: "+ui.DisplayCommand(cmd))
 		if !git.RunGit(root, cmd...) {
-			ui.ErrBlock(fmt.Sprintf("Error: Failed to show patch for stash '%s'. Aborting.", r.ref))
+			ui.ErrBlock(fmt.Sprintf("Error: Failed to show patch for stash '%s'. Aborting.", r.fullRef))
 			return 1
 		}
 	case "a":
-		cmd := []string{"stash", "apply", r.ref}
+		cmd := []string{"stash", "apply", r.fullRef}
 		ui.Say("DarkGray", "Applying stash: "+ui.DisplayCommand(cmd))
 		if !git.RunGit(root, cmd...) {
-			ui.ErrBlock(fmt.Sprintf("Error: Failed to apply stash '%s'. Aborting.", r.ref))
+			ui.ErrBlock(fmt.Sprintf("Error: Failed to apply stash '%s'. Aborting.", r.fullRef))
 			return 1
 		}
 		ui.Say("Green", "Stash applied. The stash itself is still saved, your working tree now also includes these changes.")
 	case "p":
-		c, got := ui.Prompt(fmt.Sprintf("Pop will apply and remove the stash %s. Input 'y' to continue or 'n' to cancel and press enter", r.ref))
+		c, got := ui.Prompt(fmt.Sprintf("Pop will apply and remove the stash %s. Input 'y' to continue or 'n' to cancel and press enter", r.fullRef))
 		if !got || !strings.EqualFold(strings.TrimSpace(c), "y") {
 			fmt.Println("Cancelled.")
 			return 0
 		}
-		cmd := []string{"stash", "pop", r.ref}
+		cmd := []string{"stash", "pop", r.fullRef}
 		ui.Say("DarkGray", "Popping stash: "+ui.DisplayCommand(cmd))
 		if !git.RunGit(root, cmd...) {
-			ui.ErrBlock(fmt.Sprintf("Error: Failed to pop stash '%s'. Changes may have been applied with conflicts while the stash remains saved. Aborting.", r.ref))
+			ui.ErrBlock(fmt.Sprintf("Error: Failed to pop stash '%s'. Changes may have been applied with conflicts while the stash remains saved. Aborting.", r.fullRef))
 			return 1
 		}
 		ui.Say("Green", "Stash popped and removed from the list. Your working tree now includes these changes.")
 	case "d":
-		c, got := ui.Prompt(fmt.Sprintf("Drop permanently deletes %s. This cannot be undone. Input 'y' to continue or 'n' to cancel and press enter", r.ref))
+		c, got := ui.Prompt(fmt.Sprintf("Drop permanently deletes %s. This cannot be undone. Input 'y' to continue or 'n' to cancel and press enter", r.fullRef))
 		if !got || !strings.EqualFold(strings.TrimSpace(c), "y") {
 			fmt.Println("Cancelled.")
 			return 0
 		}
-		cmd := []string{"stash", "drop", r.ref}
+		cmd := []string{"stash", "drop", r.fullRef}
 		ui.Say("DarkGray", "Dropping stash: "+ui.DisplayCommand(cmd))
 		if !git.RunGit(root, cmd...) {
-			ui.ErrBlock(fmt.Sprintf("Error: Failed to drop stash '%s'. Aborting.", r.ref))
+			ui.ErrBlock(fmt.Sprintf("Error: Failed to drop stash '%s'. Aborting.", r.fullRef))
 			return 1
 		}
 		ui.Say("Green", "Stash dropped.")
@@ -418,10 +418,10 @@ func RunStash(args []string) int {
 			ui.ErrBlock(fmt.Sprintf("Error: Invalid branch name '%s'. Aborting.", name))
 			return 1
 		}
-		cmd := []string{"stash", "branch", name, r.ref}
+		cmd := []string{"stash", "branch", name, r.fullRef}
 		ui.Say("DarkGray", "Creating branch from stash: "+ui.DisplayCommand(cmd))
 		if !git.RunGit(root, cmd...) {
-			ui.ErrBlock(fmt.Sprintf("Error: Failed to create branch from stash '%s'. Aborting.", r.ref))
+			ui.ErrBlock(fmt.Sprintf("Error: Failed to create branch from stash '%s'. Aborting.", r.fullRef))
 			return 1
 		}
 		ui.Say("Green", fmt.Sprintf("Branch '%s' created from stash and checked out.", name))
