@@ -4,7 +4,6 @@ import (
 	"ezgit/internal/gittest"
 	"strings"
 	"testing"
-	"time"
 )
 
 // e2eStashRepo returns an e2eRepo with one stash, "saved work", which changes a.txt to "stashed".
@@ -165,7 +164,6 @@ func TestE2EStashLeftAlone(t *testing.T) {
 // stash takes that stash, and only that stash, off the list.
 func TestE2EStashPopDropAndBranchRemoveTheStash(t *testing.T) {
 	t.Parallel()
-	t.Skip("known bug: ezgit stash names stashes by date (stash@{<date>}), and given a date git's pop, drop and branch remove an older stash, or none at all, instead of the one picked (stash.go)")
 	tests := []struct {
 		name  string
 		input string
@@ -201,8 +199,7 @@ func TestE2EStashPopDropAndBranchRemoveTheStash(t *testing.T) {
 			repo := e2eRepo(t)
 			repo.WriteFile("a.txt", "older\n")
 			repo.Git("stash", "push", "-q", "-m", "older")
-			// a second apart, so the two stashes' times differ
-			time.Sleep(1100 * time.Millisecond)
+			// made in the same second, so only their positions tell them apart
 			repo.WriteFile("a.txt", "newer\n")
 			repo.Git("stash", "push", "-q", "-m", "newer")
 			out, code := runEzgit(t, repo, tc.input, "stash")
