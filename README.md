@@ -206,6 +206,9 @@ commands too.
     you can just type `ezgit <command>` and then ezgit should handle 
     building the relevant Git command(s) and flags in a simple and easy 
     way.
+ -  tidy up the printout when you type ezgit
+ -  find a way to alias ezgit to eg more simply rather than relying on
+    powershell on my work laptop
 
 I don't have any plans to wrap Git's plumbing commands, `cat-file`, 
 `hash-object`, `update-index`,`rev-parse`, and others, they are for scripts, 
