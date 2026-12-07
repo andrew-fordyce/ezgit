@@ -27,12 +27,16 @@ type branchRef struct {
 	kind string    // "Local" or "Remote"
 }
 
-// psWildcard converts a small PowerShell-style wildcard pattern into a regular expression.
+// psWildcard converts a small PowerShell-style wildcard pattern into a regular expression. It works
+// rune by rune (not byte by byte) so multi-byte characters survive intact, and an empty or
+// all-negated character class (e.g. "[]" or "[!]") is treated as literal text instead of being
+// turned into an invalid, empty regex class that would panic when compiled.
 func psWildcard(pattern string) *regexp.Regexp {
+	runes := []rune(pattern)
 	var b strings.Builder
 	b.WriteString("(?i)^")
-	for i := 0; i < len(pattern); i++ {
-		c := pattern[i]
+	for i := 0; i < len(runes); i++ {
+		c := runes[i]
 		switch c {
 		case '*':
 			b.WriteString(".*")
@@ -40,16 +44,19 @@ func psWildcard(pattern string) *regexp.Regexp {
 			b.WriteByte('.')
 		case '[':
 			j := i + 1
-			if j < len(pattern) && pattern[j] == '!' {
+			negate := false
+			if j < len(runes) && runes[j] == '!' {
+				negate = true
 				j++
 			}
-			for j < len(pattern) && pattern[j] != ']' {
+			start := j
+			for j < len(runes) && runes[j] != ']' {
 				j++
 			}
-			if j < len(pattern) {
-				chars := pattern[i+1 : j]
-				if strings.HasPrefix(chars, "!") {
-					chars = "^" + chars[1:]
+			if j < len(runes) && j > start {
+				chars := string(runes[start:j])
+				if negate {
+					chars = "^" + chars
 				}
 				b.WriteByte('[')
 				b.WriteString(chars)
@@ -165,6 +172,22 @@ func stripRemote(name, remote string) string {
 	return name
 }
 
+// addNewRemoteBranches appends the entries of remoteRefs to branches, skipping any whose name
+// (after stripping the remote prefix) already has a local branch shown; branch names are
+// case-sensitive in Git, so "Fix" and "fix" are kept as distinct branches, not merged into one.
+func addNewRemoteBranches(branches, remoteRefs []branchRef, remote string) []branchRef {
+	shownLocal := map[string]bool{}
+	for _, b := range branches {
+		shownLocal[b.name] = true
+	}
+	for _, r := range remoteRefs {
+		if !shownLocal[stripRemote(r.name, remote)] {
+			branches = append(branches, r)
+		}
+	}
+	return branches
+}
+
 // quoteName wraps a branch name in single quotes (doubling any inside it), PowerShell style.
 func quoteName(name string) string {
 	return "'" + strings.ReplaceAll(name, "'", "''") + "'"
@@ -182,7 +205,7 @@ func RunSwitch(args []string) int {
 	}
 	filter := ""
 	if len(pos) > 0 {
-		filter = pos[0]
+		filter = strings.TrimSpace(pos[0])
 	}
 
 	// --- setup
@@ -339,15 +362,7 @@ func RunSwitch(args []string) int {
 			}
 
 			// add remote branches to the list, skipping any that already have a local branch shown
-			shownLocal := map[string]bool{}
-			for _, b := range branches {
-				shownLocal[strings.ToLower(b.name)] = true
-			}
-			for _, r := range remoteRefs {
-				if !shownLocal[strings.ToLower(stripRemote(r.name, defaultRemoteName))] {
-					branches = append(branches, r)
-				}
-			}
+			branches = addNewRemoteBranches(branches, remoteRefs, defaultRemoteName)
 
 			// sort and show again
 			branches, latest = arrange(branches, searching, maxBranches)

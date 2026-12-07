@@ -357,6 +357,9 @@ func deleteTag(root, name, remoteFlag string) int {
 
 // renameTag makes a tag with the new name on the same commit, then deletes the old one. Git has no
 // rename for tags, so an annotated tag is recreated with the same message (new tagger and date).
+// Note: for a signed tag, %(contents) is the raw tag body, which already includes the trailing PGP
+// (or SSH) signature block as plain text, so it comes along for free -- it just won't verify, since
+// the new tag object has a different name, tagger and date than what was actually signed.
 func renameTag(root, oldName, newName, remoteFlag string) int {
 	t, code, ok := chooseTag(root, oldName, "rename")
 	if !ok {
@@ -385,11 +388,15 @@ func renameTag(root, oldName, newName, remoteFlag string) int {
 	}
 
 	req := tagRequest{name: newName, commit: t.Target}
+	signed := false
 	if t.Annotated {
 		msg, _ := git.Git(root, "for-each-ref", "--format=%(contents)", "refs/tags/"+t.Name)
 		req.message = strings.TrimSpace(msg)
 		if req.message == "" {
 			req.message = t.Subject
+		}
+		if sig, _ := git.Git(root, "for-each-ref", "--format=%(contents:signature)", "refs/tags/"+t.Name); strings.TrimSpace(sig) != "" {
+			signed = true
 		}
 	}
 	ui.Say("DarkGray", "Creating the new name: "+ui.DisplayCommand(req.args()))
@@ -404,7 +411,9 @@ func renameTag(root, oldName, newName, remoteFlag string) int {
 		return 1
 	}
 	ui.Say("Green", fmt.Sprintf("Renamed '%s' to '%s' (still on commit %s).", t.Name, newName, git.ShortHash(t.Target)))
-	if t.Annotated {
+	if signed {
+		fmt.Println("It was signed, so the new tag keeps the original signature text in its message, but as plain text: it can't verify, since the new tag has a different name, tagger and date.")
+	} else if t.Annotated {
 		fmt.Println("It's annotated, so it was recreated with the same message but a new tagger and date.")
 	}
 
@@ -492,20 +501,20 @@ func RunTag(args []string) int {
 		if limit, isAction := tagActionArgs[pos[0]]; isAction {
 			action = pos[0]
 			if len(pos)-1 > limit {
-				return usageError(fmt.Sprintf("'ezgit tag %s' takes at most %d argument(s)", action, limit))
+				return usageError(*o, fmt.Sprintf("'ezgit tag %s' takes at most %d argument(s)", action, limit))
 			}
 			if messageGiven {
-				return usageError("-m only applies when creating a tag")
+				return usageError(*o, "-m only applies when creating a tag")
 			}
 		} else if len(pos) > 2 {
-			return usageError("too many arguments; use ezgit tag [name [commit]]")
+			return usageError(*o, "too many arguments; use ezgit tag [name [commit]]")
 		}
 	}
 	if action == "" && *remoteFlag != "" {
-		return usageError("--remote only applies to 'ezgit tag delete', 'rename' and 'push'")
+		return usageError(*o, "--remote only applies to 'ezgit tag delete', 'rename' and 'push'")
 	}
 	if len(pos) == 0 && messageGiven {
-		return usageError("-m needs a tag name, e.g. ezgit tag v1.0 -m \"First release\"")
+		return usageError(*o, "-m needs a tag name, e.g. ezgit tag v1.0 -m \"First release\"")
 	}
 
 	root := preflight()

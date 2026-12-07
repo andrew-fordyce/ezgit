@@ -52,7 +52,7 @@ func RunShow(args []string) int {
 		return code
 	}
 	if *limit < 1 {
-		return usageError("-n must be at least 1")
+		return usageError(*o, "-n must be at least 1")
 	}
 
 	root := preflight()

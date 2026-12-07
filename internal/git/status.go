@@ -66,10 +66,10 @@ func ParseGitStatusZ(raw string) []statusRecord {
 		}
 		code, path := field[:2], field[3:]
 		orig := ""
+		// git lists the new path first, then the original as its own field
 		if strings.ContainsAny(code, "RC") && i+1 < len(fields) {
-			orig = path
 			i++
-			path = fields[i]
+			orig = fields[i]
 		}
 		if path != "" {
 			out = append(out, statusRecord{Code: code, Path: path, Orig: orig})

@@ -81,6 +81,12 @@ func explainRmRefusal(r rmRequest, gitSaid string) int {
 	}
 	fmt.Println()
 	paths := quoteArgs(r.typed)
+	// a force suggestion keeps --cached when that's what was asked for, so running it doesn't also
+	// delete the files from disk; --force alone always means a real (non-cached) removal.
+	forceSuggestion := "ezgit rm --force " + paths
+	if r.cached {
+		forceSuggestion = "ezgit rm --cached --force " + paths
+	}
 	explained := false
 	if strings.Contains(gitSaid, "local modifications") {
 		explained = true
@@ -90,14 +96,24 @@ func explainRmRefusal(r rmRequest, gitSaid string) int {
 		if !r.cached {
 			fmt.Println("  - keep the files on your computer and just stop tracking them: ezgit rm --cached " + paths)
 		}
-		fmt.Println("  - throw the changes away and remove anyway: ezgit rm --force " + paths)
+		fmt.Println("  - throw the changes away and remove anyway: " + forceSuggestion)
+	}
+	if strings.Contains(gitSaid, "changes staged in the index") {
+		explained = true
+		fmt.Println("Some of these files have staged changes that haven't been committed. Removing them would")
+		fmt.Println("lose those changes for good, so Git stops you. Your options:")
+		fmt.Println("  - keep the changes: commit them first (ezgit commit), then try again")
+		if !r.cached {
+			fmt.Println("  - keep the files on your computer and just stop tracking them: ezgit rm --cached " + paths)
+		}
+		fmt.Println("  - throw the staged changes away and remove anyway: " + forceSuggestion)
 	}
 	if strings.Contains(gitSaid, "staged content different") {
 		explained = true
 		fmt.Println("Some of these files have staged changes that match neither the file on your computer nor")
 		fmt.Println("your last commit, so removing them would lose something either way. Your options:")
 		fmt.Println("  - unstage those changes first (ezgit unstage), then try again")
-		fmt.Println("  - throw the staged changes away and remove anyway: ezgit rm --force " + paths)
+		fmt.Println("  - throw the staged changes away and remove anyway: " + forceSuggestion)
 	}
 	if !explained {
 		fmt.Println("Read Git's message above for the reason.")
@@ -106,20 +122,34 @@ func explainRmRefusal(r rmRequest, gitSaid string) int {
 	return 1
 }
 
-// gitignoreEntry is the .gitignore line that matches exactly this path from the repository root:
-// the leading "/" stops it matching files of the same name in other folders, and a trailing "/"
-// marks a folder. exact escapes the characters .gitignore treats as a pattern (* ? [ \), for a
-// real file name rather than a pattern someone typed such as "*.log".
+// gitignoreEntry is the .gitignore line that covers this path from the repository root. For an
+// exact file name, the leading "/" anchors it to that one path (stopping it matching files of the
+// same name in other folders), its trailing spaces are escaped (.gitignore otherwise trims them,
+// so the pattern would stop matching a name that really ends in a space), and a trailing "/" marks
+// a folder. A pattern someone typed, such as "*.log", is left unanchored instead (unless they typed
+// a folder in it themselves), so it keeps matching in every subfolder the way `rm` itself did,
+// rather than being narrowed to just the repository root.
 func gitignoreEntry(repoPath string, dir, exact bool) string {
 	entry := repoPath
-	if exact {
+	switch {
+	case exact:
 		entry = strings.NewReplacer(`\`, `\\`, "*", `\*`, "?", `\?`, "[", `\[`).Replace(entry)
+		entry = "/" + escapeTrailingSpaces(entry)
+	case strings.Contains(entry, "/"):
+		entry = "/" + entry
 	}
-	entry = "/" + entry
 	if dir {
 		entry += "/"
 	}
 	return entry
+}
+
+// escapeTrailingSpaces backslash-escapes spaces at the end of a .gitignore entry: Git trims
+// trailing whitespace from a line unless it's escaped, so an unescaped one wouldn't match a name
+// that genuinely ends in a space.
+func escapeTrailingSpaces(entry string) string {
+	trimmed := strings.TrimRight(entry, " ")
+	return trimmed + strings.Repeat(`\ `, len(entry)-len(trimmed))
 }
 
 // appendGitignore adds lines to the .gitignore at the repository root, creating it if needed.
@@ -226,7 +256,7 @@ func RunRm(args []string) int {
 	seen := map[string]bool{}
 	for _, t := range typed {
 		if strings.TrimSpace(t) == "" {
-			return usageError("an empty path was given; name the file or folder to remove")
+			return usageError(*o, "an empty path was given; name the file or folder to remove")
 		}
 		p, inside := repoPathFromHere(root, prefix, t)
 		if !inside {

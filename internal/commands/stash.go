@@ -23,8 +23,13 @@ type stashRow struct {
 
 func listStashes(root string) ([]stashRow, bool) {
 	// keep the ref and message together; stash indexes change after every push or drop
-	ui.Say("DarkGray", `Listing stash entries: git stash list --date=format:"%Y-%m-%d %H:%M:%S" --pretty=format:"%gd|%cd|%gs"`)
-	out, ok := git.Git(root, "stash", "list", "--date=format:%Y-%m-%d %H:%M:%S", "--pretty=format:%gd%x00%cd%x00%gs")
+	// no --date option: it would also turn %gd into a date selector (stash@{2024-05-01 14:30:00}),
+	// which pop, drop and branch read as "the stash as it was at that time", not this entry
+	//
+	// the displayed command below uses %x00 (a NUL byte), same as the one actually run: a message
+	// containing a literal "|" would otherwise be split in the wrong place
+	ui.Say("DarkGray", `Listing stash entries: git stash list --pretty=format:"%gd%x00%ct%x00%gs"`)
+	out, ok := git.Git(root, "stash", "list", "--pretty=format:%gd%x00%ct%x00%gs")
 	if !ok {
 		return nil, false
 	}
@@ -34,7 +39,10 @@ func listStashes(root string) ([]stashRow, bool) {
 		if len(p) < 3 {
 			continue
 		}
-		t, _ := time.Parse(git.LogDateLayout, p[1]) // zero time (shown blank) if unreadable
+		var t time.Time // zero time (shown blank) if unreadable
+		if secs, err := strconv.ParseInt(p[1], 10, 64); err == nil {
+			t = time.Unix(secs, 0)
+		}
 		count := -1
 		// a failed stash show shouldn't hide the stash; -1 means the file count is unknown
 		if files, good := git.Git(root, "stash", "show", "--name-only", "--include-untracked", p[0]); good {
@@ -65,7 +73,13 @@ func stashPushArgs(include, keep bool, message string, paths []string) []string 
 // buildStashPushArgs does the real work. The interactive flow always passes a message
 // (includeEmptyMessage) and puts -m first (messageFirst); --push mode does neither.
 func buildStashPushArgs(include, keep bool, message string, paths []string, includeEmptyMessage, messageFirst bool) []string {
-	args := []string{"stash", "push"}
+	var args []string
+	// --literal-pathspecs only matters once paths are listed; it stops a name such as a[1].txt
+	// from being read as a pattern that also matches a1.txt
+	if len(paths) > 0 {
+		args = append(args, "--literal-pathspecs")
+	}
+	args = append(args, "stash", "push")
 	hasMessage := includeEmptyMessage || strings.TrimSpace(message) != ""
 	if messageFirst && hasMessage {
 		args = append(args, "-m", message)
@@ -90,8 +104,14 @@ func buildStashPushArgs(include, keep bool, message string, paths []string, incl
 func stashCreate(root string, include, keep bool, message string, paths []string) bool {
 	args := buildStashPushArgs(include, keep, message, paths, true, true)
 	ui.Say("DarkGray", "Creating stash: "+ui.DisplayCommand(args))
-	if !git.RunGit(root, args...) {
+	out, ok := git.Git(root, args...)
+	fmt.Print(out)
+	if !ok {
 		return false
+	}
+	if strings.Contains(out, "No local changes to save") {
+		// Git's own message above already explained nothing was stashed
+		return true
 	}
 	ui.Say("Green", "Stash created successfully.")
 	return true
@@ -104,8 +124,14 @@ func stashShowChanges(title string, changes []workChange) {
 func pushStash(root string, include bool, keep bool, message string, paths []string) bool {
 	args := stashPushArgs(include, keep, message, paths)
 	ui.Say("DarkGray", "Stashing changes: "+ui.DisplayCommand(args))
-	if !git.RunGit(root, args...) {
+	out, ok := git.Git(root, args...)
+	fmt.Print(out)
+	if !ok {
 		return false
+	}
+	if strings.Contains(out, "No local changes to save") {
+		// Git's own message above already explained nothing was stashed
+		return true
 	}
 	ui.Say("Green", "Stash created successfully")
 	return true

@@ -2,7 +2,7 @@
 //
 //	ezgit diff                  dirty tree: your uncommitted changes vs HEAD; clean tree: this branch vs the trunk
 //	ezgit diff develop          this branch vs develop (from their merge-base: git diff develop...HEAD)
-//	ezgit diff develop "*.sql"  ...only files whose name or folder matches the filter (wildcards * ? [abc] work)
+//	ezgit diff develop "*.sql"  ...only files whose path matches the filter (wildcards * ? [abc] work)
 //	ezgit diff main --direct    compare the two branch tips (git diff main HEAD)
 //	ezgit diff --fetch          fetch the target first
 //	ezgit diff --untracked      include brand-new untracked files, diffed against an empty file
@@ -43,15 +43,15 @@ func diffLike(s, filter string) bool {
 	return psWildcard("*" + filter + "*").MatchString(s)
 }
 
-// filterDiffFiles keeps files whose name or folder matches the text filter (PowerShell -like "*filter*").
+// filterDiffFiles keeps files whose path matches the text filter (PowerShell -like "*filter*"),
+// matching the whole path at once so a filter like "src/main" can match "src/main.go".
 func filterDiffFiles(files []git.FileDelta, filter string) []git.FileDelta {
 	if strings.TrimSpace(filter) == "" {
 		return files
 	}
 	var out []git.FileDelta
 	for _, f := range files {
-		name, dir := diffSplitPath(f.Path)
-		if diffLike(name, filter) || diffLike(dir, filter) {
+		if diffLike(f.Path, filter) {
 			out = append(out, f)
 		}
 	}
@@ -226,7 +226,7 @@ func diffComparisonFor(working, direct bool, target string) diffComparison {
 		return diffComparison{scope: []string{"HEAD"}, text: "HEAD", title: "Your uncommitted changes (vs HEAD)",
 			dateHeader: "Modified", headline: "your uncommitted changes vs HEAD", label: "HEAD"}
 	case direct:
-		return diffComparison{scope: []string{target, "HEAD"}, logArgs: []string{target, "HEAD"}, text: target + " HEAD",
+		return diffComparison{scope: []string{target, "HEAD"}, logArgs: []string{target + "...HEAD"}, text: target + " HEAD",
 			title: "Differences between HEAD and " + target, dateHeader: "Latest Commit",
 			headline: "HEAD vs " + target + " (branch tips)", label: target}
 	}
@@ -289,7 +289,7 @@ func diffLatestDates(raw string) map[string]time.Time {
 		if current.IsZero() {
 			continue
 		}
-		key := ui.Norm(strings.ReplaceAll(line, "\\", "/"))
+		key := ui.Norm(strings.ReplaceAll(git.UnquoteGitPath(line), "\\", "/"))
 		if _, seen := dates[key]; !seen {
 			dates[key] = current
 		}
@@ -462,7 +462,8 @@ func diffPathTable(files []git.FileDelta, cmp diffComparison) {
 		ui.SayInline(color, ui.Pad(g.latest.Format(git.LogDateLayout), dateW)+"   ")
 		fmt.Print(ui.Pad(g.name, pathW) + "   " + ui.Pad(strconv.Itoa(g.count), 8) + "   ")
 		insLen, delLen, binLen := diffVolumeBar(g.ins, g.del, g.binary, maxVolume, barW)
-		ui.SayInline("Green", strings.Repeat("█", insLen+binLen))
+		ui.SayInline("Green", strings.Repeat("█", insLen))
+		ui.SayInline("Gray", strings.Repeat("█", binLen))
 		ui.SayInline("Red", strings.Repeat("█", delLen))
 		fmt.Println()
 	}
@@ -602,20 +603,20 @@ func RunDiff(args []string) int {
 	commitsMode := isRange || *pickCommits
 	switch {
 	case *pickCommits && isRange:
-		return usageError("give either a from..to range or --commits, not both")
+		return usageError(*o, "give either a from..to range or --commits, not both")
 	case commitsMode && (staged || *fetch || *direct || *untrackedFlag):
-		return usageError("comparing two commits can't be combined with --staged, --fetch, --direct or --untracked")
+		return usageError(*o, "comparing two commits can't be combined with --staged, --fetch, --direct or --untracked")
 	case *pickCount < 2 || *pickCount > 200:
-		return usageError("-n must be between 2 and 200")
+		return usageError(*o, "-n must be between 2 and 200")
 	}
 	if (staged || *pickCommits) && filter == "" && target != "" {
 		// with --staged or --commits there is no branch target, so a single word is the text filter
 		target, filter = "", target
 	} else if (staged || *pickCommits) && target != "" {
-		return usageError("--staged and --commits don't take a branch target; give just a text filter")
+		return usageError(*o, "--staged and --commits don't take a branch target; give just a text filter")
 	}
 	if staged && (*fetch || *direct || *untrackedFlag) {
-		return usageError("--staged compares your staged changes with HEAD, so it can't be used with --fetch, --direct or --untracked")
+		return usageError(*o, "--staged compares your staged changes with HEAD, so it can't be used with --fetch, --direct or --untracked")
 	}
 	root := preflight()
 	showTip(*o, "A diff shows the exact lines that differ between two points, like your branch and main.\n"+
@@ -721,8 +722,7 @@ func RunDiff(args []string) int {
 					if !includeUntracked {
 						matching := 0
 						for _, p := range untracked {
-							name, dir := diffSplitPath(p)
-							if diffLike(name, filter) || diffLike(dir, filter) {
+							if diffLike(p, filter) {
 								matching++
 							}
 						}

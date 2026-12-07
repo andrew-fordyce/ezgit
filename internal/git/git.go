@@ -23,10 +23,21 @@ func gitCommand(root string, args ...string) *exec.Cmd {
 // its exit code (-1 if git could not be run at all). Some git commands use the exit code to say
 // something meaningful (for example merge-base --is-ancestor: 0 = yes, 1 = no, other = error).
 func GitCode(root string, args ...string) (string, int) {
+	return GitCodeEnv(root, nil, args...)
+}
+
+// GitCodeEnv is GitCode with extra environment variables (KEY=value) set for that one command;
+// use it when the command's output is parsed and must not be affected by the user's locale
+// (e.g. forcing "LANGUAGE=en_US.UTF-8" so Git's translated messages don't break parsing).
+func GitCodeEnv(root string, extraEnv []string, args ...string) (string, int) {
 	if root != "" {
 		args = append([]string{"-C", root}, args...)
 	}
-	out, err := exec.Command("git", args...).Output()
+	cmd := exec.Command("git", args...)
+	if len(extraEnv) > 0 {
+		cmd.Env = append(os.Environ(), extraEnv...) // for duplicate names, the last one wins
+	}
+	out, err := cmd.Output()
 	if err == nil {
 		return string(out), 0
 	}
@@ -42,6 +53,12 @@ func GitCode(root string, args ...string) (string, int) {
 // $LASTEXITCODE. Note the output is returned even when git exits non-zero.
 func Git(root string, args ...string) (string, bool) {
 	out, code := GitCode(root, args...)
+	return out, code == 0
+}
+
+// GitEnv is Git with extra environment variables (KEY=value) set for that one command.
+func GitEnv(root string, extraEnv []string, args ...string) (string, bool) {
+	out, code := GitCodeEnv(root, extraEnv, args...)
 	return out, code == 0
 }
 
