@@ -14,12 +14,13 @@ package ui
 // }
 
 // Truncate shortens text to at most `limit` characters, ending in "..." (like a table MaxWidth).
+// Limits below 4 leave no room for "...", so the text is just cut; 0 or less gives "".
 func Truncate(s string, limit int) string {
 	r := []rune(s)
 	switch {
 	case len(r) <= limit:
 		return s
-	case limit == 0:
+	case limit <= 0:
 		return ""
 	case limit < 4:
 		return string(r[:limit])

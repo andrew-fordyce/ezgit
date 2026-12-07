@@ -99,22 +99,45 @@ Windows amd64 binaries. Pushing a `v` tag runs the tests and publishes
 release binaries for both platforms.
 
 ## Project structure
-`main.go` lists the commands, selects the one requested, and prints top level usage. 
-Everything else lives under `internal/` and is split by responsibility
+`main.go` lists the commands, selects the one requested, and prints
+top-level usage. Everything else lives under `internal/`, split by
+responsibility:
 
- - `internal/git` runs Git and makes sense of its output: starting processes,
-   reading states, branches, commits, remotes, patches, and the state of an in-progress 
-   rebase, merge, cherry-pick, or revert. Nothing here prints anything, or knows 
-   anything about any particular command.
- - `internal/ui` is how things are shown to and asked of the user, coloured output, 
-   tables, pickers, prompts, and rendering a Git command for display. Nothing here runs 
-   Git.
- - `internal/commands` is one file per command, some related commands share files for now, 
-   each exports a RunSomething(args []string) int, these wire the other two packages 
-   together, reading state and running Git via `internal/git` and then showing the result 
-   and corraling user input via `internal/ui`. `flags.go` and `preflight.go` fold shared 
-   flag and safety check handling, `conflicts.go` holds the advice shown when an operation 
-   stops on a conflict.
+ -  `internal/git` runs Git and makes sense of its output: starting
+    processes, reading status, branches, commits, remotes, patches, and
+    the state of an in-progress rebase, merge, cherry-pick, or revert.
+    Nothing here prints anything or knows about any particular ezgit
+    command.
+ -  `internal/ui` is how things are shown to and asked of the person
+    running ezgit: coloured output, tables, pickers, prompts, and
+    rendering a Git command for display. Nothing here runs Git.
+ -  `internal/commands` is one file per command (`status.go`, `add.go`,
+    and so on; related commands can share a file, as `branch`, `rename`,
+    and `prune` do in `branch.go`), each exporting a `RunSomething(args
+    []string) int`. These wire the other two packages together: reading
+    state and running Git via `internal/git`, then showing the result and
+    asking questions via `internal/ui`. `flags.go` and `preflight.go` hold
+    shared flag and safety-check handling; `conflicts.go` holds the advice
+    shown when an operation stops on a conflict.
+
+Tests sit beside the code they cover (`text_test.go` next to `text.go`),
+in the same package, and are table-driven using only the standard
+`testing` package. Tests that run the real `git` use `internal/gittest`,
+which makes throwaway repositories with the machine's and the person's
+Git settings kept out: `internal/git/git_integration_test.go`, and the
+end-to-end tests in `internal/commands` (`*_e2e_test.go`). Those run
+ezgit as its own program in a temporary repository, typing answers into
+its prompts: the test binary starts itself again with
+`EZGIT_TEST_COMMAND` naming a command, and `TestMain` runs that command
+instead of the tests. Tests that need Git are skipped when it is not
+installed, or with `go test -short ./...`. Tests for known bugs (see
+To do) are skipped until the bug is fixed.
+
+To add a command, implement `RunSomething(args []string) int` in
+`internal/commands` (usually in its own file) and add its name, summary,
+and runner to the `ezgitCommands` list in `main.go`, and to
+`ezgitTestCommands` in `internal/commands/main_test.go` so end-to-end
+tests can run it.
 
 ## To do
 The everyday workflow from the Git cheat sheet
@@ -123,36 +146,127 @@ commands too.
 
 #### Partially covered
 
- - `undo`: split into clearer `restore`, `reset`, and `revert` commands,
-   keeping `undo` as the guided entry point that picks files and commits
+ -  `undo`: split into clearer `restore`, `reset`, and `revert` commands,
+    keeping `undo` as the guided entry point that picks files and commits
 
 #### Missing: everyday and intermediate
 
- 
- - `config`: see and change common settings (name, email, `pull.rebase`,
-   editor, line endings), with `--local` for this repository only
- - `grep`: search tracked files, optionally at another commit
- - `bisect`: guided binary search for the commit that introduced a bug
- - `worktree`: check out more than one branch at once in separate folders
- - `describe`: name a commit relative to the nearest tag
- - `mergetool` / `difftool`: open conflicts and diffs in an external tool
+ -  `config`: see and change common settings (name, email, `pull.rebase`,
+    editor, line endings), with `--local` for this repository only
+ -  `grep`: search tracked files, optionally at another commit
+ -  `bisect`: guided binary search for the commit that introduced a bug
+ -  `worktree`: check out more than one branch at once in separate folders
+ -  `describe`: name a commit relative to the nearest tag
+ -  `mergetool` / `difftool`: open conflicts and diffs in an external tool
 
 #### Missing: specialist
 
- - `submodule`: add, update, and inspect nested repositories
- - `sparse-checkout`: check out only part of a large repository
- - `archive`: export a commit as a zip or tar file
- - `format-patch` / `am`: send and apply commits as patch files
- - `range-diff`: compare two versions of a rebased branch
- - `notes`: attach notes to commits without changing them
- - `bundle`: move a repository offline as a single file
- - `maintenance` / `gc`: tidy and optimise the repository
+ -  `submodule`: add, update, and inspect nested repositories
+ -  `sparse-checkout`: check out only part of a large repository
+ -  `archive`: export a commit as a zip or tar file
+ -  `format-patch` / `am`: send and apply commits as patch files
+ -  `range-diff`: compare two versions of a rebased branch
+ -  `notes`: attach notes to commits without changing them
+ -  `bundle`: move a repository offline as a single file
+ -  `maintenance` / `gc`: tidy and optimise the repository
+
+#### Bugs
+
+Found while writing the tests, most serious first.
+
+ -  `stash` pop, drop, and branch name the picked stash by its date
+    (`stash@{2024-05-06 07:08:09}`), which Git takes to mean an older
+    stash, or none, and stashes made in the same second can't be told
+    apart. Name it by position (`stash@{2}`), as `reflog.go` does
+ -  `ezgit fetch` always exits 2 with "unexpected argument": it calls
+    `parseFlagsPos(fs, args, -1)`, and `parseFlagsPos` has no "any
+    number" case for `-1`
+ -  `unstage` reads `git status --porcelain -z` with
+    `ParseGitNameStatusZ`, which parses `git diff --name-status`, so
+    paths come out as ` D gone.txt`; `parseStagedRows` also discards
+    `st.ModTime()`, so staged rows never get a modification time
+ -  `undo`, `stash`, and `unstage` pass file names to Git without
+    `--literal-pathspecs`, so picking `a[1].txt` also acts on `a1.txt`
+    (and `undo` can revert or delete it)
+ -  `pull`: the rebase success check is the wrong way round, the
+    fast-forward and merge paths are placeholder code, and the check that
+    refuses to run during another operation is commented out
+ -  The lists of commits that will come in, be replayed, or be pushed
+    never print: `merge.go`, `rebase.go`, `cherry-pick.go`, and `push.go`
+    discard the commits `git.RecentCommits` returns (`_, ok :=`)
+ -  Flags after the first positional argument aren't parsed, so
+    `ezgit diff main --direct` and `ezgit switch 2917 --remote`, both
+    shown in their files' header comments, don't work
+ -  `parseNumstat` turns a rename into the parent folder
+    (`src/{old => }/z.go`) into `src//z.go`, so `add` and `commit` show
+    0/0 for it
+ -  `diff`: the filter matches the file name and folder separately, so
+    `src/main` never matches `src/main.go` (`log` matches the whole
+    path); `--direct` takes dates from `git log main HEAD`, both whole
+    histories, rather than `main...HEAD`
+ -  `switch`'s wildcard filter works byte by byte, so non-ASCII filters
+    never match, and passes `[...]` to `regexp` unchecked, so
+    `ezgit switch "[]"` panics; a filter given on the command line isn't
+    trimmed as a typed one is
+ -  `rm`: refusing a `--cached` removal suggests `ezgit rm --force`,
+    which deletes the file; Git's refusal for files with changes staged in
+    the index isn't explained; the `.gitignore` line offered for a typed
+    pattern such as `*.log` only covers that folder (`/*.log`), though the
+    pattern also removed matching files in subfolders; trailing spaces in
+    file names aren't escaped in `.gitignore` lines
+ -  Quitting `ezgit merge`'s drift check exits 1 (quitting exits 0
+    everywhere else); the drift message says "1 commits", and "remote
+    counterpart" even when comparing with a local trunk
+ -  Wrong or misleading output: `stash --push` on a clean tree says the
+    stash was created; `merge --no-commit` that fast-forwards says Git
+    stopped before committing; `add` says `ezgit unstage` isn't available
+    yet; `usageError` always starts "ezgit commit:"; the `git stash list`
+    command `stash` shows isn't the one it runs (`|` rather than `%x00`);
+    `reflog` cuts "Switched from ... to ..." at 45 characters, which can
+    hide where you switched to; `diff` draws binary-only changes as green
+    insertions, though its comment promises a neutral block
+ -  Smaller parsing gaps: `mergeIncomingName` turns `Merge branch 'it's'`
+    into `it` and doesn't match `Merge tag`; `log -G --` is taken as the
+    end of the flags; `log` only recognises `origin/` when colouring the
+    Status column, so other remotes get the wrong colour;
+    `diffLatestDates` misses names Git quotes; `remote prune` looks for
+    the English "[would prune]" though Git may be translated; renaming a
+    signed tag copies the signature into the new tag's message; branches
+    are de-duplicated ignoring case (`Fix` and `fix`); exclude-only
+    rebase plan commands such as `f ^3` are accepted but do nothing; on
+    Windows, `mv` doesn't treat a path typed as `\folder\file` (rooted,
+    but with no drive letter) as absolute
 
 #### Quality
 
- - Expand tests for interrupted operations, conflict recovery, and
-   Windows-specific behaviour
- - Fix the typo in the `stash` summary in `main.go` ("lmanage")
+ -  Expand tests for Windows-specific behaviour (conflict recovery and
+    interrupted operations now have integration tests)
+ -  End-to-end tests cover `status`, `add`, `commit`, `stash`, `clean`,
+    `branch`, `merge`, `rebase`, and `cherry-pick`; add them for the
+    other commands (`pull` has no tests at all yet)
+ -  Fix the typos "lmanage" (the `stash` summary in `main.go`) and
+    "Shbow" (a comment in `internal/ui/conflicts.go`), and the old
+    PowerShell-era names still in messages and comments (`gitadd`,
+    `gitswitch`, `gitcommit`, `gitclean`, `gitbranch`, `-Amend`,
+    `-Fixup`)
+ -  Update out-of-date comments: file names that have since changed
+    (`cherrypick.go`, `gitstate.go`), and `runMerge` and `runCherryPick`
+    for what are now `RunMerge` and `RunCherryPick`
+ -  `ParseLogLines` duplicates the parsing done by `ParseLogGraphLine`;
+    merge them
+ -  Remove the old, commented-out `applyHunkChoices` left in `hunks.go`,
+    the commented-out function at the end of `log.go`, and the dead code
+    in `branch.go` (a second `branchChoices` call) and `undo.go` (a
+    `dir == ""` branch)
+ -  Remove duplicates: `quoteArgs` (`ui.DisplayCommand`), `stashTruncate`
+    (`ui.Truncate`; it also panics on a negative width), and
+    `diffSplitPath`/`logSplitPath` (only the first handles backslashes)
+ -  Commands shown for copying don't always paste back correctly:
+    `DisplayCommand` and `quoteArgs` only quote arguments containing
+    whitespace, so not `stash@{1}`, ones containing `'`, or empty ones;
+    `quoteForDisplay` (`commit.go`) uses double quotes, inside which
+    PowerShell and bash both expand `$`, and escapes `"` as `\"`, which
+    PowerShell doesn't recognise
 
 I don't have any plans to wrap Git's plumbing commands, `cat-file`, 
 `hash-object`, `update-index`,`rev-parse`, and others, they are for scripts, 

@@ -76,7 +76,7 @@ func parseGitRefs(raw string) []GitRef {
 			r.Tracking.Ahead, r.Tracking.Behind, r.Tracking.Gone = ParseUpstreamTrack(p[9])
 		case strings.HasPrefix(r.FullName, "refs/remotes/"):
 			r.Kind = RefRemote
-			r.Remote, _, _ = strings.Cut(strings.TrimPrefix(r.FullName, "refs/Remotes/"), "/")
+			r.Remote, _, _ = strings.Cut(strings.TrimPrefix(r.FullName, "refs/remotes/"), "/")
 		case strings.HasPrefix(r.FullName, "refs/tags/"):
 			r.Kind = RefTag
 		default:
