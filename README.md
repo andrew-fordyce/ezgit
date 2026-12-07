@@ -200,6 +200,12 @@ commands too.
     `quoteForDisplay` (`commit.go`) uses double quotes, inside which
     PowerShell and bash both expand `$`, and escapes `"` as `\"`, which
     PowerShell doesn't recognise
+ -  Improve the general workflow and ease of use of various commands, what
+    should be done will likely only become clear as it is used. But the 
+    general goal is that each function should have a simple entry where 
+    you can just type `ezgit <command>` and then ezgit should handle 
+    building the relevant Git command(s) and flags in a simple and easy 
+    way.
 
 I don't have any plans to wrap Git's plumbing commands, `cat-file`, 
 `hash-object`, `update-index`,`rev-parse`, and others, they are for scripts, 
