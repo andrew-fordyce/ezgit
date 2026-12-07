@@ -140,10 +140,10 @@ func parseUnifiedDiff(raw string) []FilePatch {
 			file.ModeChange = true
 		case strings.HasPrefix(line, "rename from "), strings.HasPrefix(line, "copy from "):
 			_, p, _ := strings.Cut(line, " from ")
-			file.Orig = unquoteGitPath(p)
+			file.Orig = UnquoteGitPath(p)
 		case strings.HasPrefix(line, "rename to "), strings.HasPrefix(line, "copy to "):
 			_, p, _ := strings.Cut(line, " to ")
-			file.Path = unquoteGitPath(p)
+			file.Path = UnquoteGitPath(p)
 		case strings.HasPrefix(line, "--- "):
 			minusPath = patchHeaderPath(line[4:], "a/")
 		case strings.HasPrefix(line, "+++ "):
@@ -197,15 +197,15 @@ func pathFromDiffGitLine(rest string) string {
 // patchHeaderPath reads the path from a "---"/"+++" line; "" means /dev/null (no file).
 func patchHeaderPath(field, prefix string) string {
 	// Git ends the name with a tab when it contains a space.
-	p := unquoteGitPath(strings.TrimSuffix(field, "\t"))
+	p := UnquoteGitPath(strings.TrimSuffix(field, "\t"))
 	if p == "/dev/null" {
 		return ""
 	}
 	return strings.TrimPrefix(p, prefix)
 }
 
-// unquoteGitPath undoes Git's C-style quoting of unusual file names, e.g. "\"caf\\303\\251.txt\"".
-func unquoteGitPath(p string) string {
+// UnquoteGitPath undoes Git's C-style quoting of unusual file names, e.g. "\"caf\\303\\251.txt\"".
+func UnquoteGitPath(p string) string {
 	if strings.HasPrefix(p, `"`) {
 		if unquoted, err := strconv.Unquote(p); err == nil {
 			return unquoted

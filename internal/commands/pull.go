@@ -44,10 +44,10 @@ func RunPullCommand(args []string) int {
 		return code
 	}
 	if *rebase && *merge {
-		return usageError("--rebase and --merge can't be used together: pick one way to combine the commits")
+		return usageError(*o, "--rebase and --merge can't be used together: pick one way to combine the commits")
 	}
 	if *ffOnly && (*rebase || *merge) {
-		return usageError("--ff-only can't be combined with --rebase or --merge: it never combines diverged commits")
+		return usageError(*o, "--ff-only can't be combined with --rebase or --merge: it never combines diverged commits")
 	}
 
 	root := preflight()
@@ -66,9 +66,9 @@ func RunPullCommand(args []string) int {
 		ui.ErrBlock("Error: this branch has no commits yet. To start from a remote branch, use `ezgit switch` and pick it.")
 		return 1
 	}
-	// if !refuseDuringOperation(root, "pulling") {
-	// 	return 1
-	// }
+	if !refuseDuringOperation(root, "pulling") {
+		return 1
+	}
 	branch, tracking := currentBranchTracking(root)
 	if !tracking.HasUpstream() {
 		ui.ErrBlock(fmt.Sprintf("Error: '%s' isn't tracking a remote branch, so there is nothing to pull from.", branch))
@@ -189,15 +189,20 @@ func RunPullCommand(args []string) int {
 	}
 
 	// 5. combine
-	// rebase placeholder
 	if rebasing {
 		args := rebaseRequest{upstream: upstream}.args()
 		ui.Say("DarkGray", "Replaying your commits on top of the upstream: "+ui.DisplayCommand(args))
-		if git.RunGit(root, args...) {
+		if !git.RunGit(root, args...) {
 			return explainRebaseStop(root)
 		}
 		fmt.Println()
 		ui.Say("Green", fmt.Sprintf("Rebased '%s' onto '%s'.", branch, upstream))
+	} else {
+		// ahead == 0 means HEAD is an ancestor of upstream, so a fast-forward is always possible
+		req := mergeRequest{branch: upstream, ffOnly: ahead == 0}
+		if runMergeRequest(root, req) != mergeDone {
+			return 1
+		}
 	}
 
 	// 6. where does that leave us? (after a merge or rebase you have commits to push)

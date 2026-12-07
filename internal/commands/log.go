@@ -232,15 +232,17 @@ func logIsDigits(s string) bool {
 }
 
 // logStatusColor colours the Status column from the full decoration, so a deduped 'origin/x'
-// still reads as in sync.
-func logStatusColor(rawDecoration string) string {
-	d := strings.ToLower(rawDecoration)
+// still reads as in sync. remotes names every configured remote, so any of them (not just
+// "origin") is recognised, matching dedupeDecoration's own remote handling.
+func logStatusColor(rawDecoration string, remotes []string) string {
+	onRemote := git.DecorationHasRemote(rawDecoration, remotes)
+	hasHead := strings.Contains(strings.ToLower(rawDecoration), "head ->")
 	switch {
-	case strings.Contains(d, "head ->") && strings.Contains(d, "origin/"):
+	case hasHead && onRemote:
 		return "Green"
-	case strings.Contains(d, "head ->"):
+	case hasHead:
 		return "Cyan"
-	case strings.Contains(d, "origin/"):
+	case onRemote:
 		return "Blue"
 	}
 	return "Gray"
@@ -249,7 +251,7 @@ func logStatusColor(rawDecoration string) string {
 var logCommitHeaders = []string{"Hash", "Date", "Author", "Message", "Status"}
 
 // logCommitRows converts commit metadata into cells for the shared table renderer.
-func logCommitRows(commits []git.Commit) [][]ui.Cell {
+func logCommitRows(commits []git.Commit, remotes []string) [][]ui.Cell {
 	rows := make([][]ui.Cell, len(commits))
 	for i, c := range commits {
 		rows[i] = []ui.Cell{
@@ -257,7 +259,7 @@ func logCommitRows(commits []git.Commit) [][]ui.Cell {
 			{c.Date.Format(git.LogDateLayout), "DarkGray"},
 			{ui.Truncate(c.Author, 25), "Gray"},
 			{ui.Truncate(c.Message, 50), ""},
-			{c.Decoration, logStatusColor(c.RawDecoration)},
+			{c.Decoration, logStatusColor(c.RawDecoration, remotes)},
 		}
 	}
 	return rows
@@ -268,7 +270,7 @@ func logCommitRows(commits []git.Commit) [][]ui.Cell {
 // logShowCommitGraph is a hand-rolled table for the graph view: the table helper's fixed-width
 // columns can't preserve git's ASCII topology, so this keeps the graph art in a "Map" column while
 // still giving every commit a selectable ID. Continuation rows show only their graph art.
-func logShowCommitGraph(rows []logGraphRow) {
+func logShowCommitGraph(rows []logGraphRow, remotes []string) {
 	const hashW, dateW, msgLimit, maxAuthLimit = 10, 21, 50, 25
 	count, maxMap, maxAuth, maxMsg, maxStat := 0, 0, 0, 0, 0
 	for _, r := range rows {
@@ -317,7 +319,7 @@ func logShowCommitGraph(rows []logGraphRow) {
 		} else {
 			fmt.Print(ui.Pad(r.Message, msgW+2))
 		}
-		ui.Say(logStatusColor(r.RawDecoration), r.Decoration)
+		ui.Say(logStatusColor(r.RawDecoration, remotes), r.Decoration)
 	}
 	ui.Say("DarkGray", sep)
 }
@@ -479,17 +481,42 @@ func showCommit(root, revision string, paths ...string) bool {
 
 // ---------- command ----------
 
+// logFindDashDash returns the index of the "--" that ends the flags in args, or -1 if there is
+// none. It walks args the same way fs.Parse would, so a flag that takes a value (e.g. -G) can
+// consume a literal "--" as its value instead of that "--" being mistaken for the terminator.
+func logFindDashDash(fs *flag.FlagSet, args []string) int {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			return i
+		}
+		if len(a) < 2 || a[0] != '-' {
+			continue // not a flag
+		}
+		name := strings.TrimLeft(a, "-")
+		if strings.Contains(name, "=") {
+			continue // "-flag=value" already carries its own value
+		}
+		fl := fs.Lookup(name)
+		if fl == nil {
+			continue // unknown flag; fs.Parse reports the error itself
+		}
+		if bf, ok := fl.Value.(interface{ IsBoolFlag() bool }); ok && bf.IsBoolFlag() {
+			continue // boolean flags don't consume the next argument
+		}
+		i++ // this flag's value is the next argument, even if it is itself "--"
+	}
+	return -1
+}
+
 // logParseArgs parses flags that may appear before, between or after the positional arguments
 // (so `ezgit log develop --graph` works). Everything after "--" is positional. A negative maxPos
 // means any number of positional arguments is allowed.
 func logParseArgs(fs *flag.FlagSet, args []string, maxPos int) (pos []string, code int, ok bool) {
 	rest := args
 	var afterDash []string
-	for i, a := range args {
-		if a == "--" {
-			rest, afterDash = args[:i], args[i+1:]
-			break
-		}
+	if i := logFindDashDash(fs, args); i >= 0 {
+		rest, afterDash = args[:i], args[i+1:]
 	}
 	for {
 		if err := fs.Parse(rest); err != nil {
@@ -536,12 +563,12 @@ func RunLog(args []string) int {
 		return code
 	}
 	if *reflogWalk {
-		return usageError("'git log -g' (walk the reflog) is its own command here: run 'ezgit reflog'.\n" +
+		return usageError(*o, "'git log -g' (walk the reflog) is its own command here: run 'ezgit reflog'.\n"+
 			"Did you mean -G \"text\"? That finds the commits that added or removed some text.")
 	}
 	search = strings.TrimSpace(search)
 	if strings.HasPrefix(search, "-") {
-		return usageError("-G needs the text to search for, e.g. -G \"banana\"")
+		return usageError(*o, "-G needs the text to search for, e.g. -G \"banana\"")
 	}
 
 	root := preflight()
@@ -564,7 +591,7 @@ func RunLog(args []string) int {
 	}
 	if on := strings.TrimSpace(*onBranch); on != "" {
 		if strings.HasPrefix(on, "-") {
-			return usageError("--on needs a branch name, e.g. --on main")
+			return usageError(*o, "--on needs a branch name, e.g. --on main")
 		}
 		// "main" may only exist as origin/main; resolveMergeTarget finds whichever is there
 		ref, found := resolveMergeTarget(root, on, remotes, false)
@@ -748,9 +775,9 @@ func (s *logSession) commitMode() (string, int) {
 		fmt.Println()
 		ui.Say("Gray", header+":")
 		if s.graph {
-			logShowCommitGraph(rows)
+			logShowCommitGraph(rows, s.remotes)
 		} else {
-			ui.Table("", logCommitHeaders, logCommitRows(commits), true)
+			ui.Table("", logCommitHeaders, logCommitRows(commits, s.remotes), true)
 		}
 
 		fmt.Println()
@@ -1293,7 +1320,7 @@ func (s *logSession) showFileHistory(f logFileRow, rangeArgs []string, rangeText
 	header += s.searchHeader()
 	fmt.Println()
 	ui.Say("Gray", header+":")
-	ui.Table("", logCommitHeaders, logCommitRows(commits), true)
+	ui.Table("", logCommitHeaders, logCommitRows(commits, s.remotes), true)
 
 	// blank defaults to the most recently dated commit
 	defaultID := 1

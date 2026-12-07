@@ -51,10 +51,12 @@ func parseNumstat(out string) map[string]numstat {
 		if len(parts) < 3 {
 			continue
 		}
-		// renames show as "old => new" or "dir/{old => new}/file"; use the final (new) path
+		// renames show as "old => new" or "dir/{old => new}/file"; use the final (new) path.
+		// When the renamed part becomes empty (a folder dropped, e.g. "src/{old => }/z.go"),
+		// the surrounding slashes collide into "src//z.go", so the path needs cleaning up.
 		p := parts[2]
 		if numstatRename.MatchString(p) {
-			p = numstatRename.ReplaceAllString(p, "${1}")
+			p = path.Clean(numstatRename.ReplaceAllString(p, "${1}"))
 		} else if i := strings.LastIndex(p, " => "); i >= 0 {
 			p = p[i+len(" => "):]
 		}
@@ -284,10 +286,7 @@ func RunAdd(args []string) int {
 	if is("u") && stagedExists {
 		fmt.Println()
 		ui.Say("DarkGray", "Handing over to: gitunstage")
-		// TODO: `ezgit unstage` hasn't been ported yet; call it here once it exists.
-		ui.Say("Yellow", "ezgit unstage isn't available yet. For now run: gitunstage (PowerShell), or: git restore --staged -- <path>")
-		fmt.Println()
-		return 1
+		return RunUnstage(nil)
 	}
 
 	if is("s") {

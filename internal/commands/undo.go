@@ -148,8 +148,9 @@ func targetTree(root, ref string) (map[string]bool, bool) {
 }
 
 // undoRunGitSilent runs a Git mutation without duplicating its normal command output.
+// --literal-pathspecs is prepended so a file name such as a[1].txt is never read as a pattern.
 func undoRunGitSilent(root string, args ...string) bool {
-	_, code := git.GitCode(root, args...)
+	_, code := git.GitCode(root, append([]string{"--literal-pathspecs"}, args...)...)
 	return code == 0
 }
 
@@ -178,7 +179,7 @@ func restoreUndoItems(root, ref string, items []undoItem, lookup map[string]stri
 					continue
 				}
 			}
-			ui.Say("DarkGray", "Restoring target content: "+ui.DisplayCommand([]string{"restore", "--source=" + ref, "--worktree", "--staged", "--", target}))
+			ui.Say("DarkGray", "Restoring target content: "+ui.DisplayCommand([]string{"--literal-pathspecs", "restore", "--source=" + ref, "--worktree", "--staged", "--", target}))
 			if undoRunGitSilent(root, "restore", "--source="+ref, "--worktree", "--staged", "--", target) {
 				done++
 			} else {
@@ -186,7 +187,7 @@ func restoreUndoItems(root, ref string, items []undoItem, lookup map[string]stri
 			}
 			continue
 		}
-		ui.Say("DarkGray", "Removing path absent at target: "+ui.DisplayCommand([]string{"rm", "-f", "--", item.RelPath}))
+		ui.Say("DarkGray", "Removing path absent at target: "+ui.DisplayCommand([]string{"--literal-pathspecs", "rm", "-f", "--", item.RelPath}))
 		if undoRunGitSilent(root, "rm", "-f", "--", item.RelPath) {
 			done++
 			continue
@@ -953,10 +954,10 @@ func RunUndo(args []string) int {
 		}
 	}
 	if count > 1 {
-		return usageError("undo modes are mutually exclusive")
+		return usageError(*o, "undo modes are mutually exclusive")
 	}
 	if max < 1 {
-		return usageError("--max-commits must be at least 1")
+		return usageError(*o, "--max-commits must be at least 1")
 	}
 	root := preflight()
 	if target == "" {

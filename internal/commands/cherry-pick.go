@@ -259,7 +259,7 @@ func cherryPick(o options, root string, req cherryPickRequest, from string, limi
 		req.commits = hashes
 	}
 	if p := req.problem(); p != "" {
-		return usageError(p)
+		return usageError(o, p)
 	}
 	targets, ok := resolveCherryPicks(root, req.commits)
 	if !ok {
@@ -288,7 +288,7 @@ func cherryPick(o options, root string, req cherryPickRequest, from string, limi
 	for i, t := range targets[:shown] {
 		hashes[i] = t.hash
 	}
-	if _, ok := git.RecentCommits(root, shown, "--no-walk=unsorted "+strings.Join(hashes, " "), nil); !ok {
+	if !previewCommitList(root, shown, len(targets), "--no-walk=unsorted "+strings.Join(hashes, " "), fmt.Sprintf("Commits that will be copied onto %s (%d):", into, len(targets))) {
 		return 1
 	}
 
@@ -347,7 +347,7 @@ func cherryPick(o options, root string, req cherryPickRequest, from string, limi
 	}
 	ui.Say("Green", fmt.Sprintf("Copied %d commit(s) onto %s.", len(targets), into))
 	fmt.Println()
-	if _, ok := git.RecentCommits(root, min(len(targets), cherryPickPreviewLimit), "", nil); !ok {
+	if !previewCommitList(root, min(len(targets), cherryPickPreviewLimit), len(targets), "", fmt.Sprintf("Commits on %s now, newest first (%d):", into, len(targets))) {
 		return 1
 	}
 	fmt.Println()
@@ -484,15 +484,15 @@ func RunCherryPick(args []string) int {
 	}
 	switch {
 	case steps > 1:
-		return usageError("use only one of --continue, --skip and --abort")
+		return usageError(*o, "use only one of --continue, --skip and --abort")
 	case steps == 1 && (len(pos) > 0 || *from != "" || *recordOrigin || *noCommit || *mainline != 0):
-		return usageError("--continue, --skip and --abort don't take commits or other options")
+		return usageError(*o, "--continue, --skip and --abort don't take commits or other options")
 	case len(pos) > 0 && *from != "":
-		return usageError("name the commits to copy, or use --from to choose them from a branch, not both")
+		return usageError(*o, "name the commits to copy, or use --from to choose them from a branch, not both")
 	case *limit < 1:
-		return usageError("-n must be at least 1")
+		return usageError(*o, "-n must be at least 1")
 	case *mainline < 0:
-		return usageError("--mainline must be 1 or more")
+		return usageError(*o, "--mainline must be 1 or more")
 	}
 
 	root := preflight()

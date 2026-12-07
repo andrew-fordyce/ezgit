@@ -139,7 +139,7 @@ func RunClone(args []string) int {
 		folder = cloneFolderName(url)
 	}
 	if folder == "" {
-		return usageError(fmt.Sprintf("couldn't work out a folder name from '%s'; give one: ezgit clone <url> <folder>", url))
+		return usageError(*o, fmt.Sprintf("couldn't work out a folder name from '%s'; give one: ezgit clone <url> <folder>", url))
 	}
 	abs, err := filepath.Abs(folder)
 	if err != nil {

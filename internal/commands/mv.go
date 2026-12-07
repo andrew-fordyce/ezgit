@@ -44,6 +44,11 @@ func askPath(question string) (answer string, ok bool) {
 // the repository root, which is where ezgit runs git. ok is false for a path outside the repository.
 func repoPathFromHere(root, prefix, typed string) (string, bool) {
 	p := strings.TrimSpace(typed)
+	if rootedNoVolume(p) {
+		// e.g. "\folder\file" typed on Windows: rooted on the current drive, not a name relative to
+		// here. filepath.IsAbs would call that relative, since it requires a drive letter too.
+		p = filepath.VolumeName(root) + p
+	}
 	if filepath.IsAbs(p) {
 		rel, err := filepath.Rel(root, p)
 		if err != nil {
@@ -59,6 +64,13 @@ func repoPathFromHere(root, prefix, typed string) (string, bool) {
 		return "", false
 	}
 	return p, true
+}
+
+// rootedNoVolume reports whether p is rooted (starts with a path separator) but names no drive or
+// server, such as "\folder\file" on Windows: on that platform, filepath.IsAbs says that's not
+// absolute, but it's still fixed to the current drive's root rather than the folder you're in.
+func rootedNoVolume(p string) bool {
+	return len(p) > 0 && os.IsPathSeparator(p[0]) && filepath.VolumeName(p) == ""
 }
 
 // currentPrefix is the folder you're in, from the repository root ("" at the root, else e.g. "docs/").

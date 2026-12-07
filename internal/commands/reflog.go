@@ -77,6 +77,25 @@ func readReflog(root, ref string, count int) (entries []reflogEntry, ok bool) {
 	return parseReflog(out, ref), true
 }
 
+// reflogWhatHappenedWidth is how wide the "What happened" column is (see RunReflog), repeated here
+// so checkoutDescription can keep the destination branch visible instead of truncating it away.
+const reflogWhatHappenedWidth = 45
+
+// checkoutDescription describes a branch switch, keeping "to <to>" visible even when the whole
+// message would otherwise be cut off mid-way (hiding where the switch actually went to).
+func checkoutDescription(from, to string) string {
+	full := "Switched from " + from + " to " + to
+	if len([]rune(full)) <= reflogWhatHappenedWidth {
+		return full
+	}
+	prefix, suffix := "Switched from ", " to "+to
+	if avail := reflogWhatHappenedWidth - len([]rune(prefix)) - len([]rune(suffix)); avail >= 1 {
+		return prefix + ui.Truncate(from, avail) + suffix
+	}
+	// "to <to>" alone doesn't fit either; fall back to a plain truncation of the whole message
+	return ui.Truncate(full, reflogWhatHappenedWidth)
+}
+
 // describe says in plain words what moved HEAD (or the branch) to this entry.
 func (e reflogEntry) describe() string {
 	kind, rest, _ := strings.Cut(e.action, " ") // e.g. "merge feature" -> "merge", "feature"
@@ -91,7 +110,7 @@ func (e reflogEntry) describe() string {
 		return "Committed a merge"
 	case kind == "checkout":
 		if from, to, ok := strings.Cut(strings.TrimPrefix(e.detail, "moving from "), " to "); ok {
-			return "Switched from " + from + " to " + to
+			return checkoutDescription(from, to)
 		}
 		return "Switched branches"
 	case kind == "reset":
@@ -244,7 +263,7 @@ func RunReflog(args []string) int {
 		return code
 	}
 	if *limit < 1 {
-		return usageError("-n must be at least 1")
+		return usageError(*o, "-n must be at least 1")
 	}
 
 	root := preflight()
@@ -301,7 +320,7 @@ func RunReflog(args []string) int {
 		rows[i] = []ui.Cell{
 			{ui.Elapsed(e.when), "DarkGray"},
 			{git.ShortHash(e.hash), color},
-			{ui.Truncate(e.describe(), 45), ""},
+			{ui.Truncate(e.describe(), reflogWhatHappenedWidth), ""},
 			{ui.Truncate(e.subject, 50), color},
 			{note, color},
 		}

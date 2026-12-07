@@ -175,7 +175,7 @@ func RunInit(args []string) int {
 	// 2. the first branch's name, checked the way Git checks branch names
 	branch, source := firstBranchName(*branchFlag)
 	if _, c := git.GitCode("", "check-ref-format", "--branch", branch); c != 0 || strings.HasPrefix(branch, "-") {
-		return usageError(fmt.Sprintf("'%s' isn't a usable branch name, e.g. main", branch))
+		return usageError(*o, fmt.Sprintf("'%s' isn't a usable branch name, e.g. main", branch))
 	}
 
 	// 3. create it

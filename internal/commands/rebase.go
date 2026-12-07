@@ -225,14 +225,14 @@ func rebaseOntoBranch(o options, root, name string) int {
 	// 3. preview: what is new on target, and which of your commits will be replayed on top of it
 	fmt.Println()
 	shown := min(behind, rebasePreviewLimit)
-	if _, ok := git.RecentCommits(root, shown, "HEAD.."+target, nil); !ok {
+	if !previewCommitList(root, shown, behind, "HEAD.."+target, fmt.Sprintf("Commits new on '%s' (%d):", target, behind)) {
 		return 1
 	}
 	pushed, upstream := false, ""
 	if ahead > 0 {
 		fmt.Println()
 		shown = min(ahead, rebasePreviewLimit)
-		if _, ok := git.RecentCommits(root, shown, target+"..HEAD", nil); !ok {
+		if !previewCommitList(root, shown, ahead, target+"..HEAD", fmt.Sprintf("Your commits that will be replayed on top of '%s' (%d):", target, ahead)) {
 			return 1
 		}
 		// the oldest replayed commit is an ancestor of the rest, so if any were pushed, it was
@@ -325,6 +325,9 @@ func parsePlanCommand(input string, count int) (cmd planCommand, problem string)
 		ids, reason := ui.ResolveSelection(rest, count)
 		if reason != "" {
 			return cmd, reason
+		}
+		if len(ids) == 0 {
+			return cmd, "that excludes every commit, so there's nothing left to apply it to."
 		}
 		cmd.ids = ids
 	case "r":
@@ -679,7 +682,7 @@ func tidyBranch(o options, root, base string, count int) int {
 	fmt.Println()
 	ui.Say("Green", fmt.Sprintf("Tidied the commits on '%s'.", branch))
 	fmt.Println()
-	if _, ok := git.RecentCommits(root, min(kept, rebasePreviewLimit), "", nil); !ok {
+	if !previewCommitList(root, min(kept, rebasePreviewLimit), kept, "", fmt.Sprintf("Commits on '%s' now, newest first (%d):", branch, kept)) {
 		return 1
 	}
 	if pushed {
@@ -795,15 +798,15 @@ func RunRebase(args []string) int {
 	}
 	switch {
 	case steps > 1:
-		return usageError("use only one of --continue, --skip and --abort")
+		return usageError(*o, "use only one of --continue, --skip and --abort")
 	case steps == 1 && (name != "" || interactive || *count != 0):
-		return usageError("--continue, --skip and --abort don't take a branch or other options")
+		return usageError(*o, "--continue, --skip and --abort don't take a branch or other options")
 	case *count < 0:
-		return usageError("-n must be at least 1")
+		return usageError(*o, "-n must be at least 1")
 	case *count > 0 && !interactive:
-		return usageError("-n only applies with -i")
+		return usageError(*o, "-n only applies with -i")
 	case *count > 0 && name != "":
-		return usageError("with -i, give a starting commit or -n, not both")
+		return usageError(*o, "with -i, give a starting commit or -n, not both")
 	}
 
 	root := preflight()
