@@ -174,10 +174,6 @@ commands too.
 
 Found while writing the tests, most serious first.
 
- -  `stash` pop, drop, and branch name the picked stash by its date
-    (`stash@{2024-05-06 07:08:09}`), which Git takes to mean an older
-    stash, or none, and stashes made in the same second can't be told
-    apart. Name it by position (`stash@{2}`), as `reflog.go` does
  -  `ezgit fetch` always exits 2 with "unexpected argument": it calls
     `parseFlagsPos(fs, args, -1)`, and `parseFlagsPos` has no "any
     number" case for `-1`

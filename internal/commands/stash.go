@@ -23,8 +23,8 @@ type stashRow struct {
 
 func listStashes(root string) ([]stashRow, bool) {
 	// keep the ref and message together; stash indexes change after every push or drop
-	ui.Say("DarkGray", `Listing stash entries: git stash list --date=format:"%Y-%m-%d %H:%M:%S" --pretty=format:"%gd|%cd|%gs"`)
-	out, ok := git.Git(root, "stash", "list", "--date=format:%Y-%m-%d %H:%M:%S", "--pretty=format:%gd%x00%cd%x00%gs")
+	ui.Say("DarkGray", `Listing stash entries: git stash list --pretty=format:"%gd|%ct|%gs"`)
+	out, ok := git.Git(root, "stash", "list", "--pretty=format:%gd%x00%ctx00%gs")
 	if !ok {
 		return nil, false
 	}
@@ -34,7 +34,10 @@ func listStashes(root string) ([]stashRow, bool) {
 		if len(p) < 3 {
 			continue
 		}
-		t, _ := time.Parse(git.LogDateLayout, p[1]) // zero time (shown blank) if unreadable
+		var t time.Time
+		if secs, err := strconv.ParseInt(p[1], 10, 64); err == nil {
+			t = time.Unix(secs, 0)
+		}
 		count := -1
 		// a failed stash show shouldn't hide the stash; -1 means the file count is unknown
 		if files, good := git.Git(root, "stash", "show", "--name-only", "--include-untracked", p[0]); good {
