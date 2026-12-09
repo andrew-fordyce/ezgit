@@ -25,21 +25,19 @@ jobs:
         run: |
           mkdir -p dist
           ver="${GITHUB_REF_NAME}"
-          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
+          for target in linux/amd64 linux/arm64 mac/amd64 mac/arm64 windows/amd64; do
             os="${target%/*}"
             arch="${target#*/}"
+            goos="$os"
+            [ "$os" = mac ] && goos=darwin
             bin=ezgit
             [ "$os" = windows ] && bin=ezgit.exe
             dir="build/$os-$arch"
             mkdir -p "$dir"
-            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath \
+            CGO_ENABLED=0 GOOS="$goos" GOARCH="$arch" go build -trimpath \
               -ldflags="-s -w" -o "$dir/$bin" .
             name="ezgit-${ver#v}-$os-$arch"
-            if [ "$os" = windows ]; then
-              (cd "$dir" && zip -q "$GITHUB_WORKSPACE/dist/$name.zip" "$bin")
-            else
-              tar -czf "$GITHUB_WORKSPACE/dist/$name.tar.gz" -C "$dir" "$bin"
-            fi
+            (cd "$dir" && zip -q "$GITHUB_WORKSPACE/dist/$name.zip" "$bin")
           done
           (cd dist && sha256sum * > checksums.txt)
 
