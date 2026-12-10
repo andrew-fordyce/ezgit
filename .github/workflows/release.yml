@@ -35,7 +35,7 @@ jobs:
             dir="build/$os-$arch"
             mkdir -p "$dir"
             CGO_ENABLED=0 GOOS="$goos" GOARCH="$arch" go build -trimpath \
-              -ldflags="-s -w" -o "$dir/$bin" .
+              -ldflags="-s -w -X main.version=$ver" -o "$dir/$bin" .
             name="ezgit-${ver#v}-$os-$arch"
             (cd "$dir" && zip -q "$GITHUB_WORKSPACE/dist/$name.zip" "$bin")
           done

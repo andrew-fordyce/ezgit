@@ -14,7 +14,32 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 )
+
+// version is ezgit's own version, set when building a release:
+//
+//	go build -ldflags "-X main.version=v1.0.0"
+//
+// Without it, the version Go stamps into the build is used: the module version for
+// `go install ...@v1.0.0`, or one worked out from git for a local build on Go 1.24+. Otherwise "dev".
+var version = "dev"
+
+// ezgitVersion is the version ezgit --version reports.
+func ezgitVersion() string {
+	if version != "dev" {
+		return version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return version
+}
+
+func runVersion(_ []string) int {
+	fmt.Printf("ezgit %s\n", ezgitVersion())
+	return 0
+}
 
 type command struct {
 	name    string
@@ -52,6 +77,7 @@ var ezgitCommands = []command{
 	{"rebase", "interactively rebase your branch onto another", commands.RunRebase},
 	{"cherry-pick", "copy commits from another branch", commands.RunCherryPick},
 	{"reflog", "look at where HEAD (or a branch) has been and recover or return to one of those places", commands.RunReflog},
+	{"version", "show ezgit's version", runVersion},
 }
 
 func usage(w io.Writer) {
@@ -68,6 +94,10 @@ func usage(w io.Writer) {
 
 func main() {
 	args := os.Args[1:]
+	if len(args) > 0 && args[0] == "--version" {
+		runVersion(nil)
+		return
+	}
 	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
 		usage(os.Stdout)
 		return
