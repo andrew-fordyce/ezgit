@@ -6,7 +6,26 @@ on:
   pull_request:
 
 jobs:
-  test-and-build:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, windows-latest, macos-latest ]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: "go.mod"
+
+      - name: Vet
+        run: go vet -composites=false ./...
+
+      - name: Run tests
+        run: go test ./...
+
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -15,10 +34,7 @@ jobs:
         with:
           go-version-file: "go.mod"
 
-      - name: Run tests
-        run: go test -v ./...
-
-      - name: Build for Linux and Windows
+      - name: Build for Linux, Windows and macOS
         run: |
           GOOS=linux GOARCH=amd64 go build -o /dev/null .
           GOOS=windows GOARCH=amd64 go build -o /dev/null .
